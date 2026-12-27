@@ -31,15 +31,7 @@ const PATH: Partial<Record<Part, string>> = {
 
 /** What the settings are put together from: each asked for by itself, so that one that can't be
  * reached leaves the others. */
-const SETTINGS = [
-  "settings",
-  "agents",
-  "connections",
-  "computers",
-  "machines",
-  "devices",
-  "repos",
-] as const;
+const SETTINGS = ["settings", "agents", "connections", "computers", "devices", "repos"] as const;
 
 /** Whether an event makes a path old. */
 function old(e: Event, path: string): boolean {
@@ -259,7 +251,6 @@ export class Devbox implements Backend {
     const agents = read("agents") as Settings["agents"] | undefined;
     const connections = read("connections") as Settings["connections"] | undefined;
     const computers = read("computers") as Pick<Settings, "computers" | "mac"> | undefined;
-    const machines = read("machines") as Settings["machines"] | undefined;
     const devices = read("devices") as Settings["devices"] | undefined;
     const repos = read("repos") as Pick<Settings, "repos" | "docsRepo"> | undefined;
     return {
@@ -268,7 +259,6 @@ export class Devbox implements Backend {
       connections: connections ?? [],
       computers: computers?.computers ?? [],
       ...(computers?.mac === undefined ? {} : { mac: computers.mac }),
-      machines: machines ?? { used: 0, free: 0, now: [] },
       devices: devices ?? [],
       repos: repos?.repos ?? [],
       docsRepo: repos?.docsRepo ?? null,
@@ -373,7 +363,6 @@ export class Devbox implements Backend {
         break;
       case "settings":
       case "device":
-      case "machine":
       case "repo":
       case "agent":
       case "connection":
@@ -468,7 +457,11 @@ export class Devbox implements Backend {
         );
       }
       if (m.drop !== undefined) items = items.filter((x) => x.id !== m.drop);
-      return { ...c, ...m.meta, items };
+      const { machine, ...meta } = m.meta ?? {};
+      const next: Chat = { ...c, ...meta, items };
+      if (machine === null) delete next.machine;
+      else if (machine !== undefined) next.machine = machine;
+      return next;
     });
   }
   /** Messages the agent's own transcript does not have yet. */
@@ -647,8 +640,6 @@ export class Devbox implements Backend {
       }
       case "spots-send":
         return call("POST", `sessions/${a.session}/screens/send`);
-      case "machine-stop":
-        return call("DELETE", `machines/${a.machine}`);
       case "schedule": {
         const { id, ...rest } = a.schedule;
         const schedule = { ...rest, zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
@@ -822,5 +813,6 @@ type Said =
       item?: ChatItem;
       more?: { id: string; text: string };
       drop?: string;
-      meta?: Partial<Omit<Chat, "items">>;
+      /** A machine that ended is null. */
+      meta?: Partial<Omit<Chat, "items" | "machine">> & { machine?: Chat["machine"] | null };
     };

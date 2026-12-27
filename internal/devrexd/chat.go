@@ -31,6 +31,7 @@ type chat struct {
 	head  devapi.Chat       // everything but the items
 	views map[*view]bool
 	moved func() // something changed: for the session's list
+	hired func() // a step works on a machine of GitHub's; nil where nobody looks
 
 	sent   []sent            // messages the agent's transcript does not have yet
 	known  map[string]string // the page's ids of those it has, by its own
@@ -172,6 +173,9 @@ func (c *chat) last(k string) (devapi.Item, bool) {
 
 // step adds a step, or changes the one with its id. Steps that follow each other are one item.
 func (c *chat) step(t devapi.Tool) {
+	if c.hired != nil && (t.Where != "" || there(t.Arg) != "") {
+		defer c.hired()
+	}
 	if len(t.Out) > outMost {
 		t.Out = "…" + strings.ToValidUTF8(t.Out[len(t.Out)-outMost:], "")
 	}

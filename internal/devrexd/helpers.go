@@ -105,7 +105,7 @@ type passed struct {
 	m  map[string]chan json.RawMessage
 }
 
-// viaGateway asks the gateway for something only it has: a schedule, a machine.
+// viaGateway asks the gateway for something only it has: a schedule.
 func (d *Daemon) viaGateway(ctx context.Context, what string, v any) (json.RawMessage, error) {
 	id := newID()
 	ch := make(chan json.RawMessage, 1)

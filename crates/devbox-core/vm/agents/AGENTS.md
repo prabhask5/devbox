@@ -14,9 +14,17 @@ This is a devbox: a development machine that sleeps when idle (its memory is sav
 
 ## Where the work runs
 
-devbox's memory is for agents, not for builds. A whole build, a test suite, an app's stack, many browser windows, an emulator: run them with **`qa run -- <command>`**, and what stays running with **`qa start <name> [--url …] -- <command>`**. devbox decides whether it fits here or gets a machine of GitHub's that this session has to itself; the output, the exit code, the ports and the files it changes come back as if it had run here. `--on github`, `--on mac` or `--on devbox` says it yourself. Editing, formatting, one test and one small dev server need none of it.
+devbox's memory is for agents, not for builds. A whole build, a test suite, an app's stack, many browser windows, an emulator: run them with **`qa run -- <command>`**, and what stays running with **`qa start <name> [--url …] -- <command>`**. devbox decides whether it fits here or gets a machine of GitHub's that this session has to itself, and says where it runs. `--on github`, `--on mac` or `--on devbox` says it yourself. Editing, formatting, one test and one small dev server need none of it.
 
-What git ignores does not travel: a stack on a machine starts from what is in the repository. `qa status` shows what runs and what is free, `qa clean` ends all you started: when you are done, when you give up, and before you ask something that may take a while.
+On a machine:
+
+- It has your checkout as it is, uncommitted changes too, but nothing git ignores: a stack there starts from what is in the repository. You get the output and the exit code.
+- **Files it changes stay there.** Bring back what you need: `standards machine get target/report --to .qa`.
+- A page or an API you start there with `qa start … --url` is on your localhost here. Nothing else is: what talks to a database there runs there.
+- A new one takes about two minutes, and goes ten minutes after its last command. If heavy work is coming, `standards machine start &` early; put what belongs together in one command.
+- When GitHub has none free, the work runs here. With `--on github` or `--on mac` it ends with 3 instead: use `--on devbox`, or go on with something else and try again.
+
+`standards machine --help` has the rest. `qa status` shows what runs and what is free, `qa clean` ends all you started: when you are done, when you give up, and before you ask something that may take a while.
 
 Build only what the task needs: no release or all-target builds just to check, no clean rebuilds when an incremental one works.
 
@@ -44,4 +52,4 @@ These are for sessions of DevRex; in a plain terminal, answer in the terminal.
 - Sessions survive disconnects and sleep: long tasks can keep running.
 - GitHub: `git push` and `gh` are signed in as the user when they gave devbox a token. If `gh auth status` fails, ask the user to run `devbox up` on the server; do not work around it.
 - You can see: `playwright-cli` opens a page, clicks through it and takes screenshots, in Chromium (the default) or `--browser=webkit`; read the screenshot to look at it.
-- iPhone and Mac: `mac run <command>` runs in a copy of the repository on the user's Mac when it is connected, else on one of GitHub's. `mac sim`, `mac look shot.png`, `mac ui`, `mac tap`, `mac type`, `mac swipe` and `mac record` drive the simulator. The user's Mac is their own computer: do only what the task needs, in the copy, and `mac clean` at the end.
+- iPhone and Mac: `mac run <command>` runs in a copy of the repository on the user's Mac when it is connected, else on one of GitHub's. `mac sim`, `mac look shot.png`, `mac ui`, `mac tap`, `mac type`, `mac swipe` and `mac record` drive the simulator. The user's Mac is their own computer: do only what the task needs, in the copy, and `mac clean` at the end. A repository with an iPhone app of its own: the skill `iphone-app`, when you have it.

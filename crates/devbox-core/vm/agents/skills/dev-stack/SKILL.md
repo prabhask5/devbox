@@ -7,7 +7,7 @@ description: Run the application you are changing for real — its backend in Do
 
 The real application, as close to production as matters for the change, on a backend that can be thrown away. Never a production or shared database, never real credentials.
 
-Start everything that stays running with `qa`. It runs it here when there is room and else on a machine of GitHub's that this session has to itself, with the ports on your localhost either way; it knows when a thing is ready, and stops it with all its children on `qa clean`, or by itself after two hours. Seeds and scripts that talk to a stack go where the stack is: `qa run -- pnpm dev:seed`.
+Start everything that stays running with `qa`. It runs it here when there is room and else on a machine of GitHub's that this session has to itself, with the page or API of its `--url` on your localhost either way (more ports: `--open 8000`); it knows when a thing is ready, and stops it with all its children on `qa clean`, or by itself after two hours. On a machine only pages and APIs reach your localhost, not a database: seeds, migrations, `psql` and tests that talk to the stack go where the stack is, `qa run --on github -- pnpm dev:seed` when `qa status` says it is there.
 
 ## Start only what the change needs
 

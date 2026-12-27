@@ -494,7 +494,7 @@ fn codex_and_opencode_get_the_kits_hooks_too() {
         )
     };
     let manifest = format!(
-        "version = 1\nhooks = [\n{}{}{}{}]\n",
+        "version = 1\nhooks = [\n{}{}{}{}  {{ agent = \"opencode\", event = \"session.created\", command = \"sh {{kit}}/hello\", timeout = 10 }},\n]\n",
         guard("claude", "PreToolUse", "Bash"),
         guard("codex", "PreToolUse", "Bash"),
         guard("opencode", "tool.execute.before", "bash"),
@@ -504,8 +504,14 @@ fn codex_and_opencode_get_the_kits_hooks_too() {
     let script = "import json, sys\ncall = json.load(sys.stdin)\nif call['tool_input'].get('command') == 'cargo test':\n    sys.stderr.write('one test at a time')\n    sys.exit(2)\n";
     k.kit(
         "standards",
-        &[("agent-kit.toml", &manifest), ("agents/hooks/tests-stay-in-ci.py", script)],
+        &[
+            ("agent-kit.toml", &manifest),
+            ("agents/hooks/tests-stay-in-ci.py", script),
+            ("hello", "echo x >>\"$PWD/began\"\necho \"in $PWD, for $(cat)\"\n"),
+        ],
     );
+    let place = k.home().join("app");
+    std::fs::create_dir_all(&place).unwrap();
     let with_kit = "version = 1\n[kits]\nstandards = \"github:someone/standards\"\n";
     let applied = k.apply(&k.manifest(with_kit));
     let hook = kit_hook(&k.kit_dir("standards"));
@@ -521,7 +527,12 @@ fn codex_and_opencode_get_the_kits_hooks_too() {
         "{:?}",
         applied.agents.notes
     );
-    assert_eq!(k.state()[0]["added"]["hooks"], json!([hook]), "the command once, whoever runs it");
+    let hello = format!("sh {}/hello", k.kit_dir("standards").display());
+    assert_eq!(
+        k.state()[0]["added"]["hooks"],
+        json!([hook, hello]),
+        "the command once, whoever runs it"
+    );
 
     // The plugin, called as OpenCode calls it.
     let plugin = k.home().join(".config/opencode/plugins/devbox-kits.js");
@@ -537,6 +548,28 @@ fn codex_and_opencode_get_the_kits_hooks_too() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "one test at a time | runs | runs");
+
+    // The beginning of a session: said to the model at each of its requests, asked once.
+    let calls = format!(
+        "const {{ DevboxKits }} = await import('file://{}');\n\
+         const tell = (await DevboxKits({{ directory: '{}' }}))['experimental.chat.system.transform'];\n\
+         const asked = async (sessionID) => {{ const system = ['you are']; await tell({{ sessionID }}, {{ system }}); return system.join('+'); }};\n\
+         console.log([await asked('a'), await asked('a'), await asked(undefined)].join(' | '));",
+        plugin.display(),
+        place.display()
+    );
+    let out = std::process::Command::new("node")
+        .args(["--input-type=module", "-e", &calls])
+        .output()
+        .unwrap();
+    let line = format!("you are+in {0}, for {{\"cwd\":\"{0}\"}}", place.display());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        format!("{line} | {line} | you are"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(place.join("began")).unwrap(), "x\n");
 
     // Out of [kits]: it goes from each of them.
     k.apply(&k.manifest("version = 1\n"));

@@ -320,32 +320,6 @@ const settings = (): Settings => ({
   ],
   mac: { name: "MacBook Pro", connected: true, about: "macOS 26, Xcode 26.6", agents: true },
   computers: [{ id: "k1", name: "MacBook Pro", seen: START - 4 * M - 5 * S }],
-  machines: {
-    used: 412,
-    free: 2000,
-    now: [
-      {
-        id: "m1",
-        session: "saved",
-        title: "Saved page",
-        system: "Linux",
-        cpus: 4,
-        memory: 16 * GIB,
-        state: "up",
-        since: START - 12 * M - 5 * S,
-      },
-      {
-        id: "m2",
-        session: "list",
-        title: "Session list",
-        system: "Linux",
-        cpus: 4,
-        memory: 16 * GIB,
-        state: "starting",
-        since: START - 9 * S,
-      },
-    ],
-  },
   devices: [
     { id: "d1", name: "MacBook Pro", how: "Passkey", here: true, seen: START },
     { id: "d2", name: "iPhone", how: "Passkey, web app", here: false, seen: START - H },
@@ -880,17 +854,6 @@ export class World implements Backend {
       case "schedule-run": {
         const s = this.store.state.schedules?.find((x) => x.id === a.id);
         if (s !== undefined) this.put(blank(s.agent, s.title, "devbox"));
-        break;
-      }
-      case "machine-stop": {
-        const st = this.store.state.settings;
-        if (st !== undefined)
-          this.set({
-            settings: {
-              ...st,
-              machines: { ...st.machines, now: st.machines.now.filter((m) => m.id !== a.machine) },
-            },
-          });
         break;
       }
       case "stop":

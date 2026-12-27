@@ -1,6 +1,7 @@
 package devrexd_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/prabhask5/devbox/internal/devapi"
+	"github.com/prabhask5/devbox/tests/fakes/model"
 )
 
 func each(t *testing.T, f func(t *testing.T, agent string)) {
@@ -292,6 +294,32 @@ func TestTheModelChanges(t *testing.T) {
 		}
 		if c := h.chat(id); c.Model != to.Name || c.Effort != "Low" {
 			t.Errorf("the chat says %s, %s", c.Model, c.Effort)
+		}
+	})
+}
+
+// A skill of an agent kit, linked where devbox links it, is one that every agent knows of in a session.
+func TestASkillReachesEveryAgent(t *testing.T) {
+	if !real {
+		t.Skip("only the real agents look for skills")
+	}
+	each(t, func(t *testing.T, agent string) {
+		h := start(t)
+		h.write("kit/agents/skills/tea-brewing/SKILL.md", "---\nname: tea-brewing\ndescription: How to brew tea.\n---\n\n# Tea\n")
+		for _, dir := range []string{".claude/skills", ".agents/skills"} {
+			if err := os.MkdirAll(filepath.Join(h.home, dir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(h.home, "kit/agents/skills/tea-brewing"), filepath.Join(h.home, dir, "tea-brewing")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.stands(h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "say hi"}), devapi.Idle)
+		if !slices.ContainsFunc(h.model.Seen(), func(r model.Request) bool {
+			data, _ := json.Marshal(r.Body)
+			return strings.Contains(string(data), "tea-brewing")
+		}) {
+			t.Error("its model was not told of the skill")
 		}
 	})
 }

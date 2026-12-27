@@ -23,7 +23,6 @@ import (
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/live"
-	"github.com/prabhask5/devbox/internal/machine"
 	"github.com/prabhask5/devbox/internal/sys"
 )
 
@@ -63,7 +62,7 @@ type Options struct {
 	Devbox  Devbox
 	Version string
 	Timings Timings
-	// Web is how the gateway reaches the internet: push services, and GitHub's keys for its machines. Nil is directly.
+	// Web is how the gateway reaches the internet: push services. Nil is directly.
 	Web http.RoundTripper
 	// SSH is the gateway's SSH server; nil without one.
 	SSH SSH
@@ -99,7 +98,6 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, v BLOB NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS notices (at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS computers (fingerprint TEXT PRIMARY KEY, name TEXT NOT NULL, mac INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0, about TEXT NOT NULL DEFAULT '', made INTEGER NOT NULL, out INTEGER NOT NULL DEFAULT 0)`,
-	`CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, session TEXT NOT NULL, title TEXT NOT NULL, repo TEXT NOT NULL, system TEXT NOT NULL, private INTEGER NOT NULL, cpus INTEGER NOT NULL DEFAULT 0, memory INTEGER NOT NULL DEFAULT 0, made INTEGER NOT NULL, up INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL)`,
 }, live.Schema...)
 
@@ -115,15 +113,10 @@ type API struct {
 	in    signIns
 	box   *box
 
-	judge *machine.Judge // of the machines' proofs
-
 	mu         sync.Mutex
 	challenges map[string]time.Time
-	computers  map[string]Computer // by their keys' fingerprints
-	// The machines that have a line, each with what ends it, and when one that has none had one last.
-	machineLines map[string]context.CancelFunc
-	machineSeen  map[string]time.Time
-	connects     map[string]time.Time // the lines for a new computer, by their keys' hashes
+	computers  map[string]Computer  // by their keys' fingerprints
+	connects   map[string]time.Time // the lines for a new computer, by their keys' hashes
 	// What is open for each device, ended when it is removed.
 	open     map[string]map[*context.CancelCauseFunc]struct{}
 	power    string // the last power event, so that nothing is said twice
@@ -149,13 +142,12 @@ func New(ctx context.Context, o Options) (*API, error) {
 	}
 	a := &API{
 		o: o, db: o.DB, hub: hub, log: o.Log, tries: httpx.NewLoginLimiter(),
-		challenges: map[string]time.Time{}, connects: map[string]time.Time{}, machineLines: map[string]context.CancelFunc{}, machineSeen: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
+		challenges: map[string]time.Time{}, connects: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
 		looks: map[*websocket.Conn]string{}, web: &http.Client{Transport: o.Web, Timeout: 30 * time.Second},
 		wokeFor: map[string]time.Time{}, triedFor: map[string]time.Time{},
 	}
 	a.closing, a.endLines = context.WithCancel(context.Background())
 	a.box = newBox(a)
-	a.judge = &machine.Judge{Web: a.web, Now: a.now}
 	if err := a.readComputers(ctx); err != nil {
 		return nil, err
 	}
@@ -228,9 +220,6 @@ func (a *API) tidy(ctx context.Context) {
 		}
 	}
 	a.mu.Unlock()
-	if err := a.tidyMachines(ctx); err != nil && ctx.Err() == nil {
-		a.log.Warn("the machines were not looked after", "error", err)
-	}
 	for _, q := range []string{
 		`DELETE FROM tickets WHERE until < ?1`,
 		`DELETE FROM links WHERE until < ?1 - 3600000`,
@@ -326,10 +315,6 @@ func (a *API) routes() {
 	in("DELETE computers/{id...}", a.dropComputer)
 	open("GET connect/{key}", a.connect)
 	open("POST connect/{key}", a.letIn)
-
-	in("GET machines", a.getMachines)
-	in("DELETE machines/{id}", a.dropMachine)
-	open("GET machines/{id}/line", a.machineCalls)
 
 	// Everything else that devrexd knows.
 	for _, part := range boxParts {

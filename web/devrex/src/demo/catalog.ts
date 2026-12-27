@@ -625,7 +625,7 @@ export const CATALOG = [
     group: "Settings",
     kind: "Transition",
     title: "Every section",
-    note: "Notifications, agents, connections, your Mac, machines, repositories, devices, devbox, terminal keys and the demo.",
+    note: "Notifications, agents, connections, your Mac, repositories, devices, devbox, terminal keys and the demo.",
     timing: ["cross-fade 300 ms"],
   },
   {

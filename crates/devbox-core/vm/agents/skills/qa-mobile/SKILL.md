@@ -23,13 +23,15 @@ $android adb shell monkey -p com.example.app 1       # opens it
 $android look .qa/home.png
 ```
 
-In a session of DevRex's all of it is on a machine of GitHub's, and each command runs there with the repository as it is. `ANDROID_ON=devbox` keeps it here: then the emulator takes 3.3 GB, most of this machine, and Gradle nearly 2 (`-Dorg.gradle.jvmargs=-Xmx1536m`): **build first, then start the emulator**, and stop the dev server and browsers you do not need.
+In a session of DevRex's all of it is on a machine of GitHub's, and `$android run` runs there with the repository as it is; what it builds stays there (`standards machine get` brings a file here). `ANDROID_ON=devbox` keeps it here: then the emulator takes 3.3 GB, most of this machine, and Gradle nearly 2 (`-Dorg.gradle.jvmargs=-Xmx1536m`): **build first, then start the emulator**, and stop the dev server and browsers you do not need.
 
-`$android adb shell uiautomator dump /sdcard/ui.xml && $android adb shell cat /sdcard/ui.xml` gives every element with its bounds; tap the middle of one with `$android adb shell input tap X Y`, type with `input text`, go back with `input keyevent 4`. `$android adb logcat -d -b crash` after each flow. An Expo or React Native dev server beside the emulator is `http://10.0.2.2:8081` from it: start it with `qa start metro --on github -- …`.
+`$android adb shell uiautomator dump /sdcard/ui.xml && $android adb shell cat /sdcard/ui.xml` gives every element with its bounds; tap the middle of one with `$android adb shell input tap X Y`, type with `input text`, go back with `input keyevent 4`. `$android adb logcat -d -b crash` after each flow. An Expo or React Native dev server beside the emulator is `http://10.0.2.2:8081` from it: start it with `qa start metro --on github -- …`, on the same machine.
 
 `$android remove` when the repository will not need it again soon: here, it gives 3 GB of disk back.
 
 ## iOS
+
+A repository whose iPhone app is described for the shared kit: the skill `iphone-app` (`standards iphone open --picture .qa/home.png` builds it on one of GitHub's Macs, opens it and takes the picture). Any other app, and the user's own Mac:
 
 `mac run` copies the repository to the Mac as it is and runs there:
 
@@ -56,7 +58,7 @@ Look at `mac ui` before you tap, never guess a place from a picture. A deep link
 
 `mac status` says whose Mac it is. The user's is their own computer: work only through `mac run` in the copy, change no settings, install nothing without asking, touch no simulator but `devbox`, and `mac clean` at the end.
 
-One of GitHub's is new for the session and has nothing of yours but the repository: the first command takes a minute or two, and a simulator that was booted there is gone once the machine is, after ten quiet minutes. In a private repository its minutes count ten times.
+One of GitHub's is new for the session and has nothing of yours but the repository: the first command takes some minutes, and a simulator that was booted there is gone once the machine is, after ten quiet minutes. In a private repository its minutes count ten times. When GitHub has no Mac free, `mac` says so: go on with something else and try again.
 
 ## What to look at
 

@@ -142,7 +142,7 @@ function scene(k: Scene, now: number): ChatItem[] {
         ),
         tools(
           "s2",
-          does("Machine", "Linux, 4 CPUs, 16 GB", { where: "github", said: "ready in 38 s" }),
+          did("Run", "standards machine start", 38, { where: "github" }),
           did("Run", "docker compose up -d", 21, { where: "github" }),
           does("Run", "cargo test --workspace", { where: "github" }),
           did("Run", "xcodebuild test", 126, { where: "mac" }),
@@ -230,12 +230,7 @@ export const saved = (k: Scene, now: number): Chat => ({
   ],
   shots: { count: 16, changed: 2, first: strip() },
   machine: {
-    id: "m1",
-    session: "saved",
-    title: "Saved page",
     system: "Linux",
-    cpus: 4,
-    memory: 16 * 1024 ** 3,
     state: "up",
     since: now - 12 * 60_000,
   },

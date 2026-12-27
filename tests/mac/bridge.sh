@@ -82,8 +82,9 @@ in_vm get product "$work/back" && [ "$(cat "$work/back/product")" = built ] || f
 printf '#!/bin/sh\n[ "$1" = mac ] || exit 9\necho asked >>%s\nexec %s 127.0.0.1 2299\n' "$work/asked" "$(command -v nc)" >"$work/devrexd"; chmod 755 "$work/devrexd"
 session() { DEVREX_SESSION=FAKE-session DEVREXD="$work/devrexd" DEVBOX_MAC_PORT=1 in_vm "$@"; }
 [ "$(session run cat "sub dir/a file")" = two ] && [ -s "$work/asked" ] || fail "a session does not reach the Mac through devrexd"
-# And without the user's Mac, one of GitHub's: `devbox machine` runs it in its own copy.
-printf '#!/bin/sh\nshift 5; echo "github: $*" | head -1\n' >"$work/linux/devbox"; chmod 755 "$work/linux/devbox"
+# And without the user's Mac, one of GitHub's, which standards has.
+printf '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift; echo "github: $*" | head -1\n' >"$work/linux/standards"; chmod 755 "$work/linux/standards"
+git remote add origin git@github.com:dev/app.git
 mv "$vm/.local/state/devbox/mac/user" "$work/user"
 grep -q "one of GitHub's" <<<"$(session status)" || fail "status names no Mac of GitHub's"
 [ "$(session run xcodebuild -version)" = "github: xcodebuild -version" ] || fail "a Mac of GitHub's"
@@ -100,12 +101,13 @@ case \$(wc -l <"$work/tries" | tr -d ' ') in
 esac
 echo ready
 END
-printf '#!/bin/sh\nshift 5; PATH=%s:$PATH exec "$@"\n' "$work/fake" >"$work/linux/devbox"; chmod 755 "$work/fake"/*
+printf '#!/bin/sh\necho "$*" >>%s\nwhile [ "$1" != -- ]; do shift; done; shift; PATH=%s:$PATH exec "$@" 2>&1\n' "$work/hired" "$work/fake" >"$work/linux/standards"; chmod 755 "$work/fake"/*
 [ "$(session ui)" = ready ] && [ "$(wc -l <"$work/tries")" -eq 3 ] || fail "AXe that is not ready yet"
-: >"$work/tries"; session swipe 1 2 3 4 2>"$work/said" && fail "a failed swipe was not said"
+: >"$work/tries"; session swipe 1 2 3 4 >"$work/said" && fail "a failed swipe was not said"
 [ "$(cat "$work/said")" = "Error: no such place" ] || fail "$(cat "$work/said")"
 [ "$(wc -l <"$work/tries")" -eq 1 ] || fail "a failure of its own is not tried again"
-mv "$work/user" "$vm/.local/state/devbox/mac/user"
+grep '^machine run' "$work/hired" | grep -qv '^machine run --mac --no-files -- ' && fail "the checkout was sent again to look at a screen"
+mv "$work/user" "$vm/.local/state/devbox/mac/user"; rm "$work/linux/standards"
 for wrong in "tap" "tap 1" "swipe 1 2 3" "swipe a b c d" "record" "record x.mp4 soon" "type"; do
   # shellcheck disable=SC2086 # words
   code=0; in_vm $wrong >/dev/null 2>&1 || code=$?

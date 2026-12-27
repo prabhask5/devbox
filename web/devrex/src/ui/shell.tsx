@@ -156,7 +156,6 @@ const SECTIONS = [
   "Agents",
   "Connections",
   "Your Mac",
-  "Machines",
   "Repositories",
   "Devices",
   "Terminal keys",

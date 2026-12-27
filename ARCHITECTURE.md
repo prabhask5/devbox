@@ -33,7 +33,7 @@ Each area has a file of its own in [`docs/architecture/`](docs/architecture/): r
 devbox does the parts that are its job (the devbox, sleep and wake, sync, context, setup, and the app all of it is used through) and leaves the rest to others:
 
 - **An app of devbox's own, on programs of others.** DevRex shows the sessions, but does not run terminals or agents by itself: Rex (superlogical.com/rex) keeps the terminals, and Claude Code, Codex and OpenCode are the real programs in them, each followed through what it writes anyway. *Chose its own app over Rex's because the phone had no way to wake the devbox or to answer an agent; chose Rex's server under it because terminals that outlive a dropped line, a closed app and a sleep are its whole job. The cost is depending on a closed-source 1.x program whose behaviour has to be measured rather than read (§ Outside programs).*
-- **Heavy work runs elsewhere** (§ DevRex, devrexd). The devbox's memory is for agents; builds and suites go to machines of GitHub's. *Chose GitHub's over a second machine at home because they are free for what one person does, new each time, and nothing has to be looked after.*
+- **Heavy work runs elsewhere** (§ DevRex, devrexd). The devbox's memory is for agents; builds and suites go to machines of GitHub's. *Chose GitHub's over a second machine at home because they are free for what one person does, new each time, and nothing has to be looked after; `standards machine` brings them, so there is one way to them for every checkout, on a devbox or not.*
 - **The gateway is a systemd service on the server, installed by `devbox up`.** Nothing is deployed separately, so the gateway, the app in it, devrexd and the CLI always ship together, and a few hand-written shapes replace versioned contracts. *Chose a server service over a container because it needs the Incus socket and a public TCP port, and a container added a deploy pipeline and a WebSocket transport for SSH; the cost is that `devbox up` has to write a systemd unit and a firewall rule itself.*
 - **Plain SSH from anywhere.** `ssh devbox` works with the client every computer has: no proxy command, no tunnel client. So the gateway terminates SSH on a raw TCP port (2222, forwarded from 22 by the router) behind a DNS-only record. *Chose an internet-facing SSH server over a tunnel because a tunnel wants a client of its own on every computer; the cost is the hardening in § The gateway's SSH server. The server itself keeps a separate rescue path (moi's Cloudflare tunnel to the server), independent of the gateway.*
 - **Sleep is an Incus stateful stop, not a pause.** Paused, the devbox's VM would keep its memory; stopped, it frees it for the server's other services, at the price of a ~10 s restore (§ Outside programs). Running programs survive either way.
@@ -50,7 +50,7 @@ editor ── code.<D> ── HTTPS ─▶                  DevRex and its API �
    devbox.<D>:22 (router forwards               health · notifications
    22 → server:2222; DNS-only record)           │ Incus REST (unix socket)
                                                 │ SSH into the devbox (gateway key)
-GitHub's machines ── dev.<D>/api ─▶             ▼
+                                                ▼
                                      ┌────────────── devbox ───────────────────────┐
                                      │ devrexd: sessions, chats, docs, machines      │
                                      │ Rex server: the terminals, agents in them     │
@@ -66,7 +66,6 @@ GitHub's machines ── dev.<D>/api ─▶             ▼
 |---|---|---|---|
 | `devbox-gateway` | server, systemd service | Go + DevRex, embedded (Preact) | The only way into the devbox from outside: DevRex and its API, the editor, SSH |
 | `devrexd` | devbox, the user's service | the same binary | DevRex's sessions, chats, docs; heavy work on machines |
-| `devbox-machine` | a runner of GitHub's | Go | Does a session's heavy work, and calls DevRex for it |
 | `devbox` | server and devbox | Rust | Server: `up`, `down`, `status`, `doctor`, `passkey`, `ssh`, `update`, `sleep`, `archive`. Devbox: `sync`, `context`, `busy`, `awake`, `wake`, `maintain`, `clean`, `sleep`, `archive` |
 
 There is no deploy pipeline: `devbox up` installs the gateway and the command, and the gateway brings devrexd into the devbox. devrexd is the only long-running devbox process there. **Why two languages:** the network service is Go (a production reverse proxy and SSH in the standard library and `x/crypto`, small static binaries); everything that sets a machine up is Rust, so that moi can embed it as a library.

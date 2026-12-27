@@ -60,7 +60,6 @@ Each kind comes at once, batched every 30 minutes, or not at all. In the quiet h
 | **Agents** | signs each agent in through its own page; which agent, model and effort new sessions start with |
 | **Connections** | MCP servers for all three agents, added by their address and signed in to on their own page. Agents use them and never see their keys |
 | **Your Mac** | connects a computer for `ssh devbox` ([ssh.md](ssh.md)), and says whether agents may use your Mac for iPhone apps ([mac.md](mac.md)) |
-| **Machines** | the computers of GitHub's that sessions use for heavy work, and how much of the month's free minutes is left |
 | **Repositories** | each with its last sync, *Sync now*, and where docs are backed up |
 | **Devices** | who is signed in, with *Remove*; passkeys, the PIN |
 | **Terminal keys** | the eight keys above the phone's keyboard |
@@ -68,7 +67,9 @@ Each kind comes at once, batched every 30 minutes, or not at all. In the quiet h
 
 ## Where heavy work runs
 
-The devbox's memory is for agents. A whole build, a test suite, an app with its databases or an emulator goes to a machine of GitHub's that the session has to itself, and its output, ports and results come back as if it had run on the devbox. It needs the workflow `session.yml` in the repository, which repositories of the standard have; without it, and once a private repository's free minutes are used up, the work runs on the devbox, one heavy thing at a time. Files that git ignores stay on the devbox, so secrets in them do not travel. Nothing is ever paid for: public repositories cost nothing, and private ones stop at the free minutes.
+The devbox's memory is for agents. A whole build, a test suite, an app with its databases or an emulator goes to a machine of GitHub's that the session has to itself, Linux or a Mac. The step in the chat says **GitHub** or **Mac**, and the session's **Machine** box shows the machine while it is there: ten minutes after its last command, at the latest.
+
+It is the command `standards machine` of [standards](https://github.com/prabhask5/standards/blob/main/docs/machines.md), so it is there in a repository of that standard, on a devbox whose dotfiles have its [kit](dotfiles.md). Without either, or when GitHub has no machine free, the work runs on the devbox, one heavy thing at a time. Files that git ignores stay on the devbox, so secrets in them do not travel. Nothing is ever paid for: public repositories cost nothing, and private ones stop at the month's free minutes.
 
 ## What an agent has to work with
 
@@ -89,7 +90,7 @@ They are told to check their own work and never to ask you to: a test first, the
 
 A sign-in in front of `dev.<domain>` is fine, and is one more lock. Leave two paths open, each as an application of its own with a policy whose action is **Bypass** for **Everyone**:
 
-- `dev.<domain>/api`, which has a sign-in of its own and which GitHub's machines and your computers' set-up call;
+- `dev.<domain>/api`, which has a sign-in of its own and which your computers' set-up calls;
 - `dev.<domain>/demo`, if anyone should see the demo.
 
 `code.<domain>` needs nothing open.

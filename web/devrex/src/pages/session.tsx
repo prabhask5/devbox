@@ -4,7 +4,7 @@ import { useNow, usePart, useUi } from "../context.ts";
 import { Mech } from "../mech/Mech.tsx";
 import { after } from "../motion.ts";
 import { useLive } from "../store.ts";
-import { plural, span, wholeGib } from "../text.ts";
+import { span } from "../text.ts";
 import type { Chat as ChatData, Doc, DocInfo, Session as SessionData } from "../types.ts";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
@@ -594,11 +594,7 @@ function Panel({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
             <b>
               {ICON.cloud}GitHub, {m.system}
             </b>
-            <span>
-              {m.cpus === undefined ? "" : `${String(m.cpus)} ${plural(m.cpus, "CPU")}, `}
-              {m.memory === undefined ? "" : `${wholeGib(m.memory).replace("GiB", "GB")}, `}
-              {m.state === "starting" ? "starting" : `up ${span(now - m.since)}`}
-            </span>
+            <span>{m.state === "starting" ? "starting" : `up ${span(now - m.since)}`}</span>
           </div>
         </>
       )}
