@@ -106,6 +106,9 @@ func start(t *testing.T) *harness {
 		Env: map[string]string{
 			"HOME": home, "IS_SANDBOX": "1", "ANTHROPIC_BASE_URL": h.model.URL, "ANTHROPIC_API_KEY": "FAKEFAKEFAKEFAKEFAKE", "FAKE_KEY": "FAKE",
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "NO_PROXY": "127.0.0.1,localhost", "SHELL": "/bin/bash",
+			// Rex adds what /etc/environment sets, and a machine of GitHub's sets this one there: OpenCode
+			// would read that home's configuration.
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
 		},
 	}
 	if testing.Verbose() {

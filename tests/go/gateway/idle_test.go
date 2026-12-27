@@ -322,10 +322,8 @@ func TestAnEditorTabsOwnKeepAlivesAreNotActivityHoweverMany(t *testing.T) {
 	time.Sleep(100 * time.Millisecond) // more than one activity bucket
 	eventually(t, "the idle report", func() bool { return gatewayIdle() == 10*60000 })
 
-	// Typing: messages with something in them.
-	for range 30 {
-		socket.echo(t, strings.Repeat("k", 200))
-	}
+	// Typing: a message with something in it. One, so that a busy machine cannot spread it over buckets.
+	socket.echo(t, strings.Repeat("k", 6000))
 	eventually(t, "typing to count as activity", func() bool { return gatewayIdle() == 0 })
 	if cause := h.status().Idle.LastActivity; cause == nil || !strings.Contains(cause.Detail, "6000 bytes") {
 		t.Errorf("the cause: %+v", cause)

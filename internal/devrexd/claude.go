@@ -33,10 +33,16 @@ type claude struct {
 	calls  map[string]claudeCall // steps that have not ended, by their id
 	tasks  []devapi.Todo         // its list, in order
 	taskID map[string]int
-	live   string // what it says now, by the item's id
 	wake   chan struct{}
 	tokens int64
 	quiet  bool // the beginning is read again: nothing of it is news
+
+	// Its words come twice: from a hook while it speaks, and in the transcript. On a busy machine either can be
+	// several messages behind the other.
+	spoken []string        // items of the hook's that the transcript has not had yet, in order
+	aside  []devapi.Item   // those of them that are off the page while what came before them is added
+	told   []string        // what the transcript had first, in this turn
+	heard  map[string]bool // messages of the hook's that the transcript had first
 }
 
 type claudeCall struct {
@@ -362,19 +368,16 @@ func (c *claude) follow(ctx context.Context) {
 func (c *claude) open(path string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.script, c.read, c.rest, c.live, c.tokens = path, 0, nil, "", 0
+	c.script, c.read, c.rest, c.tokens = path, 0, nil, 0
+	c.spoken, c.aside, c.told, c.heard = nil, nil, nil, map[string]bool{}
 	c.calls, c.tasks, c.taskID = map[string]claudeCall{}, nil, map[string]int{}
 	if _, err := os.Stat(path); err != nil {
 		return // it is made with the first message, which the page has
 	}
 	c.quiet = true
-	first, had := c.s.chat.item("from")
 	c.s.chat.mu.Lock()
 	c.s.chat.clear()
 	c.s.chat.mu.Unlock()
-	if had {
-		c.s.chat.put(first)
-	}
 	c.readMore()
 	c.quiet = false
 	if k := c.s.now(); k.State != devapi.Working && k.State != devapi.Asking {
@@ -400,6 +403,7 @@ func (c *claude) readMore() {
 	if _, err := f.Seek(c.read, io.SeekStart); err != nil {
 		return
 	}
+	defer c.back()
 	in := bufio.NewReaderSize(f, 1<<16)
 	for {
 		line, err := in.ReadBytes('\n')
@@ -532,7 +536,8 @@ func (c *claude) user(l claudeLine) {
 					c.s.stoppedAt(l.UUID)
 				}
 				clear(c.calls)
-				c.live = ""
+				c.back()
+				c.spoken = nil
 			case strings.Contains(text, "<command-name>"):
 				if m := command.FindStringSubmatch(text); m != nil && l.RowSource != "" {
 					switch name := strings.TrimSpace(m[1]); name {
@@ -562,6 +567,10 @@ func (c *claude) you(id, text string) {
 		return
 	}
 	id = c.s.chat.took(text, id)
+	if _, there := c.s.chat.item(id); !there {
+		c.lift()
+	}
+	c.told = nil
 	c.s.chat.put(devapi.Item{ID: id, K: "you", Text: text, Images: c.s.shown(id, images)})
 	if !c.quiet && !strings.HasPrefix(text, "/") {
 		c.s.stands(devapi.Working, "Thinking")
@@ -587,18 +596,60 @@ func (c *claude) assistant(l claudeLine) {
 			if strings.TrimSpace(p.Text) == "" {
 				continue
 			}
-			id := l.UUID
 			// The words that came while it spoke are these: they keep their place on the page.
-			if it, ok := c.s.chat.item(c.live); ok && strings.HasPrefix(squeeze(p.Text), squeeze(it.Text)) {
-				id = c.live
+			id := c.wasSpoken(p.Text)
+			if id == "" {
+				id = l.UUID
+				c.lift()
+				if !c.quiet {
+					c.told = append(c.told, p.Text)
+				}
 			}
-			c.live = ""
 			c.s.chat.put(devapi.Item{ID: id, K: "say", Text: strings.TrimSpace(p.Text)})
 		case "tool_use":
-			c.live = ""
+			c.lift()
 			c.began(p, l.Time)
 		}
 	}
+}
+
+// wasSpoken takes the item that already says a text of the transcript's off the ones that wait for theirs.
+func (c *claude) wasSpoken(text string) string {
+	for i, id := range c.spoken {
+		it, ok := c.s.chat.item(id)
+		if !ok {
+			for _, a := range c.aside {
+				if a.ID == id {
+					it, ok = a, true
+				}
+			}
+		}
+		if ok && strings.HasPrefix(squeeze(text), squeeze(it.Text)) {
+			c.spoken = slices.Delete(c.spoken, i, i+1)
+			return id
+		}
+	}
+	return ""
+}
+
+// lift takes what the transcript has not had yet off the page, so that what came before it stands before it.
+func (c *claude) lift() {
+	for _, id := range c.spoken {
+		if it, ok := c.s.chat.item(id); ok {
+			c.aside = append(c.aside, it)
+			c.s.chat.drop(id)
+		}
+	}
+}
+
+// back puts it where the page now ends.
+func (c *claude) back() {
+	for _, it := range c.aside {
+		if slices.Contains(c.spoken, it.ID) {
+			c.s.chat.put(it)
+		}
+	}
+	c.aside = nil
 }
 
 // began is a step's beginning.
@@ -929,6 +980,7 @@ func (c *claude) hook(ctx context.Context, data []byte) {
 	case "MessageDisplay":
 		c.speaks(h.Message, h.Delta, h.Final)
 	case "UserPromptSubmit":
+		c.spoken = nil
 		c.s.stands(devapi.Working, "Thinking")
 	case "Stop":
 		if len(h.Tasks) == 0 {
@@ -955,15 +1007,21 @@ func (c *claude) hook(ctx context.Context, data []byte) {
 // speaks shows words while they come. The caller holds mu.
 func (c *claude) speaks(id, delta string, final bool) {
 	id = "live-" + id
+	if c.heard[id] {
+		return
+	}
 	it, there := c.s.chat.item(id)
 	if !there {
-		if last, ok := c.s.chat.last("say"); ok && strings.HasPrefix(squeeze(last.Text), squeeze(delta)) {
-			return // the transcript was quicker
+		for i, text := range c.told {
+			if strings.HasPrefix(squeeze(text), squeeze(delta)) {
+				c.told, c.heard[id] = slices.Delete(c.told, i, i+1), true
+				return // the transcript was quicker
+			}
 		}
 		if final && strings.TrimSpace(delta) == "" {
 			return
 		}
-		c.live = id
+		c.spoken = append(c.spoken, id)
 		c.s.chat.put(devapi.Item{ID: id, K: "say", Text: strings.TrimLeft(delta, "\n"), Streaming: !final})
 		return
 	}

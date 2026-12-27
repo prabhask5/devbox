@@ -385,9 +385,6 @@ func (c *codex) offers(ctx context.Context) {
 func (c *codex) whole(t codexThread) {
 	quiet := &session{d: c.s.d, k: c.s.now(), closing: true}
 	quiet.chat = newChat(func() {})
-	if from, ok := c.s.chat.item("from"); ok {
-		quiet.chat.put(from)
-	}
 	r := &codex{s: quiet, subs: c.subs, diff: map[string]bool{}}
 	for _, turn := range t.Thread.Turns {
 		for _, it := range turn.Items {

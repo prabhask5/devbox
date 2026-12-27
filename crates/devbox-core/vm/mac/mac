@@ -34,7 +34,13 @@ on_mac() { ssh -F /dev/null -i "$key" -p "$port" -l "$(cat "$state/user")" -o Id
 # neither it says how the user connects one.
 connected() {
   where=user
-  [ -s "$state/user" ] && on_mac 127.0.0.1 true 2>/dev/null </dev/null && return
+  if [ -s "$state/user" ]; then
+    # A Mac that boots a simulator can be too busy to answer once, and so can a connection that has just come back.
+    for wait in 1 2 0; do
+      on_mac 127.0.0.1 true 2>/dev/null </dev/null && return
+      sleep "$wait"
+    done
+  fi
   where=github
   [ -z "${DEVREX_SESSION:-}" ] || return 0
   cat >&2 <<'TEXT'
@@ -86,7 +92,9 @@ fetch() { # fetch <to> <script> [argument…]
   base64 -d <"$to.part" >"$to"; rm -f "$to.part" "$to.why"; echo "$to"
 }
 # AXe (github.com/cameroncooke/AXe) reads and touches a simulator's screen, which Apple's simctl
-# does not. A Mac of GitHub's gets it when it is first needed; on the user's, the bridge does it.
+# does not. A Mac of GitHub's gets it when it is first needed; on the user's, the bridge does it. Right
+# after a simulator booted, AXe can run out of time while it gets ready, before it did anything: then it
+# is asked again.
 axe() { # axe <command> [argument…]
   connected
   # shellcheck disable=SC2016
@@ -95,7 +103,13 @@ axe() { # axe <command> [argument…]
       { echo "AXe is not on this Mac: connect it again (mac bridge), or its user runs: brew install cameroncooke/axe/axe" >&2; exit 4; }
     udid=$(xcrun simctl list devices | sed -n "s/^ *devbox (\([0-9A-F-]*\)).*/\1/p" | head -1)
     [ -n "$udid" ] || { echo "no simulator yet: mac sim" >&2; exit 1; }
-    axe "$@" --udid "$udid"' "$@" </dev/null
+    said=$(mktemp)
+    for try in 1 2 3 4 5 6; do
+      code=0; axe "$@" --udid "$udid" 2>"$said" || code=$?
+      [ $code != 0 ] && grep -qiE "timed out .*simulator (accessibility|remote automation)|simulator accessibility preparation deadline expired" "$said" || break
+      [ $try = 6 ] || sleep 5
+    done
+    cat "$said" >&2; rm -f "$said"; exit $code' "$@" </dev/null
 }
 number() { [[ ${1:-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; }
 

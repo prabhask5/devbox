@@ -1,6 +1,7 @@
 package devrexd_test
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -216,6 +217,35 @@ func TestAnAgentThatDiedIsResumed(t *testing.T) {
 			t.Errorf("it forgot what came before:\n%s", c)
 		}
 	})
+}
+
+// Claude Code's words come from a hook and again in its transcript, and either can be behind the other.
+func TestClaudesWordsAreThereOnce(t *testing.T) {
+	if real {
+		t.Skip("only the stand-in is behind when it is told to")
+	}
+	for _, behind := range []string{"late", "early"} {
+		t.Run(behind, func(t *testing.T) {
+			h := start(t)
+			id := h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "say It begins"})
+			h.stands(id, devapi.Idle)
+			h.send(id, "m2", behind+"\nsay One and two\nrun echo one\nrun echo two\nsay Two and three\nwrite a.txt x\nsay Three and four")
+			h.until("the last words", 40e9, func() bool { return said(h.chat(id), "say", "Three and four") })
+			h.stands(id, devapi.Idle)
+			var got []string
+			for _, it := range h.chat(id).Items {
+				switch it.K {
+				case "tools":
+					got = append(got, fmt.Sprint(len(it.Tools)))
+				case "say":
+					got = append(got, it.Text)
+				}
+			}
+			if want := []string{"It begins", "One and two", "2", "Two and three", "1", "Three and four"}; !slices.Equal(got, want) {
+				t.Errorf("the chat: %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 // devrexd ends and starts again, as at an update: every session is as it was.

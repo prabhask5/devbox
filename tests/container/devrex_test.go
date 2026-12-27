@@ -37,6 +37,7 @@ printf 'Defaults!/usr/local/sbin/devbox-root !use_pty, !pam_session, !pam_setcre
 // Each session has a localhost of its own: two run the same server on the same port, neither sees
 // the other's, the devbox reaches both, and what a session leaves running goes with its network.
 func TestASessionsNetworkIsItsOwn(t *testing.T) {
+	t.Parallel()
 	buildVM(t)
 	vm := randomName("devbox-net-")
 	docker(t, "run", "-d", "--rm", "--privileged", "--name", vm, image, "sleep", "300")
@@ -193,6 +194,7 @@ func (p *page) shows(text string) bool {
 // work on copies of one repository, each with its own localhost; a terminal answers; and all of it
 // is there again after the devbox slept.
 func TestDevRexFromThePageToTheTerminal(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	build := func(name, from string) string {
 		out := filepath.Join(dir, name)

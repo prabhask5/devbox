@@ -168,9 +168,15 @@ func (g *Gateway) health() Health {
 			if b := g.vmBusy; !b.failedAt.IsZero() && now.Sub(b.failedAt) >= g.t.BusyFailedFor {
 				add("VM does not say whether anything runs, so it stays awake: " + b.err.Error())
 			}
-			if s.host.Sleep.Mode != config.SleepOff && g.idle != nil && g.idle.IdleMs > int((g.idleLimit(s)+g.t.OverIdleBy).Milliseconds()) {
-				add("VM stayed awake long past the idle limit")
-			}
+		}
+		// A sleep that failed is tried again and again, and says it for as long as one is tried too.
+		idle := g.idle
+		if idle == nil && g.stopErr != "" {
+			idle = g.idleBefore
+		}
+		if g.vm == VMRunning && !g.upSince.IsZero() && now.Sub(g.upSince) >= g.t.SettleFor && s.host.Sleep.Mode != config.SleepOff &&
+			idle != nil && idle.IdleMs > int((g.idleLimit(s)+g.t.OverIdleBy).Milliseconds()) {
+			add("VM stayed awake long past the idle limit")
 		}
 	}
 

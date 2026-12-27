@@ -87,6 +87,24 @@ printf '#!/bin/sh\nshift 5; echo "github: $*" | head -1\n' >"$work/linux/devbox"
 mv "$vm/.local/state/devbox/mac/user" "$work/user"
 grep -q "one of GitHub's" <<<"$(session status)" || fail "status names no Mac of GitHub's"
 [ "$(session run xcodebuild -version)" = "github: xcodebuild -version" ] || fail "a Mac of GitHub's"
+# AXe that is not ready yet is asked again; what it says otherwise is said once.
+mkdir "$work/fake"
+printf '#!/bin/sh\necho "    devbox (ABCD-0) (Booted)"\n' >"$work/fake/xcrun"
+cat >"$work/fake/axe" <<END
+#!/bin/sh
+echo x >>"$work/tries"
+[ "\$1" != swipe ] || { echo "Error: no such place" >&2; exit 1; }
+case \$(wc -l <"$work/tries" | tr -d ' ') in
+  1) echo "Error: Simulator Accessibility preparation deadline expired after framework loading" >&2; exit 1 ;;
+  2) echo "Error: Timed out creating the simulator remote automation session" >&2; exit 1 ;;
+esac
+echo ready
+END
+printf '#!/bin/sh\nshift 5; PATH=%s:$PATH exec "$@"\n' "$work/fake" >"$work/linux/devbox"; chmod 755 "$work/fake"/*
+[ "$(session ui)" = ready ] && [ "$(wc -l <"$work/tries")" -eq 3 ] || fail "AXe that is not ready yet"
+: >"$work/tries"; session swipe 1 2 3 4 2>"$work/said" && fail "a failed swipe was not said"
+[ "$(cat "$work/said")" = "Error: no such place" ] || fail "$(cat "$work/said")"
+[ "$(wc -l <"$work/tries")" -eq 1 ] || fail "a failure of its own is not tried again"
 mv "$work/user" "$vm/.local/state/devbox/mac/user"
 for wrong in "tap" "tap 1" "swipe 1 2 3" "swipe a b c d" "record" "record x.mp4 soon" "type"; do
   # shellcheck disable=SC2086 # words
@@ -108,9 +126,14 @@ if [ "$(uname)" = Darwin ]; then
   in_vm look "$shots/safari-dark.png"
   # What is on its screen, and a finger on it.
   if command -v axe >/dev/null || brew install --quiet cameroncooke/axe/axe; then
-    in_vm run xcrun simctl launch devbox com.apple.Preferences; sleep 5
-    in_vm ui | grep -q '"General"' || fail "ui does not show Settings"
-    in_vm tap General; sleep 2; in_vm ui | grep -q '"About"' || fail "tap opened nothing"
+    # A Mac of GitHub's draws an app's first screen in its own time.
+    shows() {
+      local _
+      for _ in $(seq 20); do in_vm ui >"$work/ui" && grep -q "\"$1\"" "$work/ui" && return; sleep 3; done
+      head -c 3000 "$work/ui"; fail "ui does not show $1"
+    }
+    in_vm run xcrun simctl launch devbox com.apple.Preferences
+    shows General; in_vm tap General; shows About
     in_vm swipe 200 600 200 200
     in_vm record "$shots/settings.mp4" 3; [ "$(wc -c <"$shots/settings.mp4")" -gt 10000 ] || fail "the recording shows nothing"
   fi

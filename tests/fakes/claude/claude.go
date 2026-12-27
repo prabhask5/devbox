@@ -29,6 +29,10 @@ type program struct {
 	n       int
 	keys    chan string
 	dir     string
+	late    bool     // the transcript is behind what it says
+	lines   []byte   // what it is behind by
+	early   bool     // what it says is behind the transcript
+	words   []func() // by how much
 }
 
 // Main is its command line.
@@ -201,7 +205,15 @@ func (p *program) write(v map[string]any) {
 	}
 	v["uuid"], v["timestamp"], v["sessionId"], v["isSidechain"] = p.uuid(), time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), p.session, false
 	data, _ := json.Marshal(v)
-	_, _ = p.script.Write(append(data, '\n'))
+	p.lines = append(append(p.lines, data...), '\n')
+	if !p.late {
+		p.flush()
+	}
+}
+
+func (p *program) flush() {
+	_, _ = p.script.Write(p.lines)
+	p.lines = nil
 }
 
 func (p *program) assistant(part map[string]any) {
@@ -253,6 +265,10 @@ func (p *program) turn(text string) {
 			p.assistant(map[string]any{"type": "tool_use", "id": id, "name": name, "input": input})
 		}
 		switch do {
+		case "late":
+			p.late = true
+		case "early":
+			p.early = true
 		case "slow":
 			ms, _ := strconv.Atoi(with)
 			slow = time.Duration(ms) * time.Millisecond
@@ -265,8 +281,15 @@ func (p *program) turn(text string) {
 					return
 				}
 				said += w
-				if slow > 0 {
-					p.hook("MessageDisplay", map[string]any{"message_id": message, "delta": w, "final": said == with})
+				show := func(final bool) func() {
+					return func() {
+						p.hook("MessageDisplay", map[string]any{"message_id": message, "delta": w, "final": final})
+					}
+				}(said == with)
+				if p.early {
+					p.words = append(p.words, show)
+				} else if slow > 0 || p.late {
+					show()
 				}
 			}
 			p.assistant(map[string]any{"type": "text", "text": with})
@@ -335,6 +358,14 @@ func (p *program) turn(text string) {
 			return
 		}
 	}
+	if p.late {
+		p.late = false
+		p.flush()
+	}
+	for _, show := range p.words {
+		show()
+	}
+	p.early, p.words = false, nil
 	p.hook("Stop", map[string]any{"last_assistant_message": last, "background_tasks": []any{}})
 	p.prompt()
 	for _, h := range held {
