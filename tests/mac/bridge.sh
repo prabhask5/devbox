@@ -126,9 +126,14 @@ if [ "$(uname)" = Darwin ]; then
   in_vm look "$shots/safari-dark.png"
   # What is on its screen, and a finger on it.
   if command -v axe >/dev/null || brew install --quiet cameroncooke/axe/axe; then
-    in_vm run xcrun simctl launch devbox com.apple.Preferences; sleep 5
-    in_vm ui | grep -q '"General"' || fail "ui does not show Settings"
-    in_vm tap General; sleep 2; in_vm ui | grep -q '"About"' || fail "tap opened nothing"
+    # A Mac of GitHub's draws an app's first screen in its own time.
+    shows() {
+      local _
+      for _ in $(seq 20); do in_vm ui >"$work/ui" && grep -q "\"$1\"" "$work/ui" && return; sleep 3; done
+      head -c 3000 "$work/ui"; fail "ui does not show $1"
+    }
+    in_vm run xcrun simctl launch devbox com.apple.Preferences
+    shows General; in_vm tap General; shows About
     in_vm swipe 200 600 200 200
     in_vm record "$shots/settings.mp4" 3; [ "$(wc -c <"$shots/settings.mp4")" -gt 10000 ] || fail "the recording shows nothing"
   fi
