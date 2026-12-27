@@ -104,7 +104,9 @@ func start(t *testing.T) *harness {
 		Artifacts: filepath.Join(home, "artifacts"), Rex: filepath.Join(runtime, "rex", "server.sock"), Socket: filepath.Join(runtime, "devrexd.sock"), Self: self,
 		Run: devrexd.System{Env: []string{"HOME=" + home, "GIT_CONFIG_GLOBAL=" + filepath.Join(home, ".gitconfig")}}, World: devrexd.Shared{}, Version: "test", Quick: 50 * time.Millisecond,
 		Env: map[string]string{
-			"HOME": home, "IS_SANDBOX": "1", "ANTHROPIC_BASE_URL": h.model.URL, "ANTHROPIC_API_KEY": "FAKEFAKEFAKEFAKEFAKE", "FAKE_KEY": "FAKE",
+			// The machine's own (GitHub's runners set it for every shell) would have opencode read another configuration.
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+			"HOME":            home, "IS_SANDBOX": "1", "ANTHROPIC_BASE_URL": h.model.URL, "ANTHROPIC_API_KEY": "FAKEFAKEFAKEFAKEFAKE", "FAKE_KEY": "FAKE",
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "NO_PROXY": "127.0.0.1,localhost", "SHELL": "/bin/bash",
 		},
 	}

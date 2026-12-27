@@ -331,12 +331,13 @@ func (m *Model) messages(w http.ResponseWriter, r *http.Request, body map[string
 			user, answered = s, 0
 			continue
 		}
+		done := false // the script was found: opencode says behind it that it read the picture
 		for _, c := range list(msg["content"]) {
 			o := object(c)
 			switch str(o["type"]) {
 			case "text":
-				if t := str(o["text"]); asked(t) || !strings.HasPrefix(t, "<system-reminder>") && !strings.HasPrefix(t, "[Request interrupted") {
-					user, answered = t, 0
+				if t := str(o["text"]); asked(t) || !done && !strings.HasPrefix(t, "<system-reminder>") && !strings.HasPrefix(t, "[Request interrupted") {
+					user, answered, done = t, 0, asked(t)
 				}
 			case "tool_result":
 				answered++

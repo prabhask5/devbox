@@ -12,6 +12,7 @@ finish() { code=$?; for pid in "${pids[@]:-}"; do [ -z "$pid" ] || kill "$pid" 2
   [ $code = 0 ] || tail -n 30 "$work"/*.log "$work"/mac/*.log 2>/dev/null; rm -rf "$work"; exit $code; }
 trap finish EXIT
 fail() { echo "FAILED: $*" >&2; exit 1; }
+trap 'echo "FAILED: line $LINENO: $BASH_COMMAND" >&2' ERR
 eventually() { local _; for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return; sleep 0.2; done; fail "never: $*"; }
 sshd=$(PATH=$PATH:/usr/sbin command -v sshd)
 
@@ -87,6 +88,15 @@ printf '#!/bin/sh\nshift 5; echo "github: $*" | head -1\n' >"$work/linux/devbox"
 mv "$vm/.local/state/devbox/mac/user" "$work/user"
 grep -q "one of GitHub's" <<<"$(session status)" || fail "status names no Mac of GitHub's"
 [ "$(session run xcodebuild -version)" = "github: xcodebuild -version" ] || fail "a Mac of GitHub's"
+# A simulator that has just started, on a busy Mac, does not say what is on its screen at once: asked until it does.
+mkdir "$work/fakes"
+printf '#!/bin/sh\necho "    devbox (0A1B) (Booted)"\n' >"$work/fakes/xcrun"
+printf '#!/bin/sh\necho x >>%s/tries; [ "$(grep -c x %s/tries)" -ge 3 ] || { echo "deadline expired" >&2; exit 1; }\necho "$*"\n' "$work" "$work" >"$work/fakes/axe"
+printf '#!/bin/sh\nshift 5; PATH=%s:$PATH exec "$@"\n' "$work/fakes" >"$work/linux/devbox"
+chmod 755 "$work"/fakes/*
+[ "$(DEVBOX_MAC_PAUSE=0 session ui)" = "describe-ui --udid 0A1B" ] || fail "ui gave up on a simulator that was not ready"
+rm "$work/tries"
+[ "$(DEVBOX_MAC_PAUSE=0 session tap 1 2)" = "tap -x 1 -y 2 --udid 0A1B" ] && [ "$(grep -c x "$work/tries")" = 4 ] || fail "a tap did not wait for the simulator, or touched twice"
 mv "$work/user" "$vm/.local/state/devbox/mac/user"
 for wrong in "tap" "tap 1" "swipe 1 2 3" "swipe a b c d" "record" "record x.mp4 soon" "type"; do
   # shellcheck disable=SC2086 # words
