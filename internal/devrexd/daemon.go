@@ -110,7 +110,7 @@ func New(ctx context.Context, o Options) (*Daemon, error) {
 		return nil, err
 	}
 	d := &Daemon{o: o, log: o.Log, db: db, mux: http.NewServeMux(), ctx: ctx, sessions: map[string]*session{}, rexUp: make(chan struct{})}
-	d.machines.all = map[string]*box{}
+	d.machines.of = map[string]chan struct{}{}
 	d.lines.views = map[chan devapi.Event]bool{}
 	if o.Docker != "" {
 		d.docker = newDockers(d)

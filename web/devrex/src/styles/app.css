@@ -4703,13 +4703,6 @@ ins .w {
 .panel .strip {
   grid-template-columns: repeat(3, 1fr);
 }
-.mach {
-  display: grid;
-  gap: 0;
-}
-.mach .bar {
-  margin: 2px 16px 14px;
-}
 /* a picture of a screen: an invented reading app, drawn small */
 .shot {
   position: relative;

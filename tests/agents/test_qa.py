@@ -3,6 +3,7 @@ it is left when it was stopped, ran out of time, failed, or lost its keeper."""
 
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -85,21 +86,35 @@ class Qa(unittest.TestCase):
         self.assertEqual(about["terminal"], "01a26005-0000-7000-8000-000000000001")
 
     def devbox(self):
-        """A session of DevRex, whose `devbox` writes down what it was asked and runs a command as a machine would."""
+        """A session of DevRex, whose `devbox` writes down what it was asked and runs a command as a machine would:
+        in a copy of its own, with ports that are not here until `standards machine open` has them here."""
         there = self.home / "bin"
         there.mkdir()
+        self.far = self.port + 1
         (there / "devbox").write_text(
             "#!/bin/bash\nprintf '%s\\n' \"$*\" >>\"$HOME/asked\"\n"
-            'case "$2" in where) echo github ;; run) while [ "$1" != -- ]; do shift; done; shift; exec bash -c "$*" ;; esac\n'
+            'case "$2" in where) echo github ;; start) [ ! -e "$HOME/none" ] || { echo "CI waits" >&2; exit 3; } ;;\n'
+            f'run) while [ "$1" != -- ]; do shift; done; shift; exec bash -c "${{*//{self.port}/{self.far}}}" ;; esac\n'
         )
-        (there / "devbox").chmod(0o755)
+        (there / "standards").write_text(
+            f"#!{sys.executable}\nimport socket, sys, threading\n"
+            "open(sys.argv[0] + '.log', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "def pump(a, b):\n    while d := a.recv(65536):\n        b.sendall(d)\n    b.shutdown(socket.SHUT_WR)\n"
+            "at = socket.create_server(('127.0.0.1', int(sys.argv[-1])))\n"
+            "while True:\n    near = at.accept()[0]\n    try:\n"
+            f"        far = socket.create_connection(('127.0.0.1', {self.far}))\n"
+            "    except OSError:\n        near.close(); continue\n"
+            "    threading.Thread(target=pump, args=(near, far), daemon=True).start()\n    threading.Thread(target=pump, args=(far, near), daemon=True).start()\n"
+        )
+        for program in there.iterdir():
+            program.chmod(0o755)
         self.env |= {"DEVREX_SESSION": "s1", "PATH": f"{there}:{os.environ['PATH']}"}
         return lambda: (self.home / "asked").read_text().splitlines()
 
     def test_a_command_goes_where_it_fits(self):
         done = self.qa("run", "--", "echo here && exit 3")
         self.assertEqual((done.returncode, done.stdout), (3, "here\n"))
-        self.assertIn("for a session of DevRex", self.qa("run", "--on", "github", "--", "true").stderr)
+        self.assertIn("this is no devbox", self.qa("run", "--on", "github", "--", "true").stderr)
         asked = self.devbox()
         self.assertEqual(self.qa("run", "--", "echo", "far away").stdout, "far away\n")
         self.qa("run", "--on", "mac", "--", "true")
@@ -111,12 +126,39 @@ class Qa(unittest.TestCase):
         down = "kill $(cat pid) && rm pid && echo undone >undone"
         done = self.qa("start", "web", "--url", self.url, "--needs", "1", "--stop", down, "--", up)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertTrue(self.up())
+        self.assertTrue(self.up(), "its page is here")
+        self.assertIn(f"web: 0 MB, here: {up} (on github)", re.sub(r"\d+ MB, here", "0 MB, here", self.qa("status").stdout))
         self.qa("clean")
-        self.assertTrue(self.gone())
+        self.assertTrue(self.gone(), "and so is its end")
         self.assertEqual((self.repo / "undone").read_text(), "undone\n")
         self.assertTrue(asked()[0].startswith("machine where -- setsid"))
+        self.assertEqual(asked()[1], "machine start")
         self.assertEqual(asked()[-1], f"machine run --on github -- {down}")
+        self.assertEqual((self.home / "bin/standards.log").read_text(), f"machine open {self.port}\n")
+
+    def test_a_server_on_a_machine_is_here_at_every_port_it_was_asked_for(self):
+        self.devbox()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            other = s.getsockname()[1]
+        started = self.server("--on", "github", "--open", str(other))
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertTrue(self.up())
+        urllib.request.urlopen(f"http://127.0.0.1:{other}/", timeout=5).close()
+        self.qa("stop", "web")
+        self.assertTrue(self.gone())
+
+    def test_with_no_machine_to_be_had_a_stack_runs_here(self):
+        asked = self.devbox()
+        (self.home / "none").touch()
+        started = self.server()
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertIn("on devbox after all", started.stderr)
+        self.assertTrue(self.up())
+        self.assertEqual([a.split()[1] for a in asked()], ["where", "start"])
+        self.qa("clean")
+        told = self.server("--on", "github")
+        self.assertEqual((told.returncode, told.stderr), (3, "CI waits\n"))
 
     def test_pages_are_photographed_in_both_engines_and_shown(self):
         asked = self.devbox()

@@ -50,16 +50,18 @@ class Skills(unittest.TestCase):
 
     def test_android_goes_to_a_machine_in_a_session(self):
         with tempfile.TemporaryDirectory() as home:
-            fake = Path(home) / "devbox"
+            fake = Path(home) / "standards"
             fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >{home}/asked\nprintf picture\n")
             fake.chmod(0o755)
             env = {"PATH": f"{home}:{os.environ['PATH']}", "HOME": home, "DEVREX_SESSION": "s1"}
             android = str(SKILLS / "qa-mobile/scripts/android.sh")
             subprocess.run(["bash", android, "adb", "shell", "input text 'a b'"], env=env, check=True)
             asked = (Path(home) / "asked").read_text()
-            self.assertTrue(asked.startswith("machine\nrun\n--on\ngithub\n--\nenv\nANDROID_THERE=1\n"), asked[:80])
+            self.assertTrue(asked.startswith("machine\nrun\n--no-files\n--\nenv\nANDROID_THERE=1\n"), asked[:80])
             self.assertTrue(asked.endswith("\nandroid.sh\nadb\nshell\ninput text 'a b'\n"), asked[-80:])
             self.assertIn(Path(android).read_text().strip(), asked)
+            subprocess.run(["bash", android, "run", "./gradlew", "installDebug"], env=env, check=True)
+            self.assertTrue((Path(home) / "asked").read_text().startswith("machine\nrun\n--\nenv\n"), "a build needs the repository")
             shot = Path(home) / "home.png"
             said = subprocess.run(["bash", android, "look", str(shot)], env=env, check=True, capture_output=True, text=True)
             self.assertEqual((said.stdout, shot.read_text()), (f"{shot}\n", "picture"))

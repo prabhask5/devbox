@@ -185,16 +185,11 @@ type Command struct {
 	About string `json:"about"`
 }
 
-// Machine is one from GitHub, and the session it works for.
+// Machine is what a session has of GitHub's.
 type Machine struct {
-	ID      string `json:"id"`
-	Session string `json:"session"`
-	Title   string `json:"title"`
-	System  string `json:"system"`
-	CPUs    int    `json:"cpus,omitempty"`
-	Memory  int64  `json:"memory,omitempty"`
-	State   string `json:"state"` // starting or up
-	Since   int64  `json:"since"`
+	System string `json:"system"` // Linux, macOS, or both
+	State  string `json:"state"`  // starting or up
+	Since  int64  `json:"since"`
 }
 
 // Shot is a picture of a screen.

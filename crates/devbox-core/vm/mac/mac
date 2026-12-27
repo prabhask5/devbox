@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A Mac for what Linux cannot do: Xcode, the iOS Simulator. The user's own, when they connected one;
-# else, in a session of DevRex's, one of GitHub's that the session has to itself.
+# else one of GitHub's, which `standards machine` hires for this checkout.
 set -euo pipefail
 usage() {
   cat <<'TEXT'
@@ -30,8 +30,8 @@ through=(); [ -z "${DEVREX_SESSION:-}" ] || through=(-o "ProxyCommand=${DEVREXD:
 on_mac() { ssh -F /dev/null -i "$key" -p "$port" -l "$(cat "$state/user")" -o IdentitiesOnly=yes -o BatchMode=yes \
   -o UserKnownHostsFile="$state/known_hosts" -o HostKeyAlias=devbox-mac -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o LogLevel=ERROR \
   ${through[@]+"${through[@]}"} "$@"; }
-# Sets where: user, or github, a machine that `devbox machine` starts for this session. With
-# neither it says how the user connects one.
+# Sets where: user, or github, which standards has in a repository of GitHub's. With neither it
+# says how the user connects one.
 connected() {
   where=user
   if [ -s "$state/user" ]; then
@@ -42,7 +42,7 @@ connected() {
     done
   fi
   where=github
-  [ -z "${DEVREX_SESSION:-}" ] || return 0
+  command -v standards >/dev/null && git config --get remote.origin.url 2>/dev/null | grep -q '[@/]github\.com[:/]' && return
   cat >&2 <<'TEXT'
 no Mac is connected. The user connects one that has `ssh devbox`, in a terminal there:
   bash <(ssh devbox mac bridge)
@@ -50,13 +50,14 @@ TEXT
   exit 3
 }
 quote() { local word; for word; do printf "'%s' " "$(printf %s "$word" | sed "s/'/'\\\\''/g")"; done; }
-# The Mac's login shell, for the PATH its owner set up; awake while the command runs. A Mac of
-# GitHub's gets the repository by itself, and runs in the same directory of its copy.
+# The Mac's login shell, for the PATH its owner set up; awake while the command runs. On a Mac of
+# GitHub's both outputs come as one, so what a script says goes to the end, and only when it failed.
 there() { # there [-t] <script> [argument…]
   local tty=-T; [ "$1" != -t ] || { tty=-t; shift; }
   if [ "$where" = github ]; then
-    local own=$1; shift
-    devbox machine run --on mac -- bash -c "$own" mac "$@"
+    # shellcheck disable=SC2016
+    standards machine run --mac --no-files -- bash -c 'said=$(mktemp); own=$1; shift; code=0
+      bash -c "$own" mac "$@" 2>"$said" || code=$?; [ $code = 0 ] || cat "$said"; rm -f "$said"; exit $code' mac "$@"
     return
   fi
   local script='command -v caffeinate >/dev/null && caffeinate -i -w $$ & '$1; shift
@@ -86,7 +87,7 @@ send() {
 fetch() { # fetch <to> <script> [argument…]
   local to=$1; shift
   if ! there "$@" </dev/null >"$to.part" 2>"$to.why" || [ ! -s "$to.part" ]; then
-    cat "$to.why" >&2; rm -f "$to.part" "$to.why"
+    cat "$to.why" >&2; [ "$where" = user ] || cat "$to.part" >&2; rm -f "$to.part" "$to.why"
     return 1
   fi
   base64 -d <"$to.part" >"$to"; rm -f "$to.part" "$to.why"; echo "$to"
@@ -127,7 +128,7 @@ case $command in
   status)
     connected
     if [ "$where" = github ]; then
-      echo "no Mac of the user's is connected: the next mac command gets one of GitHub's for this session, which takes a minute or two"
+      echo "no Mac of the user's is connected: the next mac command gets one of GitHub's for this repository, which can take minutes"
       exit 0
     fi
     # shellcheck disable=SC2016
@@ -137,17 +138,20 @@ case $command in
     [ $# -gt 0 ] || { usage >&2; exit 2; }
     [ "$1" != -- ] || shift
     connected
-    [ "$where" = user ] || exec devbox machine run --on mac -- "$@"
+    [ "$where" = user ] || exec standards machine run --mac -- "$@"
     repository; send
     # shellcheck disable=SC2016
     if [ -t 0 ] && [ -t 1 ]; then there -t 'cd "$1" && shift && exec "$@"' "$copy/$inside" "$@"
     else there 'cd "$1" && shift && exec "$@"' "$copy/$inside" "$@" </dev/null; fi ;;
   sim)
     connected
+    # A Mac of GitHub's has an iPhone on already, which becomes devbox's.
     # shellcheck disable=SC2016
-    there 'set -e; xcrun simctl list devices | grep -q "^ *devbox (" || {
+    there 'set -e; xcrun simctl list devices | grep -q "^ *devbox (" || if [ -z "$1" ] && [ -n "$SIMULATOR_UDID" ]; then
+        xcrun simctl rename "$SIMULATOR_UDID" devbox
+      else
         type=${1:-$(xcrun simctl list devicetypes | sed -n "s/^\(iPhone [0-9][0-9]*\) (.*/\1/p" | sort -t" " -k2n | tail -1)}
-        xcrun simctl create devbox "$type" >/dev/null; echo "made a simulator: $type"; }
+        xcrun simctl create devbox "$type" >/dev/null; echo "made a simulator: $type"; fi
       xcrun simctl bootstatus devbox -b >/dev/null; echo "devbox is booted"' "$@" </dev/null ;;
   look)
     [ $# -eq 1 ] || { usage >&2; exit 2; }
@@ -185,7 +189,7 @@ case $command in
     there 'cd "$1" && tar -cf - -- "$2" | gzip -c | base64' "$copy/$inside" "$1" </dev/null | base64 -d | tar -xzf - -C "${2:-.}" ;;
   clean)
     connected
-    if [ "$where" = github ]; then echo "GitHub's Mac goes with the session"; exit 0; fi
+    if [ "$where" = github ]; then echo "GitHub's Mac ends by itself ten minutes after its last command, and now with: standards machine stop"; exit 0; fi
     repository
     # shellcheck disable=SC2016
     there 'if command -v xcrun >/dev/null; then xcrun simctl shutdown devbox 2>/dev/null; xcrun simctl delete devbox 2>/dev/null; fi; rm -rf "$1"' "$copy" </dev/null

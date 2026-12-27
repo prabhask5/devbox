@@ -89,9 +89,6 @@ function Details({ s, close }: { s: Session; close: () => void }): JSX.Element {
         icon: ICON.cloud,
         name: "Machine",
         about: `GitHub, ${chat.machine.system}, ${chat.machine.state === "starting" ? "starting" : `up ${span(now - chat.machine.since)}`}`,
-        press: () => {
-          to("/settings/machines");
-        },
       });
     list.push({
       icon: ICON.clock,

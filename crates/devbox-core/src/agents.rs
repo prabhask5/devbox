@@ -857,12 +857,15 @@ fn kit_hooks(
     for (i, kit) in setup.kits.iter().enumerate() {
         for hook in kit.format.iter().flat_map(|f| &f.hooks) {
             let agent = hook.agent.clone();
-            // OpenCode's one event that is a hook here: its plugin is devbox's to write.
-            if !["claude", "codex"].contains(&agent.as_str())
-                && (agent.as_str(), hook.event.as_str()) != ("opencode", OPENCODE_BEFORE)
-            {
+            // OpenCode's two events that are hooks here: its plugin is devbox's to write.
+            let runs = match agent.as_str() {
+                "claude" | "codex" => true,
+                "opencode" => [OPENCODE_BEFORE, OPENCODE_BEGINS].contains(&hook.event.as_str()),
+                _ => false,
+            };
+            if !runs {
                 done.notes.push(format!(
-                    "the kit {}: a hook for {agent} ({}) is left out: devbox sets up kits' hooks for claude and codex, and {OPENCODE_BEFORE} for opencode",
+                    "the kit {}: a hook for {agent} ({}) is left out: devbox sets up kits' hooks for claude and codex, and {OPENCODE_BEFORE} and {OPENCODE_BEGINS} for opencode",
                     kit.name, hook.event
                 ));
                 continue;
@@ -902,15 +905,19 @@ fn note_hook(done: &mut Applied, one: &FromKit) {
 /// `OpenCode`'s event before a tool runs, which a kit's hook may name.
 const OPENCODE_BEFORE: &str = "tool.execute.before";
 
+/// `OpenCode`'s event at the beginning of a session, which a kit's hook may name.
+const OPENCODE_BEGINS: &str = "session.created";
+
 /// The first line of the plugin that runs the kits' hooks: how its file is told apart.
-const OPENCODE_KITS_MARK: &str =
-    "// devbox: runs the hooks of your agent kits before a tool. Written by devbox.";
+const OPENCODE_KITS_MARK: &str = "// devbox: runs the hooks of your agent kits before a tool";
 
 /// Where that plugin is, under the home.
 const OPENCODE_KITS: &str = ".config/opencode/plugins/devbox-kits.js";
 
 /// The kits' hooks for `OpenCode`, which has plugins and no hooks: one plugin gives each command
-/// what the other agents give it, and refuses the tool when it ends with 2.
+/// what the other agents give it, and refuses the tool when it ends with 2. What a command says at
+/// the beginning of a session is part of what the model is told in it, the same each time: the
+/// provider's cache of the conversation would be lost otherwise.
 fn opencode_kit_hooks(system: &dyn System, home: &Path, from_kits: &[FromKit], done: &mut Applied) {
     let path = home.join(OPENCODE_KITS);
     let ours = |data: &[u8]| data.starts_with(OPENCODE_KITS_MARK.as_bytes());
@@ -927,18 +934,37 @@ fn opencode_kit_hooks(system: &dyn System, home: &Path, from_kits: &[FromKit], d
     }
     let hooks: Vec<Value> = wanted
         .iter()
-        .map(|h| json!({"matcher": h.hook.matcher, "command": h.hook.command, "timeout": h.hook.timeout}))
+        .map(|h| json!({"event": h.hook.event, "matcher": h.hook.matcher, "command": h.hook.command, "timeout": h.hook.timeout}))
         .collect();
     let text = format!(
-        r#"{OPENCODE_KITS_MARK}
-import {{ spawnSync }} from "node:child_process";
+        r#"{OPENCODE_KITS_MARK}, and at the beginning of a session. Written by devbox.
+import {{ execFile, spawnSync }} from "node:child_process";
 
 const HOOKS = {hooks};
+const told = new Map();
+
+const begin = (directory) =>
+  Promise.all(
+    HOOKS.filter((h) => h.event === "session.created").map(
+      ({{ command, timeout }}) =>
+        new Promise((done) => {{
+          const run = execFile("bash", ["-c", command], {{ cwd: directory, timeout: timeout * 1000 }}, (wrong, out) => done(wrong ? "" : out.trim()));
+          run.stdin.end(JSON.stringify({{ cwd: directory }}));
+        }}),
+    ),
+  ).then((all) => all.filter(Boolean).join("\n\n"));
 
 export const DevboxKits = async ({{ directory }}) => ({{
+  "experimental.chat.system.transform": async (input, output) => {{
+    const session = input.sessionID;
+    if (!session) return; // it asks a model for more than a session's answers: its title
+    if (!told.has(session)) told.set(session, begin(directory));
+    const lines = await told.get(session);
+    if (lines) output.system.push(lines);
+  }},
   "tool.execute.before": async (input, output) => {{
-    for (const {{ matcher, command, timeout }} of HOOKS) {{
-      if (matcher && matcher !== input.tool) continue;
+    for (const {{ event, matcher, command, timeout }} of HOOKS) {{
+      if (event !== "tool.execute.before" || (matcher && matcher !== input.tool)) continue;
       const call = {{ tool_name: input.tool, tool_input: output.args, cwd: output.args?.workdir ?? directory }};
       const said = spawnSync("bash", ["-c", command], {{ input: JSON.stringify(call), encoding: "utf8", timeout: timeout * 1000 }});
       if (said.status === 2) throw new Error(said.stderr || `refused by ${{command}}`);

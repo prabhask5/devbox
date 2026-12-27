@@ -13,7 +13,6 @@ export type Act =
   | { do: "shots"; session: string }
   | { do: "spot"; session: string; shot: string; x: number; y: number; text: string; id: string }
   | { do: "spots-send"; session: string }
-  | { do: "machine-stop"; machine: string }
   | { do: "schedule"; schedule: Omit<Schedule, "id"> & { id?: string } }
   | { do: "schedule-run"; id: string }
   | { do: "schedule-drop"; id: string }

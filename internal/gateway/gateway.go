@@ -103,7 +103,7 @@ type Options struct {
 	// Devrexd is where devrexd listens in the VM, for tests that run their own; "" is what the VM
 	// says once the gateway put it there.
 	Devrexd string
-	// Web is how DevRex reaches the internet: push services, and GitHub's keys for its machines. Nil is directly.
+	// Web is how DevRex reaches the internet: push services. Nil is directly.
 	Web http.RoundTripper
 	// Resolve looks a host name up, for the house's own address (sshtrust.go); nil is the
 	// system's resolver.

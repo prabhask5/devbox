@@ -2,7 +2,7 @@
 """Runs what a test environment needs, and makes sure it goes away again.
 
   qa run [--on X] -- <command...>       a build, a suite, any command, where it fits
-  qa start <name> [--on X] [--url U] [--stop CMD] [--for 2h] [--needs MB] -- <command...>
+  qa start <name> [--on X] [--url U] [--open PORT] [--stop CMD] [--for 2h] [--needs MB] -- <command...>
   qa shots [address] <route...> [--state FILE]   photographs pages: phone and computer, day and night,
                        Chromium and WebKit; prints what a machine can see is wrong, and shows them on DevRex
   qa status            what runs, from every repository, with its memory
@@ -11,10 +11,14 @@
   qa tried <what> [--result R]   writes down what you tried and how it went, for the pull request
   qa clean [--all]     everything this repository started, its browsers, .qa/ and .playwright-cli/
 
-A command runs on devbox, or on a machine of GitHub's that this session has to itself when it is too
-much for devbox: a whole build, a suite, a stack. Which, devbox decides; --on devbox, github or mac
-says it yourself. Its output, exit code and ports come back, and so does what it changes in the
-repository, as if it had run here. What git ignores does not travel.
+A command runs on devbox, or on a machine of GitHub's that this checkout has to itself (`standards
+machine`) when it is too much for devbox: a whole build, a suite, a stack. Which, devbox decides; --on
+devbox, github or mac says it yourself. The checkout goes there as it is, without what git ignores;
+the output and the exit code come back. What the command makes stays there: `standards machine get
+<path>`. With no machine to be had now it runs here, or ends with 3 when --on said github or mac.
+
+What `start` runs on a machine is here at the port of --url, and of each --open: web pages and APIs,
+no database and no WebSocket. A program that needs those runs there too: `qa run --on github -- ...`.
 
 `start` refuses when less than --needs MB of memory is free, runs the command in the background in
 the current directory and returns when it is ready: when --url answers or, with --stop, when the
@@ -37,6 +41,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -191,7 +196,11 @@ def stop(thing, about):
 
 def there():
     """`devbox machine`, where devbox has DevRex and this is one of its sessions; else nothing."""
-    return ["devbox", "machine"] if os.environ.get("DEVREX_SESSION") and shutil.which("devbox") else None
+    return MACHINE if os.environ.get("DEVREX_SESSION") and shutil.which("devbox") else None
+
+
+MACHINE = ["devbox", "machine"]
+LOCAL = ("localhost", "127.0.0.1", "[::1]", "::1")
 
 
 def shell(command):
@@ -202,20 +211,42 @@ def shell(command):
 def once(args):
     if not args.command:
         fail("no command: qa run -- <command>")
-    if there():
-        os.execvp("devbox", [*there(), "run", *(["--on", args.on] if args.on else []), "--", *args.command])
+    if there() or args.on in ("github", "mac") and shutil.which("devbox"):
+        os.execvp("devbox", [*MACHINE, "run", *(["--on", args.on] if args.on else []), "--", *args.command])
     if args.on in ("github", "mac"):
-        fail("a machine of GitHub's is for a session of DevRex")
+        fail("this is no devbox")
     os.execvp("bash", ["bash", "-c", shell(args.command)])
 
 
 def elsewhere(args):
-    """Where `start` runs, when that is not devbox."""
-    if args.on == "devbox" or not there():
+    """Where `start` runs, when that is not devbox: the machine is there when this returns."""
+    if args.on == "devbox" or not (there() or args.on):
         return None
-    said = subprocess.run([*there(), "where", *(["--on", args.on] if args.on else []), "--", *args.command], capture_output=True, text=True)
-    place = said.stdout.strip()
-    return place if said.returncode == 0 and place != "devbox" else None
+    if not shutil.which("devbox"):
+        fail("this is no devbox")
+    place = args.on
+    if not place:
+        said = subprocess.run([*MACHINE, "where", "--", *args.command], capture_output=True, text=True)
+        place = said.stdout.strip()
+        if said.returncode or place == "devbox":
+            return None
+    if subprocess.run([*MACHINE, "start", *(["--on", args.on] if args.on else [])]).returncode == 0:
+        return place
+    if args.on:
+        sys.exit(3)  # it said why
+    print("qa: on devbox after all", file=sys.stderr)
+    return None
+
+
+def door(on, port):
+    """A port of the machine, here: tried until the machine has it, and left when the machine has ended."""
+    mac = ["--mac"] if on == "mac" else []
+    for _ in range(100):
+        began = time.monotonic()
+        subprocess.run(["standards", "machine", "open", *mac, str(port)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if time.monotonic() - began > 15:
+            return
+        time.sleep(3)
 
 
 def start(args):
@@ -224,13 +255,18 @@ def start(args):
     command = args.command
     if not command:
         fail("no command: qa start <name> … -- <command>")
+    what = " ".join(command)
     on = elsewhere(args)
     if on:
-        # The whole of it goes there, its end too, and its ports are here.
-        far = [*there(), "run", "--on", on, "--"]
-        command = [*far, shell(command)]
+        # The whole of it goes there, its end too, and its pages are here.
+        far = [*MACHINE, "run", "--on", on, "--"]
+        at = urllib.parse.urlsplit(args.url or "")
+        ports = [*([at.port or 80] if at.hostname in LOCAL else []), *args.open]
+        doors = "".join(f"{shlex.join([sys.executable, __file__, 'door', on, str(port)])} & " for port in dict.fromkeys(ports))
+        command = ["bash", "-c", f"{doors}exec {shlex.join([*far, shell(command)])}"]
         args.stop = args.stop and shlex.join([*far, args.stop])
-        args.needs, args.wait = 0, args.wait + 240
+        args.needs, args.wait = 0, args.wait + 60
+        what += f" (on {on})"
     owner = root()
     thing = place(args.name, owner)
     old = read(thing)
@@ -245,7 +281,7 @@ def start(args):
         status(None)
         fail(f"{args.name} needs {args.needs} MB and {free} MB is free: stop what is not needed any more")
     thing.mkdir(parents=True)
-    about = {"name": args.name, "owner": owner, "dir": os.getcwd(), "command": command, "stop": args.stop, "seconds": args.for_, "url": args.url}
+    about = {"name": args.name, "owner": owner, "dir": os.getcwd(), "command": command, "what": what, "stop": args.stop, "seconds": args.for_, "url": args.url}
     if os.environ.get("DEVBOX_SESSION"):
         about["terminal"] = os.environ["DEVBOX_SESSION"]
     write(thing, about)
@@ -262,7 +298,7 @@ def start(args):
             fail(f"{args.name} ended instead of starting\n{output}".rstrip())
         done = about.get("code") == 0 if args.stop else "session" in about and time.monotonic() - began > 1
         if done and (not args.url or answers(args.url)):
-            note(f"started {args.name}: {' '.join(command)}", args.url and f"{args.url} answers")
+            note(f"started {args.name}: {what}", args.url and f"{args.url} answers")
             print(f"{args.name} is up; qa clean stops it, or it stops by itself in {args.for_ // 60} min")
             return
         time.sleep(0.2)
@@ -309,7 +345,7 @@ def status(_):
             print(f"{about['name']}: left over in {about['dir']} (qa clean{'' if about['owner'] == here else ' --all'})")
             continue
         used = sum(p[2] for p in table.values() if p[1] == about.get("session"))
-        print(f"{about['name']}: {used} MB, {'here' if about['owner'] == here else about['owner']}: {' '.join(about['command'])}")
+        print(f"{about['name']}: {used} MB, {'here' if about['owner'] == here else about['owner']}: {about.get('what') or ' '.join(about['command'])}")
     free = free_mb()
     disk = shutil.disk_usage("/").free // 10**9
     print(f"free: {'?' if free is None else free} MB of memory, {disk} GB of disk")
@@ -360,6 +396,8 @@ def clean(args):
 def main():
     if sys.argv[1:2] == ["keep"]:
         return keep(Path(sys.argv[2]))
+    if sys.argv[1:2] == ["door"]:
+        return door(sys.argv[2], int(sys.argv[3]))
     parser = argparse.ArgumentParser(prog="qa", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(required=True, metavar="command")
     one = commands.add_parser("run")
@@ -373,6 +411,7 @@ def main():
     one.add_argument("--on", choices=ON)
     one.add_argument("name")
     one.add_argument("--url")
+    one.add_argument("--open", type=int, action="append", default=[], metavar="PORT")
     one.add_argument("--stop", default="")
     one.add_argument("--for", dest="for_", type=seconds, default="2h")
     one.add_argument("--needs", type=int, default=400, metavar="MB")

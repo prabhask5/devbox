@@ -598,18 +598,33 @@ func sortModels(models []devapi.Model) {
 	})
 }
 
-// where says of a step that `qa` ran elsewhere where that was: its first line says it.
+// where says of a step that ran elsewhere where that was: the command itself says it, or a line of
+// `qa`, which stands before or after what the command printed.
 func where(t *devapi.Tool) {
-	first, _, _ := strings.Cut(t.Out, "\n")
-	switch {
-	case strings.HasPrefix(first, "qa: on github"):
-		t.Where = "github"
-	case strings.HasPrefix(first, "qa: on mac"), strings.HasPrefix(t.Arg, "mac "):
-		t.Where = "mac"
+	t.Where = there(t.Arg)
+	for _, m := range ran.FindAllStringSubmatch(t.Out, -1) {
+		t.Where = map[string]string{onGitHub: onGitHub, onMac: onMac}[m[1]]
 	}
 	if rest, ok := strings.CutPrefix(t.Arg, "qa run -- "); ok {
 		t.Arg = rest
 	}
+}
+
+var ran = regexp.MustCompile(`(?m)^qa: on (github|mac|devbox)\b`)
+
+// hires are the commands that work on a machine of GitHub's by themselves.
+var hires = regexp.MustCompile(`(?:^|[\s;&|(])standards\s+(?:(machine)\s+(?:run|start|up|open|get)\b(\s+--mac\b)?|iphone\s+open\b)`)
+
+func there(command string) string {
+	switch m := hires.FindStringSubmatch(command); {
+	case strings.HasPrefix(command, "mac "):
+		return onMac
+	case m == nil:
+		return ""
+	case m[1] == "" || m[2] != "":
+		return onMac
+	}
+	return onGitHub
 }
 
 var docCommand = regexp.MustCompile(`^devbox doc (\w+)(?: (\S+))?`)

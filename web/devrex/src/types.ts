@@ -181,13 +181,9 @@ export interface PowerNote {
   why: string;
 }
 
+/** What a session has of GitHub's. */
 interface Machine {
-  id: string;
-  session: string;
-  title: string;
-  system: "Linux" | "macOS";
-  cpus?: number;
-  memory?: number;
+  system: "Linux" | "macOS" | "Linux and macOS";
   state: "starting" | "up";
   since: number;
 }
@@ -209,7 +205,6 @@ export interface Settings {
   connections: { id: string; name: string; state: "in" | "out"; builtIn?: string }[];
   mac?: { name: string; connected: boolean; about: string; agents: boolean };
   computers: { id: string; name: string; seen: number }[];
-  machines: { used: number; free: number; from?: number; now: Machine[] };
   devices: { id: string; name: string; how: string; here: boolean; seen: number }[];
   pin: boolean;
   repos: { name: string; state: string; kept?: boolean }[];

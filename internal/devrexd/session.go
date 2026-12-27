@@ -99,6 +99,7 @@ func newID() string {
 func (d *Daemon) newSession(k kept) *session {
 	s := &session{d: d, k: k, turn: k.Started}
 	s.chat = newChat(s.changed)
+	s.chat.hired = func() { s.d.lookAfter(s) }
 	switch k.Agent {
 	case devapi.Claude:
 		s.bot = &claude{s: s}
@@ -749,6 +750,11 @@ func (s *session) loses(ctx context.Context) devapi.Closing {
 		}
 	}
 	out.Started = append(out.Started, s.d.beside(k)...)
+	s.chat.mu.Lock()
+	if s.chat.head.Machine != nil {
+		out.Started = append(out.Started, "a GitHub machine")
+	}
+	s.chat.mu.Unlock()
 	return out
 }
 
@@ -787,7 +793,7 @@ func (d *Daemon) close(ctx context.Context, s *session) {
 	}
 	d.say("session", map[string]any{"id": k.ID, "gone": true})
 	d.wrote()
-	d.wg.Go(func() { d.endMachines(k.ID); d.clear(ctx, k) })
+	d.wg.Go(func() { d.letGo(ctx, k); d.clear(ctx, k) })
 }
 
 // clear removes what a session made.

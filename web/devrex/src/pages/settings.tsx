@@ -13,7 +13,6 @@ const SECTIONS = [
   { id: "agents", name: "Agents", icon: ICON.sessions },
   { id: "connections", name: "Connections", icon: ICON.plug },
   { id: "mac", name: "Your Mac", icon: ICON.mac },
-  { id: "machines", name: "Machines", icon: ICON.cloud },
   { id: "repositories", name: "Repositories", icon: ICON.branch },
   { id: "devices", name: "Devices", icon: ICON.key },
   { id: "devbox", name: "devbox", icon: ICON.bolt },
@@ -123,8 +122,6 @@ function brief(id: Id, all: All): string {
       return String(all.connections.length);
     case "mac":
       return all.mac === undefined ? "None" : all.mac.connected ? "Connected" : "Away";
-    case "machines":
-      return minutes(all);
     case "repositories":
       return `${String(all.repos.length)}${all.repos.some((r) => r.kept === true) ? "" : ", all current"}`;
     case "devices":
@@ -137,8 +134,6 @@ function brief(id: Id, all: All): string {
       return "";
   }
 }
-const minutes = (all: All): string =>
-  `${String(all.machines.used)} of ${all.machines.free.toLocaleString("en-GB")} min`;
 
 const Row = ({
   title,
@@ -495,69 +490,6 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
           <Connect />
         </>
       );
-    case "machines": {
-      const { used, free, now: up } = all.machines;
-      const part = free === 0 ? 0 : used / free;
-      return (
-        <>
-          <Card title="GitHub's machines">
-            <div class="mach">
-              <Row
-                title="Private repos this month"
-                about={`${String(used)} of ${free.toLocaleString("en-GB")} free minutes`}
-              >
-                <span class="val">{Math.round(part * 100)}%</span>
-              </Row>
-              <div class="bar">
-                <i style={{ "--w": `${String(Math.min(100, part * 100))}%` }} />
-              </div>
-            </div>
-            <Row title="Public repos">
-              <span class="val">Free</span>
-            </Row>
-            <Row title="When the free minutes are gone">
-              <span class="val">Run on devbox, one at a time</span>
-            </Row>
-          </Card>
-          <Card title="Running now">
-            {up.length === 0 ? (
-              <Row title="None" about="An agent starts one when work is too big for devbox" />
-            ) : null}
-            {up.map((m) => (
-              <Row
-                key={m.id}
-                title={m.title}
-                icon={ICON.cloud}
-                about={[
-                  m.system,
-                  m.cpus === undefined ? "" : `${String(m.cpus)} CPUs`,
-                  m.memory === undefined ? "" : wholeGib(m.memory).replace("GiB", "GB"),
-                  m.state === "starting" ? "starting" : `up ${span(now - m.since)}`,
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
-              >
-                <Btn
-                  kind="w"
-                  press={() => {
-                    backend.act({ do: "machine-stop", machine: m.id }).then(
-                      () => {
-                        toast("Stopped", { tick: true });
-                      },
-                      () => {
-                        toast("It did not stop");
-                      },
-                    );
-                  }}
-                >
-                  Stop
-                </Btn>
-              </Row>
-            ))}
-          </Card>
-        </>
-      );
-    }
     case "repositories":
       return <Repos all={all} />;
     case "devices":
