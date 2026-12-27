@@ -47,9 +47,7 @@ func TestDevRexAnswersAtItsOwnHostOnly(t *testing.T) {
 	if resp := h.get(devHost, "/api/v1/live"); resp.code != 401 || !strings.Contains(resp.body, `"code":"sign-in"`) {
 		t.Errorf("api: %d %s", resp.code, resp.body)
 	}
-	if resp := h.get(devHost, "/__devbox/health"); resp.code != 200 {
-		t.Errorf("health at DevRex's host: %d", resp.code)
-	}
+	eventually(t, "health at DevRex's host, once Incus was asked", func() bool { return h.get(devHost, "/__devbox/health").code == 200 })
 }
 
 func TestNothingAtDevRexsAddressWakesTheVMOrCounts(t *testing.T) {
