@@ -412,9 +412,6 @@ func (c *openCode) whole(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if from, ok := c.s.chat.item("from"); ok {
-		items = append([]devapi.Item{from}, items...)
-	}
 	for i := range items {
 		if items[i].K == "you" {
 			items[i].Images = c.s.shown(items[i].ID, items[i].Images)
