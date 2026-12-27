@@ -142,12 +142,7 @@ func hire(session, on string, mine bool) error {
 	for {
 		select {
 		case s := <-signals:
-			// Whoever has a time limit for its commands asks again, and goes on with the machine that was
-			// asked for: only an interrupt takes it back.
-			_ = cmd.Process.Signal(s)
-			if s != syscall.SIGINT {
-				os.Exit(128 + int(s.(syscall.Signal))) //nolint:forcetypeassert // every signal here is one
-			}
+			leave(cmd.Process, s)
 		case err := <-ended:
 			select {
 			case <-late:
@@ -162,6 +157,15 @@ func hire(session, on string, mine bool) error {
 			}
 			return nil
 		}
+	}
+}
+
+// leave gives a signal on to what waits for a machine. Whoever has a time limit for its commands asks
+// again, and goes on with the machine that was asked for: only an interrupt takes it back.
+func leave(waits *os.Process, s os.Signal) {
+	_ = waits.Signal(s)
+	if s != syscall.SIGINT {
+		os.Exit(128 + int(s.(syscall.Signal))) //nolint:forcetypeassert // every signal here is one
 	}
 }
 
