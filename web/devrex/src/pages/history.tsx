@@ -5,9 +5,11 @@ import { useFlip } from "../motion.ts";
 import { day, plural, span, tokens } from "../text.ts";
 import { Avatar, ICON } from "../ui/icons.tsx";
 import { Block, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
+import { WhileAsleep } from "../ui/shell.tsx";
+import { AsleepPill } from "./artifacts.tsx";
 
 export function History(): JSX.Element {
-  const { backend } = useUi();
+  const { backend, phone } = useUi();
   const list = usePart((s) => s.history);
   useEffect(() => backend.need("history"), []);
   return (
@@ -20,8 +22,15 @@ export function History(): JSX.Element {
         </>
       }
     >
-      <Head title="History" about="Ended sessions. Search them, or pick one up where it stopped." />
-      <Ended />
+      <Head
+        title="History"
+        {...(phone
+          ? { right: <AsleepPill short /> }
+          : { about: "Ended sessions. Search them, or pick one up where it stopped." })}
+      />
+      <WhileAsleep>
+        <Ended />
+      </WhileAsleep>
     </Page>
   );
 }
@@ -45,7 +54,7 @@ export const ListShape = (): JSX.Element => (
 );
 
 /** Ended sessions by day, with the search over their prompts and transcripts. */
-export function Ended(): JSX.Element {
+function Ended(): JSX.Element {
   const { backend, toast, go } = useUi();
   const list = usePart((s) => s.history) ?? [];
   const now = useNow(60_000);

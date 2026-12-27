@@ -47,7 +47,6 @@ type kept struct {
 	Script   string       `json:"script,omitempty"` // where it writes it
 	Docs     []string     `json:"docs,omitempty"`
 	Doc      string       `json:"doc,omitempty"`
-	From     *devapi.From `json:"from,omitempty"`
 	Plan     bool         `json:"plan,omitempty"`
 	State    string       `json:"state"`
 	Status   string       `json:"status"`
@@ -465,7 +464,7 @@ func (d *Daemon) begin(ctx context.Context, a devapi.Start, schedule string) (*s
 	}
 	k := kept{
 		ID: newID(), Agent: a.Agent, First: a.Text, Title: cmp.Or(a.Title, titled(a.Text)), Named: a.Title != "", Place: cmp.Or(repo, "devbox"), Repo: repo,
-		Started: d.now(), Model: a.Model, Effort: a.Effort, State: devapi.Working, Status: "Starting", From: a.From, Plan: a.Plan, Schedule: schedule,
+		Started: d.now(), Model: a.Model, Effort: a.Effort, State: devapi.Working, Status: "Starting", Plan: a.Plan, Schedule: schedule,
 	}
 	if a.Agent == devapi.Plain {
 		k.Repo, k.Title, k.State, k.Status = "", "~/code", devapi.Idle, "Idle"
@@ -480,9 +479,6 @@ func (d *Daemon) begin(ctx context.Context, a devapi.Start, schedule string) (*s
 	s := d.newSession(k)
 	first := message{id: "first", text: a.Text, images: d.uploaded(a.Images), plan: a.Plan, doc: a.Doc}
 	if s.bot != nil {
-		if a.From != nil {
-			s.chat.put(devapi.Item{ID: "from", K: "from", Title: a.From.Title, Lines: a.From.Lines, Command: a.From.Command})
-		}
 		s.chat.put(devapi.Item{ID: first.id, K: "you", Text: a.Text, Images: a.Images})
 	}
 	d.add(s)

@@ -399,38 +399,6 @@ export function planChat(k: PlanScene): Chat {
   };
 }
 
-/** A session that was started from a pull request or a failure. */
-export const fromGithub = (what: "one" | "ask", text: string): Chat => ({
-  ...BASE,
-  items:
-    what === "one"
-      ? [
-          {
-            id: "g1",
-            k: "from",
-            title: "feed #38, 1 failure",
-            lines: ["import::keeps_the_order"],
-            command: "standards run unit 'import::keeps…'",
-          },
-          you("g2", text),
-          tools(
-            "g3",
-            did("Run", "git switch import-order", 0.3),
-            does("Run", "standards run unit 'import::…'"),
-          ),
-        ]
-      : [
-          {
-            id: "g1",
-            k: "from",
-            title: "feed #38",
-            lines: ["Imports keep the order they were given"],
-          },
-          you("g2", text),
-          tools("g3", did("Read", "feed #38, 3 files", 0.4), does("Read", "src/import.rs")),
-        ],
-});
-
 export const fresh = (text: string): Chat => ({
   ...BASE,
   items: text === "" ? [] : [you("m", text)],

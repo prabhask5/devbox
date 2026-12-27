@@ -154,19 +154,6 @@ function Item({
           ))}
         </div>
       );
-    case "from":
-      return (
-        <div class="msg mc wide8">
-          <b>
-            {ICON.pull}
-            {item.title}
-          </b>
-          {item.lines.map((t) => (
-            <span key={t}>{t}</span>
-          ))}
-          {item.command === undefined ? null : <code>{item.command}</code>}
-        </div>
-      );
     case "say":
       return (
         <Say text={item.text} streaming={item.streaming === true} quiet={item.quiet === true} />

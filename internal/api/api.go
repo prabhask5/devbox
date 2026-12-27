@@ -1,7 +1,7 @@
 // Package api is DevRex's API as the gateway serves it: who may come in, whether devbox is
-// awake, the one line of live events, and what is passed on to devrexd in the devbox and to the
-// standards dashboard. Nothing here wakes devbox by itself or counts as somebody being there:
-// only a person's own press does, and says so.
+// awake, the one line of live events, and what is passed on to devrexd in the devbox. Nothing here
+// wakes devbox by itself or counts as somebody being there: only a person's own press does, and
+// says so.
 package api
 
 import (
@@ -63,7 +63,7 @@ type Options struct {
 	Devbox  Devbox
 	Version string
 	Timings Timings
-	// Web is how the gateway reaches the internet: push services, GitHub. Nil is directly.
+	// Web is how the gateway reaches the internet: push services, and GitHub's keys for its machines. Nil is directly.
 	Web http.RoundTripper
 	// SSH is the gateway's SSH server; nil without one.
 	SSH SSH
@@ -97,7 +97,6 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, v TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, made INTEGER NOT NULL, body TEXT NOT NULL, zone TEXT NOT NULL, next INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0, owed INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, v BLOB NOT NULL)`,
-	`CREATE TABLE IF NOT EXISTS dashboard (address TEXT NOT NULL, token TEXT NOT NULL, notice INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS notices (at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS computers (fingerprint TEXT PRIMARY KEY, name TEXT NOT NULL, mac INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0, about TEXT NOT NULL DEFAULT '', made INTEGER NOT NULL, out INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, session TEXT NOT NULL, title TEXT NOT NULL, repo TEXT NOT NULL, system TEXT NOT NULL, private INTEGER NOT NULL, cpus INTEGER NOT NULL DEFAULT 0, memory INTEGER NOT NULL DEFAULT 0, made INTEGER NOT NULL, up INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0)`,
@@ -116,8 +115,7 @@ type API struct {
 	in    signIns
 	box   *box
 
-	dashboard *dashboard
-	judge     *machine.Judge // of the machines' proofs
+	judge *machine.Judge // of the machines' proofs
 
 	mu         sync.Mutex
 	challenges map[string]time.Time
@@ -158,9 +156,6 @@ func New(ctx context.Context, o Options) (*API, error) {
 	a.closing, a.endLines = context.WithCancel(context.Background())
 	a.box = newBox(a)
 	a.judge = &machine.Judge{Web: a.web, Now: a.now}
-	if a.dashboard, err = newDashboard(ctx, a); err != nil {
-		return nil, err
-	}
 	if err := a.readComputers(ctx); err != nil {
 		return nil, err
 	}
@@ -176,7 +171,6 @@ func (a *API) SetUp(s *Setup) { a.setup.Store(s) }
 func (a *API) Run(ctx context.Context) {
 	var all sync.WaitGroup
 	all.Go(func() { a.box.follow(ctx) })
-	all.Go(func() { a.dashboard.follow(ctx) })
 	all.Go(func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
@@ -336,17 +330,6 @@ func (a *API) routes() {
 	in("GET machines", a.getMachines)
 	in("DELETE machines/{id}", a.dropMachine)
 	open("GET machines/{id}/line", a.machineCalls)
-
-	d := a.dashboard
-	in("GET dashboard", d.get)
-	in("DELETE dashboard", d.drop)
-	in("GET dashboard/pair", d.getPair)
-	in("POST dashboard/pair", d.beginPair)
-	in("GET waits", d.relay)
-	for _, part := range []string{"pulls", "runs"} {
-		in("GET "+part, d.relay)
-		in(part+"/{rest...}", d.relay)
-	}
 
 	// Everything else that devrexd knows.
 	for _, part := range boxParts {

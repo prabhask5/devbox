@@ -2,7 +2,7 @@
 // A clip is a pure function of its time, so any frame can be drawn on its own.
 
 export type ClipName =
-  "off" | "boot" | "ready" | "down" | "watch" | "work" | "alert" | "fault" | "roar" | "confirm";
+  "off" | "boot" | "ready" | "down" | "watch" | "work" | "alert" | "fault" | "confirm";
 export type EyeShape = "calm" | "ready" | "wide" | "bar" | "slit";
 
 /** How the machine stands at one moment; what is left out rests. */
@@ -28,13 +28,12 @@ export interface FullPose {
   arm: number;
   lL: number;
   lR: number;
-  shake: number;
 }
 export type Pose = Partial<FullPose>;
 
 export interface Effect {
   at: number;
-  what: "clank" | "steam" | "stomp" | "spark" | "roar";
+  what: "clank" | "steam" | "stomp" | "spark";
   x?: number;
   y?: number;
 }
@@ -175,7 +174,6 @@ export const CLIPS: Record<ClipName, Clip> = {
       vent: t > 0.8 && t < 1.6 ? 1 : 0,
       core: t > 0.8 ? 1.25 : 1,
       arm: moves(t, 0, [0.95, 0.1, -16], [1.7, 0.14, 0]),
-      shake: 0,
     }),
     ev: [
       { at: 0.36, what: "stomp", x: 150 },
@@ -310,66 +308,6 @@ export const CLIPS: Record<ClipName, Clip> = {
       { at: 1.7, what: "spark", x: 178, y: 136 },
       { at: 1.78, what: "stomp", x: 190 },
       { at: 3.1, what: "spark", x: 240, y: 240 },
-    ],
-  },
-  roar: {
-    d: 4.3,
-    next: "watch",
-    still: 2.1,
-    f: (t: number): Pose => {
-      const lt = (i: number) => 0.35 + i * 0.17;
-      return {
-        by: moves(t, 0, [0, 0.22, 13], [1.5, 0.1, -3], [1.74, 0.07, 5], [2.95, 0.2, 0]),
-        head: moves(t, 0, [0.05, 0.2, 11], [1.5, 0.11, -24], [1.74, 0.08, 2], [3, 0.2, 0]),
-        hx: moves(t, 0, [1.74, 0.08, 12], [2.9, 0.2, 0]),
-        jaw:
-          t < 1.74
-            ? 0
-            : t < 2.75
-              ? servo(t, 1.74, 0.06, 0, 1) + Math.sin(t * 95) * 0.06
-              : servo(t, 2.75, 0.05, 1, 0),
-        eye: t < 0.3 ? "calm" : t > 3.6 ? "calm" : "ready",
-        lit: five((i) =>
-          t < 0.3 ? 0.4 : t < lt(i) ? 0 : t < 2.9 ? 1 : t < 2.9 + i * 0.12 ? 1 : 0.55,
-        ),
-        ext: five((i) =>
-          t > lt(i) && t < 3
-            ? servo(t, lt(i), 0.09, 1, 1.22)
-            : servo(t, 3 + i * 0.07, 0.09, 1.22, 1),
-        ),
-        core:
-          t < 0.3
-            ? 0.8
-            : t < 1.5
-              ? 0.3 + (t - 0.3) * 1.1
-              : t < 2.75
-                ? 1.8
-                : servo(t, 2.75, 0.6, 1.4, 0.9),
-        iris: t < 1.5 ? t * t * 420 : t * 200,
-        vent: t > 0.35 && t < 1.5 ? 0.5 : t > 2.8 && t < 3.6 ? 1 : 0,
-        tail:
-          t < 2.9
-            ? [
-                ratchet(t, 0.3, 0.9, 0, -5, 3),
-                ratchet(t, 0.3, 0.9, 0, -9, 3),
-                ratchet(t, 0.3, 0.9, 0, -13, 3),
-                ratchet(t, 0.3, 0.9, 0, -17, 3),
-              ]
-            : [-5, -9, -13, -17].map((v, i) => servo(t, 3 + i * 0.08, 0.14, v, 0)),
-        arm: moves(t, 0, [0.1, 0.2, 18], [1.74, 0.08, -30], [3, 0.2, 0]),
-        shake: t > 1.25 && t < 1.5 ? 0.35 : t > 1.78 && t < 2.75 ? 1 : 0,
-      };
-    },
-    ev: [
-      { at: 0.35, what: "clank", x: 0 },
-      { at: 0.52, what: "clank", x: 1 },
-      { at: 0.69, what: "clank", x: 2 },
-      { at: 0.86, what: "clank", x: 3 },
-      { at: 1.03, what: "clank", x: 4 },
-      { at: 1.78, what: "roar" },
-      { at: 1.8, what: "stomp", x: 190 },
-      { at: 2.85, what: "steam" },
-      { at: 2.8, what: "clank", x: -1 },
     ],
   },
   confirm: {

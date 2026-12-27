@@ -52,11 +52,7 @@ export function Settings({ at }: { at?: string }): JSX.Element {
       <Page ready={all !== undefined} shape={shape}>
         <Head
           title={section?.name ?? "Settings"}
-          back={
-            section === undefined
-              ? { to: "/", label: "Home" }
-              : { to: "/settings", label: "Settings" }
-          }
+          {...(section === undefined ? {} : { back: { to: "/settings", label: "Settings" } })}
         />
         {all === undefined ? null : section === undefined ? (
           <div class="card it">
@@ -228,7 +224,7 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
   };
   switch (id) {
     case "notifications": {
-      const when = (key: "needs" | "ci" | "system", title: string, about: string): JSX.Element => {
+      const when = (key: "needs" | "system", title: string, about: string): JSX.Element => {
         const choose = (v: When): void => {
           set(
             `notify.${key}`,
@@ -259,7 +255,6 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
       return (
         <Card title="Notifications">
           {when("needs", "Needs you", "An agent asks, or stops for you")}
-          {phone ? when("ci", "CI", "After the second failure") : null}
           {when("system", "System", "devbox full, usage limits, new sign-ins")}
           <Row
             title="Quiet hours"
@@ -412,24 +407,6 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
                 )}
               </Row>
             ))}
-            {phone && all.dashboard !== undefined ? (
-              <Row
-                title="Standards dashboard"
-                icon={ICON.runs}
-                about="For PRs and runs, on all your devices"
-              >
-                <Btn
-                  press={() => {
-                    const { dashboard: _, ...rest } = all;
-                    void backend.act({ do: "set", key: "dashboard.remove", value: true });
-                    store.set({ settings: rest });
-                    toast("The dashboard was removed", { tick: true });
-                  }}
-                >
-                  Remove
-                </Btn>
-              </Row>
-            ) : null}
           </Card>
           <div class="it" style={{ marginTop: "14px" }}>
             <Btn

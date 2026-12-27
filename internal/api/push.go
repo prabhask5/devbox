@@ -34,7 +34,6 @@ import (
 // The kinds of a notification, as Settings has them.
 const (
 	NoticeNeeds  = "needs"  // an agent asks, finished or stopped
-	NoticeCI     = "ci"     // a pull request failed twice, main is red; phones only
 	NoticeSystem = "system" // devbox itself
 )
 
@@ -353,8 +352,8 @@ func summary(kind string, list []Notice) Notice {
 	if len(kept) == 1 {
 		return kept[0]
 	}
-	what := map[string]string{NoticeNeeds: "sessions need you", NoticeCI: "things on GitHub", NoticeSystem: "notices from devbox"}[kind]
-	path := map[string]string{NoticeNeeds: "/", NoticeCI: "/pulls", NoticeSystem: "/devbox"}[kind]
+	what := map[string]string{NoticeNeeds: "sessions need you", NoticeSystem: "notices from devbox"}[kind]
+	path := map[string]string{NoticeNeeds: "/", NoticeSystem: "/devbox"}[kind]
 	var lines []string
 	for _, n := range kept[:min(len(kept), 4)] {
 		lines = append(lines, n.Title)
@@ -369,7 +368,7 @@ func summary(kind string, list []Notice) Notice {
 func (a *API) push(n Notice) {
 	ctx, done := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer done()
-	rows, err := a.db.QueryContext(ctx, `SELECT id, kind, push FROM devices WHERE push <> ''`)
+	rows, err := a.db.QueryContext(ctx, `SELECT id, push FROM devices WHERE push <> ''`)
 	if err != nil {
 		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
 		return
@@ -381,8 +380,8 @@ func (a *API) push(n Notice) {
 	var all []to
 	for rows.Next() {
 		var t to
-		var kind, data string
-		if rows.Scan(&t.id, &kind, &data) == nil && json.Unmarshal([]byte(data), &t.s) == nil && (n.Kind != NoticeCI || kind == "phone") {
+		var data string
+		if rows.Scan(&t.id, &data) == nil && json.Unmarshal([]byte(data), &t.s) == nil {
 			all = append(all, t)
 		}
 	}

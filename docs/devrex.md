@@ -21,7 +21,7 @@ Open `dev.<domain>` in Safari, then *Share*, **Add to Home Screen**. It opens li
 
 ## While it sleeps
 
-Opening DevRex never wakes the devbox. It shows how things stood, and since when; pull requests, runs and settings go on working. **Power up** wakes it, with the phases of the wake and how long each takes. A minute before it falls asleep every page says so and counts down; any key, click or tap keeps it awake for five minutes more ([sleep-and-wake.md](sleep-and-wake.md)).
+Opening DevRex never wakes the devbox. It shows how things stood, and since when; settings go on working. **Power up** wakes it, with the phases of the wake and how long each takes. A minute before it falls asleep every page says so and counts down; any key, click or tap keeps it awake for five minutes more ([sleep-and-wake.md](sleep-and-wake.md)).
 
 ## Sessions
 
@@ -44,16 +44,11 @@ A **terminal** is a plain shell in `~/code`, without a copy of its own.
 
 A doc is a Markdown file in `~/artifacts` on the devbox, with every version of it. They are backed up by themselves to a private repository of yours on GitHub, named in *Settings, Repositories*.
 
-## Pull requests and runs, on the phone
-
-With the [standards](https://github.com/prabhask5/standards) dashboard connected (*Settings, Connections, Standards dashboard*), the phone also has every pull request and CI run: how each stands, its conversation, CI and changes, **Merge**, and *Ask an agent*, which starts a session with what failed. They are live and need the devbox neither awake nor woken. On a computer the dashboard itself has them.
-
 ## Notifications
 
 | Kind | When |
 |---|---|
 | **Needs you** | an agent asks something, finished or stopped while you were away |
-| **CI**, to the phone only | a pull request failed twice, main is red, a nightly run or a release failed |
 | **System** | the devbox is nearly full, cannot sleep, was kept awake for hours by a program; an agent hit a usage limit; an update failed; a device signed in |
 
 Each kind comes at once, batched every 30 minutes, or not at all. In the quiet hours, 22:00 to 07:00 unless you change them, only what needs you rings; the rest comes as one summary after. Nothing is sent about what is in front of you on a screen.

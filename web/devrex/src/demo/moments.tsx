@@ -8,9 +8,7 @@ import type { Id } from "./catalog.ts";
 import { SAID, DIFF, planChat, saved, standing } from "./chats.ts";
 import type { PlanScene, Scene } from "./chats.ts";
 import { COMMENTS, VERSIONS, notes, passkey, plan } from "./docs.ts";
-import { FILES, KINDS, LENGTH, newRun, run, running } from "./github.ts";
-import { Editor, Lock, Pair, Solo } from "./props.tsx";
-import type { Push } from "./props.tsx";
+import { Editor, Lock, Solo } from "./props.tsx";
 import { blank, load, now, savedPage, sessions } from "./world.ts";
 import type { World } from "./world.ts";
 
@@ -129,45 +127,9 @@ async function boot({ world, wait }: Stagehand): Promise<void> {
   await wait(9800);
 }
 
-async function live(
-  s: Stagehand,
-  from: number,
-  to: number,
-  ms: number,
-  o: { early?: boolean; bad?: (t: number) => boolean } = {},
-): Promise<void> {
-  let last = -1;
-  await s.over(ms, (p) => {
-    const t = from + (to - from) * p;
-    // Ten readings a second are enough: the bars move by themselves in between.
-    if (p < 1 && t - last < 0.05) return;
-    last = t;
-    const page = running(now(), t, {
-      ...(o.early === true ? { early: true } : {}),
-      bad: o.bad?.(t) ?? false,
-    });
-    s.world.page({ ...page, repo: "feed", id: 900 });
-  });
-}
-
 const sleepNow = ({ world }: Stagehand): void => {
   world.set({ power: { state: "asleep", since: now() - 38 * MIN - 5000 } });
 };
-const PLACES = [
-  { r: "moi", n: 213 },
-  { r: "stellar", n: 48 },
-  { r: "devbox", n: 212 },
-  { r: "feed", n: 38 },
-  { r: "devbox", n: 209 },
-  { r: "stellar", n: 47 },
-  { r: "feed", n: 37 },
-  { r: "moi", n: 208 },
-  { r: "devbox", n: 207 },
-  { r: "moi", n: 211 },
-  { r: "moi", n: 210 },
-  { r: "moi", n: 207 },
-];
-
 export const PLAYS: Record<Id, Play> = {
   // DevRex, the machine
   "mech-up": async ({ show, over, wait }) => {
@@ -185,7 +147,6 @@ export const PLAYS: Record<Id, Play> = {
   "mech-work": solo("work", "Working", "Two agents are running.", 6000),
   "mech-alert": solo("alert", "Needs you", "An agent is asking a question.", 6600),
   "mech-fault": solo("fault", "Fault", "An agent stopped with an error.", 8600),
-  "mech-roar": solo("roar", "Merged", "For merges on the phone.", 4600, "watch"),
   "mech-confirm": solo("confirm", "Done", "One nod, and back on watch.", 2200, "watch"),
   "mech-down": solo(
     "down",
@@ -238,28 +199,12 @@ export const PLAYS: Record<Id, Play> = {
     await wait(1200);
   },
   "dash-empty": async ({ world, put, wait }) => {
-    world.set({
-      sessions: sessions().filter((s) => s.ask === undefined || s.id === "lint"),
-      waits: [],
-    });
+    world.set({ sessions: sessions().filter((s) => s.ask === undefined || s.id === "lint") });
     put("/");
     await wait(900);
     world.set({ sessions: sessions().filter((s) => s.ask === undefined) });
     await wait(4600);
   },
-  "dash-gh": async ({ world, put, wait, see, tap }) => {
-    put("/");
-    await wait(800);
-    see(".prw", 330);
-    await wait(1300);
-    const reader = world.pulls.find((p) => p.repo === "stellar" && p.number === 48);
-    if (reader !== undefined)
-      world.set({ waits: [{ k: "ready", pull: reader }, ...(world.store.state.waits ?? [])] });
-    await wait(2000);
-    tap(".prw:nth-child(2) .btn.p");
-    await wait(6200);
-  },
-
   // Sessions
   "ses-load": async ({ world, put, wait }) => {
     world.hide("sessions");
@@ -929,556 +874,53 @@ export const PLAYS: Record<Id, Play> = {
     await wait(4200);
   },
 
-  // Pull requests
-  "pr-load": async ({ world, put, wait }) => {
-    world.force("pulls");
-    put("/pulls");
-    await wait(2200);
-    world.unforce("pulls");
-    await wait(1700);
-  },
-  "pr-list": async ({ world, put, wait }) => {
-    put("/pulls");
-    await wait(1500);
-    world.pull("devbox", 212, { state: "ready" });
-    await wait(2800);
-  },
-  "pr-past": async ({ put, wait, tap }) => {
-    put("/pulls");
-    await wait(1000);
-    tap(".fl button", "Merged and closed");
-    await wait(1700);
-    tap(".selp");
-    await wait(1200);
-    tap(".menu.sel button", "moi");
-    await wait(2000);
-  },
-  "pr-who": async ({ put, wait, tap }) => {
-    put("/pulls");
-    await wait(900);
-    tap(".selp");
-    await wait(1200);
-    tap(".menu.sel button", "Dependency updates");
-    await wait(2300);
-  },
-  "pr-small": async ({ put, wait, tap }) => {
-    put("/pulls");
-    await wait(60);
-    tap(".selp");
-    await wait(300);
-    tap(".menu.sel button", "Dependency updates");
-    await wait(1000);
-    for (const k of ["moi211", "moi209"]) {
-      tap(`[data-key="${k}"] .btn`);
-      await wait(2100);
-    }
-    await wait(1300);
-  },
-  "pr-merge": async ({ put, wait, tap }) => {
-    put("/pulls/moi/213");
-    await wait(1100);
-    tap(".abar .btn.p");
-    await wait(6900);
-  },
-  "pr-none": async ({ world, put, wait }) => {
-    world.force("pulls", { v: { list: [] } });
-    put("/pulls");
-    await wait(3600);
-  },
-  "pr-open": async ({ put, wait, tap, over }) => {
-    put("/pulls");
-    await wait(900);
-    tap('[data-key="feed38"] .plain');
-    await wait(1700);
-    const page = (): HTMLElement | null => document.querySelector(".view:not(.push-out) .pg");
-    for (const [from, to] of [
-      [0, 360],
-      [360, 760],
-      [760, 0],
-    ] as const) {
-      await over(600, (p) => {
-        page()?.scrollTo(0, from + (to - from) * (1 - (1 - p) ** 3));
-      });
-      await wait(800);
-    }
-  },
-  "pr-page": async ({ world, put, wait }) => {
-    world.force("pulls/feed/38");
-    put("/pulls/feed/38");
-    await wait(2200);
-    world.unforce("pulls/feed/38");
-    await wait(1600);
-  },
-  "pr-tabs": async ({ put, wait, tap, see }) => {
-    put("/pulls/feed/38");
-    await wait(1100);
-    tap(".ptabs button", "CI, 1 failed");
-    await wait(1900);
-    see(".fcard", 200);
-    await wait(1200);
-    see(".pgt", 0);
-    await wait(700);
-    tap(".ptabs button", "3 files");
-    await wait(1900);
-    tap(".ptabs button", "Conversation");
-    await wait(1300);
-  },
-  "pr-diff": async ({ put, wait, tap, see }) => {
-    put("/pulls/feed/38");
-    await wait(60);
-    tap(".ptabs button", "3 files");
-    await wait(1900);
-    see(".fileh", 110);
-    await wait(1400);
-    tap(".fileh");
-    await wait(1700);
-  },
-  "pr-states": async ({ put, wait }) => {
-    for (const { r, n } of PLACES) {
-      put(`/pulls/${r}/${String(n)}`);
-      await wait(1250);
-    }
-  },
-  "pr-close": async ({ put, wait, tap }) => {
-    put("/pulls/feed/38");
-    await wait(900);
-    tap(".deck .btn.dg");
-    await wait(1500);
-    tap(".sheet .btn.dg");
-    await wait(3000);
-    tap(".abar .btn.p");
-    await wait(2700);
-  },
-  "pr-anyway": async ({ put, wait, tap }) => {
-    put("/pulls/devbox/209");
-    await wait(1100);
-    tap(".abar .btn.p");
-    await wait(3200);
-  },
-  "pr-revert": async ({ put, wait, tap }) => {
-    put("/pulls/moi/210");
-    await wait(900);
-    tap(".abar .btn:nth-child(2)");
-    await wait(1500);
-    tap(".sheet .btn.p");
-    await wait(3300);
-    tap(".deck .btn.dg");
-    await wait(1500);
-    tap(".sheet .btn.dg");
-    await wait(2700);
-  },
-  "pr-moved": async ({ world, put, wait, tap }) => {
-    put("/pulls/moi/213");
-    await wait(1100);
-    world.refuse = "There is a newer commit. Nothing was merged";
-    tap(".abar .btn.p");
-    await wait(900);
-    world.pull("moi", 213, { state: "waiting", review: "due" });
-    await wait(4000);
-  },
-  "pr-part": async ({ world, put, wait, tap }) => {
-    const path = "pulls/feed/38/files";
-    world.force(path);
-    put("/pulls/feed/38");
-    await wait(60);
-    tap(".ptabs button", "3 files");
-    await wait(1500);
-    world.force(path, { bad: { code: "slow", text: "" } });
-    await wait(1800);
-    world.force(path);
-    tap(".tabb .btn", "Try again");
-    await wait(1200);
-    world.force(path, { v: FILES });
-    await wait(2000);
-  },
-  "pr-bare": async ({ world, put, wait, tap }) => {
-    const p = world.pulls.find((x) => x.repo === "feed" && x.number === 37);
-    if (p === undefined) return;
-    const page = { ...p, html: "https://github.com", body: "", notes: [] };
-    world.force("pulls/feed/37", { v: page });
-    put("/pulls/feed/37");
-    await wait(1800);
-    tap(".ptabs button", "CI");
-    await wait(1800);
-    world.force("pulls/feed/37", { v: { ...page, state: "closed", ended: now() } });
-    await wait(1800);
-    world.force("pulls/feed/37", { v: { ...page, files: 0 } });
-    world.force("pulls/feed/37/files", { v: [] });
-    await wait(200);
-    tap(".ptabs button", "0 files");
-    await wait(1800);
-  },
-  "pr-send": async (s) => {
-    s.put("/pulls/feed/38");
-    await s.wait(60);
-    s.tap(".ptabs button", "CI, 1 failed");
-    await s.wait(700);
-    s.see(".fcard", 200);
-    await s.wait(1100);
-    s.tap(".toag");
-    await s.wait(900);
-    await s.type(
-      ".nw .prompt",
-      "This test fails on feed #38. Run it alone, find out why, and fix it on its branch.",
-      50,
-    );
-    await s.wait(700);
-    s.tap(".nw [data-start]");
-    await s.wait(3200);
-  },
-  "pr-ask": async (s) => {
-    s.put("/pulls/feed/38");
-    await s.wait(1000);
-    s.tap(".abar .btn");
-    await s.wait(900);
-    await s.type(".nw .prompt", "Review feed #38 and tell me what you'd change.", 40);
-    await s.wait(600);
-    s.tap(".nw [data-start]");
-    await s.wait(3000);
-  },
-  "pr-connect": async (s) => {
-    const { world, wait } = s;
-    world.force("pulls", { bad: { code: "not-connected", text: "" } });
-    s.put("/pulls");
-    await wait(1700);
-    s.tap(".emp .btn.p");
-    await wait(260);
-    s.show(
-      <Pair
-        world={world}
-        over={() => {
-          s.show();
-        }}
-      />,
-    );
-    await wait(2300);
-    s.tap(".bsh .y");
-    await wait(2200);
-    await wait(1100);
-    world.force("pulls");
-    await wait(1100);
-    world.unforce("pulls");
-    await wait(1600);
-  },
-  "pr-noconn": async ({ world, put, wait, tap }) => {
-    world.pairing = "no";
-    world.force("pulls", { bad: { code: "not-connected", text: "" } });
-    put("/pulls");
-    await wait(60);
-    tap(".emp .btn.p");
-    await wait(2700);
-    for (const code of ["refused", "not-dashboard"]) {
-      world.force("pulls", { bad: { code, text: "" } });
-      put("/runs");
-      put("/pulls");
-      await wait(2700);
-    }
-  },
-  "pr-push": async ({ show, wait }) => {
-    const all: Push[] = [
-      { title: "feed #38 failed twice", text: "import::keeps_the_order, in unit" },
-      { title: "Main is red in feed", text: "1 failure, after Imports read on every core" },
-      { title: "The night failed in moi", text: "restore debian 2 did not come back" },
-      { title: "Release 1.4.0 of moi failed", text: "The image was not published" },
-    ];
-    show(<Lock pushes={[]} />);
-    await wait(600);
-    for (let i = 1; i <= all.length; i++) {
-      show(<Lock pushes={all.slice(0, i)} />);
-      await wait(1150);
-    }
-    await wait(1900);
-  },
-  "pr-err": async ({ world, put, wait, tap }) => {
-    world.force("pulls", { bad: { code: "dashboard", text: "" } });
-    put("/pulls");
-    await wait(3400);
-    world.force("pulls");
-    tap(".emp .btn");
-    await wait(1000);
-    world.unforce("pulls");
-    await wait(1700);
-  },
-
-  // Runs
-  "run-load": async ({ world, put, wait }) => {
-    world.force("runs");
-    put("/runs");
-    await wait(2200);
-    world.unforce("runs");
-    await wait(1700);
-  },
-  "run-list": async ({ world, put, wait }) => {
-    put("/runs");
-    await wait(1100);
-    world.runs = [newRun(now()), ...world.runs];
-    world.tell("runs");
-    await wait(1800);
-    world.run(912, { state: "running", began: now() - 2000 });
-    await wait(1500);
-    world.run(901, { state: "passed", ended: now(), began: now() - 5 * MIN, checks: 445 });
-    await wait(2300);
-  },
-  "run-filter": async ({ world, put, wait, tap }) => {
-    put("/runs");
-    await wait(900);
-    for (const [i, to, path] of [
-      [1, "moi", "runs?repo=moi"],
-      [2, "Failed", "runs?repo=moi&state=failed"],
-    ] as const) {
-      world.force(path);
-      tap(`.sels .selw:nth-child(${String(i)}) .selp`);
-      await wait(1000);
-      tap(".menu.sel button", to);
-      await wait(700);
-      world.unforce(path);
-      await wait(1500);
-    }
-    await wait(700);
-  },
-  "run-page": async (s) => {
-    s.world.force("runs/feed/902");
-    s.put("/runs/feed/902");
-    await s.wait(2200);
-    s.world.unforce("runs/feed/902");
-    await s.wait(2200);
-  },
-  "run-live": async (s) => {
-    const { world, put, wait, tap } = s;
-    world.page({ ...run("queued", now()), repo: "feed" });
-    put("/runs/feed/900");
-    await wait(1300);
-    world.page({ ...run("planned", now()), repo: "feed" });
-    await wait(1300);
-    let open = false;
-    const watch = setInterval(() => {
-      const unit = [...document.querySelectorAll<HTMLElement>(".su")][1];
-      if (unit === undefined) return;
-      const goes = unit.textContent.includes("so far");
-      if (goes === open) return;
-      open = goes;
-      unit.click();
-    }, 120);
-    try {
-      await live(s, 0, LENGTH, 10_500);
-    } finally {
-      clearInterval(watch);
-    }
-    tap("body");
-    await wait(2200);
-  },
-  "run-ready": async (s) => {
-    s.world.page({ ...running(now(), 0.72), repo: "feed" });
-    s.put("/runs/feed/900");
-    s.see(".su", 250);
-    await s.wait(500);
-    s.tap(".su:nth-of-type(4)");
-    await live(s, 0.72, 2.7, 9500);
-    await s.wait(1500);
-  },
-  "run-early": async (s) => {
-    s.world.page({ ...running(now(), 1.3, { early: true }), repo: "feed" });
-    s.put("/runs/feed/900");
-    await live(s, 1.3, 1.95, 1500, { early: true });
-    await s.wait(1200);
-    await live(s, 1.95, 2.5, 2300, { early: true, bad: (t) => t > 2.4 });
-    await s.wait(2600);
-  },
-  "run-log": async ({ put, wait, tap, see }) => {
-    put("/runs/feed/902");
-    await wait(700);
-    see(".su", 250);
-    await wait(900);
-    tap(".su:nth-of-type(2)");
-    await wait(1500);
-    tap(".sux .btn");
-    await wait(500);
-    see(".su.on", 140);
-    await wait(1600);
-    await wait(2500);
-  },
-  "run-logs": async (s) => {
-    const { world, wait } = s;
-    const page = run("failed", now(), 902);
-    const show = (change: Partial<(typeof page.jobs)[number]>, state = page.state): void => {
-      world.page({
-        ...page,
-        repo: "feed",
-        state,
-        jobs: page.jobs.map((j) => {
-          if (j.name !== "image") return j;
-          const { checks: _, ...rest } = j;
-          return { ...rest, ...change };
-        }),
-      });
-    };
-    show({});
-    s.put("/runs/feed/902");
-    await wait(200);
-    s.see(".su", 250);
-    s.tap(".su:nth-of-type(3)");
-    const log = "runs/feed/902/jobs/3/log";
-    const none = undefined as unknown as number;
-    const steps: (() => unknown)[] = [
-      () => {
-        show({ state: "queued", started: none, ended: none });
-      },
-      () => {
-        show({ state: "running", ended: none, passed: 4, last: [] });
-      },
-      () => {
-        show({ state: "cancelled", started: none, ended: none });
-      },
-      async () => {
-        world.force(log, { v: { text: "" } });
-        show({ state: "passed" });
-        await wait(200);
-        s.tap(".sux .btn");
-      },
-      () => {
-        show({ state: "standards" });
-      },
-      async () => {
-        world.force(log, { bad: { code: "slow", text: "" } });
-        show({ state: "failed" });
-        await wait(100);
-        s.tap(".su.on");
-        await wait(200);
-        s.tap(".su:nth-of-type(3)");
-        await wait(200);
-        s.tap(".sux .btn");
-      },
-    ];
-    for (const step of steps) {
-      await step();
-      await wait(2300);
-    }
-  },
-  "run-gone": async ({ put, wait }) => {
-    put("/runs/feed/1");
-    await wait(3800);
-  },
-  "run-states": async (s) => {
-    for (const k of KINDS) {
-      s.world.page({ ...run(k, now()), id: 900, repo: run(k, now()).repo });
-      s.put(`/runs/${run(k, now()).repo}/900`);
-      await s.wait(1350);
-    }
-  },
-  "run-cancel": async (s) => {
-    const { world, wait, tap } = s;
-    world.page({ ...running(now(), 1.2), repo: "feed" });
-    s.put("/runs/feed/900");
-    await live(s, 1.2, 1.9, 1300);
-    tap(".abar .btn");
-    await wait(1700);
-    tap(".sheet .btn.dg");
-    await wait(2100);
-    world.page({ ...run("half", now()), repo: "feed" });
-    await wait(1700);
-    tap(".abar .btn.p");
-    await wait(2300);
-  },
-  "run-none": async ({ world, put, wait }) => {
-    world.force("runs", { v: { list: [], left: 0, repos: [] } });
-    put("/runs");
-    await wait(3200);
-  },
-
   // While devbox sleeps
-  "zz-open": async (s) => {
-    sleepNow(s);
-    s.world.set({ gate: { is: "out", passkey: true, pin: true } });
-    s.put("/");
-    await s.wait(1600);
-    s.tap(".lnk");
-    await s.wait(4600);
-    s.tap('.tab[data-p="/runs"]');
-    await s.wait(2200);
-  },
   "zz-tab": async (s) => {
     sleepNow(s);
-    s.put("/pulls");
+    s.put("/settings");
     await s.wait(900);
-    for (const p of ["/", "/sessions", "/artifacts"]) {
+    for (const p of ["/", "/sessions", "/history", "/artifacts"]) {
       s.tap(`.tab[data-p="${p}"]`);
       await s.wait(2500);
     }
     s.tap(".emp .btn.p");
     await s.wait(2300);
   },
-  "zz-push": async (s) => {
-    sleepNow(s);
-    s.put("/pulls/feed/38?ci");
-    const push = [{ title: "feed #38 failed twice", text: "import::keeps_the_order, in unit" }];
-    s.show(<Lock pushes={[]} />);
-    await s.wait(700);
-    s.show(<Lock pushes={push} />);
-    await s.wait(1600);
-    s.tap(".lk");
-    s.show(<Lock pushes={push} away />);
-    await s.wait(500);
-    s.show();
-    await s.wait(600);
-    s.see(".fcard", 200);
-    await s.wait(2400);
-  },
-  "zz-agent": async (s) => {
-    sleepNow(s);
-    s.put("/pulls/feed/38?ci");
-    await s.wait(400);
-    s.see(".fcard", 200);
-    await s.wait(1000);
-    s.tap(".toag");
-    await s.wait(700);
-    await s.type(
-      ".nw .prompt",
-      "This test fails on feed #38. Run it alone, find out why, and fix it on its branch.",
-      200,
-    );
-    await s.wait(1600);
-    s.tap(".nw [data-start]");
-    await s.wait(11_000);
-  },
-
   // Real time
   "rt-drop": async ({ world, put, wait }) => {
-    put("/runs");
+    put("/sessions");
     await wait(1200);
     world.set({ line: "trying" });
     await wait(2300);
     world.set({ line: "live" });
     await wait(300);
-    world.run(901, { state: "passed", ended: now(), began: now() - 5 * MIN, checks: 445 });
+    world.session("list", { state: "idle", status: "Finished" });
     await wait(250);
-    world.runs = [{ ...newRun(now() - 4000), state: "running" }, ...world.runs];
-    world.tell("runs");
+    world.put(NOTIFY());
     await wait(2800);
   },
   "rt-reset": async ({ world, put, wait }) => {
-    put("/pulls");
+    put("/sessions");
     await wait(900);
     world.set({ line: "reading" });
     await wait(1700);
-    world.set({ line: "live" });
-    world.pulls = world.pulls
-      .filter((p) => p.repo !== "moi" || p.number !== 213)
-      .map((p) =>
-        p.number === 212
-          ? { ...p, state: "ready" }
-          : p.number === 38
-            ? { ...p, state: "waiting" }
-            : p,
-      );
-    world.tell("pulls");
+    world.set({
+      line: "live",
+      sessions: [
+        NOTIFY(),
+        ...sessions()
+          .filter((s) => s.id !== "lint")
+          .map((s) => (s.id === "list" ? { ...s, state: "idle" as const, status: "Finished" } : s)),
+      ],
+    });
     await wait(3000);
   },
   "rt-tap": async ({ world, put, wait, tap }) => {
-    put("/runs/feed/902");
+    put("/settings/notifications");
     await wait(1100);
-    world.refuse = "GitHub said no: these jobs run already";
-    tap(".abar .btn.p");
-    await wait(4600);
+    world.refuse = "It was not kept: the server's disk is full";
+    tap(".sw");
+    await wait(4000);
   },
   "rt-chat": async ({ world, put, wait, tap }) => {
     const c = world.store.state.chats.list;
@@ -1602,14 +1044,6 @@ export const PLAYS: Record<Id, Play> = {
     if (phone) choose('select[aria-label="System"]', "batched");
     else tap(".srow:nth-of-type(2) .fl button", "Batched");
     await wait(1700);
-  },
-  "set-open": async ({ put, wait, tap, ui }) => {
-    put("/");
-    await wait(1100);
-    tap(".gear");
-    await wait(2300);
-    ui().go("/", "pop");
-    await wait(1400);
   },
   "set-refused": async ({ put, wait, ui }) => {
     put("/settings/connections");
@@ -1736,10 +1170,7 @@ export const PLAYS: Record<Id, Play> = {
   // Getting around
   "nav-page": async ({ put, wait, tap, phone }) => {
     put("/");
-    const to = phone
-      ? ["/sessions", "/pulls", "/runs", "/artifacts", "/"]
-      : ["/sessions", "/artifacts", "/history", "/settings", "/"];
-    for (const p of to) {
+    for (const p of ["/sessions", "/artifacts", "/history", "/settings", "/"]) {
       await wait(1300);
       tap(phone ? `.tab[data-p="${p}"]` : `.nav[href="${p}"]`);
       await wait(700);
@@ -1752,6 +1183,22 @@ export const PLAYS: Record<Id, Play> = {
     await wait(2000);
     ui().go("/sessions", "pop");
     await wait(1500);
+  },
+  "nav-note": async ({ world, put, wait, tap, show }) => {
+    put("/");
+    const asks = NOTIFY();
+    const pushes = [{ title: asks.title, text: asks.ask?.questions[0]?.text ?? "" }];
+    show(<Lock pushes={[]} />);
+    await wait(700);
+    world.put(asks);
+    show(<Lock pushes={pushes} />);
+    await wait(1600);
+    tap(".lk");
+    put(`/sessions/${asks.id}`);
+    show(<Lock pushes={pushes} away />);
+    await wait(500);
+    show();
+    await wait(3000);
   },
 
   // Signing in and waking

@@ -17,15 +17,6 @@ export interface Toast {
 export interface Begin {
   text?: string;
   doc?: { id: string; title: string };
-  /** A pull request or a failure, from its page. */
-  from?: {
-    title: string;
-    chips: string[];
-    bad?: string;
-    repo: string;
-    branch?: string;
-    note: string;
-  };
   later?: boolean;
   /** A plain terminal, not an agent. */
   terminal?: boolean;
@@ -45,8 +36,6 @@ export interface Ui extends App {
     name: string,
     width?: number,
   ) => void;
-  /** The roar of a merge: `ok` says whether GitHub took it. */
-  roar: (name: string, ok: Promise<unknown>) => Promise<boolean>;
   find: () => void;
 }
 

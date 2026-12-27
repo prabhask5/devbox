@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { DEV, devrex, letIn, link } from "./stack.ts";
+import { DEV, devrex, link } from "./stack.ts";
 
 // The app against the real gateway and the real devrexd, with agents that do what they are told
 // (tests/fakes/model says how a message is a script). How it looks is the demo's to show.
@@ -107,34 +107,6 @@ test("a doc an agent writes opens beside its session, and what is typed in it is
   await expect(page.locator("[data-doc]")).toContainText("Passkey plan");
   if (!phone(page)) await expect(page.locator("[data-doc]")).toContainText("It is simple.");
   await expect(page.locator("[data-doc] .ok")).toHaveCount(1);
-  expect(said).toEqual([]);
-});
-
-test("pull requests and runs come from the dashboard, once it let DevRex in", async ({ page }) => {
-  test.skip(!phone(page), "on a computer there is the dashboard itself");
-  const said = quiet(page);
-  await signedIn(page, false); // none of it needs devbox
-  await page.goto(`${DEV}/pulls`);
-  await expect(page.getByText("Connect your standards dashboard")).toBeVisible();
-  await page.context().route("https://ci.example.com/**", (r) => r.fulfill({ body: "Let in?" }));
-  await page.getByLabel("The dashboard's address").fill("ci.example.com");
-  const opened = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Connect" }).click();
-  const popup = await opened;
-  await popup.waitForURL(/ci\.example\.com\/pair/);
-  await letIn(page.request, popup.url());
-  await expect(page.locator("[data-key=harbor41]")).toBeVisible({ timeout: 15_000 });
-  await page.locator("[data-key=atlas212]").getByRole("button").first().click();
-  await expect(page.getByText("Rows are cleaned on every core")).toBeVisible();
-  await page.goBack();
-  await page
-    .locator("[data-key=harbor41]")
-    .getByRole("button", { name: "Merge", exact: true })
-    .click();
-  await expect(page.locator("[data-key=harbor41]")).toHaveCount(0, { timeout: 15_000 });
-  await page.goto(`${DEV}/runs`);
-  await page.locator('[data-key="7682"]').click();
-  await expect(page.getByText("import::keeps_the_order").first()).toBeVisible();
   expect(said).toEqual([]);
 });
 

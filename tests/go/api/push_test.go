@@ -37,7 +37,7 @@ func TestNotificationsReachTheDevicesThatTakeThem(t *testing.T) {
 	}
 	p.want(200, "PUT", "push", w.services.Device(onPhone, server))
 
-	// An agent asks: both hear of it. A failure of GitHub's is for the phone.
+	// An agent asks, and devbox itself has something to say: both hear of it.
 	w.box.set("awake")
 	w.api.PowerChanged()
 	d.said <- `{"k":"needs","v":{"id":"s1","title":"Fix the login","text":"Which database?"}}`
@@ -45,8 +45,8 @@ func TestNotificationsReachTheDevicesThatTakeThem(t *testing.T) {
 	if got := w.services.Got(onPhone)[0]; got != "Fix the login | Which database? | /sessions/s1" {
 		t.Errorf("the question: %s", got)
 	}
-	w.api.Notify(api.Notice{Kind: api.NoticeCI, Title: "main is red", Body: "feed", Path: "/runs/feed/1"})
-	eventually(t, "the red main", func() bool { return len(w.services.Got(onPhone)) == 2 })
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "devbox is full", Body: "12 GB left", Path: "/devbox"})
+	eventually(t, "the full disk", func() bool { return len(w.services.Got(onPhone)) == 2 && len(w.services.Got(onMac)) == 3 })
 
 	// Not about what is open on a screen; and again once it is in the background.
 	c := p.live("")
@@ -67,14 +67,16 @@ func TestNotificationsReachTheDevicesThatTakeThem(t *testing.T) {
 	w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: "Fix the login", Body: "Done", Path: "/sessions/s1"})
 	eventually(t, "it, in the background", func() bool { return len(w.services.Got(onPhone)) == 3 })
 
-	// The service stumbles: once more. The address is gone: never again.
+	// The Mac takes none from here on, so that the service's answers are to the phone. It
+	// stumbles: once more. The address is gone: never again.
+	b.want(200, "DELETE", "push", nil)
 	w.services.Answer(503)
-	w.api.Notify(api.Notice{Kind: api.NoticeCI, Title: "again", Body: "x", Path: "/"})
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "again", Body: "x", Path: "/"})
 	eventually(t, "the second try", func() bool { return slices.Contains(w.services.Got(onPhone), "again | x | /") })
 	w.services.Answer(410)
-	w.api.Notify(api.Notice{Kind: api.NoticeCI, Title: "gone", Body: "x", Path: "/"})
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "gone", Body: "x", Path: "/"})
 	time.Sleep(50 * time.Millisecond)
-	w.api.Notify(api.Notice{Kind: api.NoticeCI, Title: "after", Body: "x", Path: "/"})
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "after", Body: "x", Path: "/"})
 	time.Sleep(50 * time.Millisecond)
 	if got := w.services.Got(onPhone); len(got) != 4 {
 		t.Errorf("after it was gone: %v", got)
@@ -95,34 +97,32 @@ func TestQuietHoursAndTogether(t *testing.T) {
 		w.api.Notify(api.Notice{Kind: kind, Title: title, Body: "x", Path: path, Tag: path})
 	}
 	tell(api.NoticeNeeds, "asks", "/sessions/1")
-	tell(api.NoticeCI, "main is red", "/runs/app/1")
-	tell(api.NoticeCI, "main is red again", "/runs/app/1")
-	tell(api.NoticeCI, "nightly failed", "/runs/app/2")
+	tell(api.NoticeSystem, "devbox is filling up", "/devbox")
+	tell(api.NoticeSystem, "devbox is full", "/devbox")
+	tell(api.NoticeSystem, "the update failed", "/settings")
 	eventually(t, "the question", func() bool { return len(w.services.Got(onPhone)) == 1 })
 	time.Sleep(50 * time.Millisecond)
 	if got := w.services.Got(onPhone); len(got) != 1 {
 		t.Fatalf("in the quiet hours: %v", got)
 	}
 	w.clock.Advance(9 * time.Hour)
-	eventually(t, "the summary", func() bool { return len(w.services.Got(onPhone)) == 3 })
-	got := w.services.Got(onPhone)[1:]
-	slices.Sort(got)
-	// The first sign-in was in the quiet hours too.
-	if got[0] != "2 things on GitHub | main is red again\nnightly failed | /pulls" || !strings.HasPrefix(got[1], "New sign-in") {
-		t.Errorf("after them: %v", got)
+	eventually(t, "the summary", func() bool { return len(w.services.Got(onPhone)) == 2 })
+	// The first sign-in was in the quiet hours too, and of one thing only the last word counts.
+	if got := w.services.Got(onPhone)[1]; got != "3 notices from devbox | New sign-in\ndevbox is full\nthe update failed | /devbox" {
+		t.Errorf("after them: %s", got)
 	}
-	b.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "batch", "ci": "off", "system": "now"}})
-	tell(api.NoticeCI, "nothing", "/runs/app/3")
+	b.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "batch", "system": "off"}})
+	tell(api.NoticeSystem, "nothing", "/devbox")
 	tell(api.NoticeNeeds, "one", "/sessions/1")
 	w.clock.Advance(20 * time.Minute)
 	tell(api.NoticeNeeds, "two", "/sessions/2")
 	time.Sleep(50 * time.Millisecond)
-	if n := len(w.services.Got(onPhone)); n != 3 {
+	if n := len(w.services.Got(onPhone)); n != 2 {
 		t.Errorf("before the half hour: %d", n)
 	}
 	w.clock.Advance(11 * time.Minute)
-	eventually(t, "them together", func() bool { return len(w.services.Got(onPhone)) == 4 })
-	if got := w.services.Got(onPhone)[3]; got != "2 sessions need you | one\ntwo | /" {
+	eventually(t, "them together", func() bool { return len(w.services.Got(onPhone)) == 3 })
+	if got := w.services.Got(onPhone)[2]; got != "2 sessions need you | one\ntwo | /" {
 		t.Errorf("together: %s", got)
 	}
 }

@@ -6,7 +6,6 @@ import { Mech } from "../mech/Mech.tsx";
 import { after, reduced } from "../motion.ts";
 import { span } from "../text.ts";
 import type { Gate as At } from "../types.ts";
-import { ICON } from "../ui/icons.tsx";
 import { Pins } from "./settings.tsx";
 import { Stage } from "./stages.tsx";
 
@@ -81,7 +80,7 @@ const Face = ({ is }: { is: "" | "on" | "ok" }): JSX.Element => (
 );
 
 function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
-  const { backend, phone, go, toast, now } = useUi();
+  const { backend, toast, now } = useUi();
   const power = usePart((s) => s.power);
   const asleep = power.state === "asleep" || power.state === "stopped";
   const [face, show] = useState<"" | "on" | "ok">("");
@@ -89,21 +88,20 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
   const [digits, type] = useState("");
   const [bad, say] = useState(usePart((s) => s.link) ?? "");
   const input = useRef<HTMLInputElement>(null);
-  const over = (wake: boolean, to?: string): void => {
+  const over = (): void => {
     show("ok");
     after(900, () => {
       // Straight on into the wake when that is what the page was opened for.
-      if (wake && asleep) void backend.act({ do: "wake" });
-      if (to !== undefined) go(to, "none");
+      if (asleep) void backend.act({ do: "wake" });
       void backend.act({ do: "in" });
     });
   };
-  const enter = (to?: string): void => {
+  const enter = (): void => {
     show("on");
     say("");
     backend.act({ do: "sign-in", how: "passkey" }).then(
       () => {
-        over(to === undefined, to);
+        over();
       },
       (e: unknown) => {
         show("");
@@ -118,7 +116,7 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
     if (digits.length !== 6) return;
     backend.act({ do: "sign-in", how: "pin", pin: digits }).then(
       () => {
-        over(true);
+        over();
       },
       (e: unknown) => {
         type("");
@@ -173,17 +171,6 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
           </button>
         ) : null}
       </div>
-      {phone && asleep && !pad ? (
-        <button
-          type="button"
-          class="lnk"
-          onClick={() => {
-            enter("/pulls");
-          }}
-        >
-          {ICON.pull}PRs and runs, without waking it
-        </button>
-      ) : null}
       {at.passkey || at.pin ? null : (
         <button
           type="button"

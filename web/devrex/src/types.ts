@@ -201,14 +201,12 @@ export interface Model {
 export type When = "now" | "batched" | "off";
 
 export interface Settings {
-  notify: { needs: When; ci: When; system: When };
+  notify: { needs: When; system: When };
   quiet: { on: boolean; from: string; to: string; zone?: string };
   agents: { kind: AgentKind; signedIn: boolean; plan?: string; models: Model[] }[];
   /** What new sessions start with. */
   start: { agent: AgentKind | "last"; model: string; effort: string };
   connections: { id: string; name: string; state: "in" | "out"; builtIn?: string }[];
-  /** The dashboard that pull requests and runs come from. */
-  dashboard?: { address: string };
   mac?: { name: string; connected: boolean; about: string; agents: boolean };
   computers: { id: string; name: string; seen: number }[];
   machines: { used: number; free: number; from?: number; now: Machine[] };
@@ -347,7 +345,6 @@ export interface Closing {
   files: number;
   repo?: string;
   branch?: string;
-  pull?: number;
   started: string[];
 }
 
@@ -358,7 +355,6 @@ export type ChatItem =
   | { id: string; k: "note"; text: string; icon: "stop" | "clock" }
   | { id: string; k: "dead"; agent: AgentKind; at: number; text: string }
   | { id: string; k: "comments"; doc: string; texts: string[]; fresh?: boolean }
-  | { id: string; k: "from"; title: string; lines: string[]; command?: string }
   | { id: string; k: "say"; text: string; streaming?: boolean; quiet?: boolean }
   | { id: string; k: "tools"; tools: Tool[] }
   | { id: string; k: "ask"; ask: Ask };
@@ -386,159 +382,6 @@ export interface Found {
 
 /** The line to devbox: up, trying again (said after two seconds), or reading everything again. */
 export type LineState = "live" | "trying" | "reading" | "offline";
-
-// Pull requests and runs, as the standards dashboard says them. It only ever adds: what is not named
-// here is left out.
-
-export type PullState =
-  | "ready"
-  | "waiting"
-  | "failing"
-  | "standards"
-  | "behind"
-  | "conflicts"
-  | "checking"
-  | "draft"
-  | "merged"
-  | "closed";
-export type RunState =
-  | "queued"
-  | "held"
-  | "running"
-  | "passed"
-  | "failed"
-  | "standards"
-  | "cancelled"
-  | "stopping"
-  | "flaky";
-
-export interface Pull {
-  repo: string;
-  number: number;
-  title: string;
-  author: string;
-  bot: boolean;
-  state: PullState;
-  review?: "reviewed" | "due" | "none";
-  branch: string;
-  commit: string;
-  created: number;
-  ended?: number;
-  added: number;
-  removed: number;
-  files: number;
-  /** Failures of its newest run. */
-  failures?: number;
-  run?: number;
-}
-
-interface PullNote {
-  id: string;
-  by: string;
-  bot: boolean;
-  at: number;
-  /** Safe HTML, as the dashboard gives it. */
-  html: string;
-  verdict?: "approved" | "changes";
-  /** The line of code it is about. */
-  at_?: string;
-}
-
-export interface PullPage extends Pull {
-  /** Its page on GitHub. */
-  html: string;
-  /** Safe HTML; empty when there is no description. */
-  body: string;
-  notes: PullNote[];
-}
-
-export interface PullFile {
-  path: string;
-  added: number;
-  removed: number;
-  /** Why no lines are shown. */
-  why?: string;
-  lines: [op: "+" | "-" | " " | "@", old: number | null, now: number | null, text: string][];
-}
-
-export interface Run {
-  repo: string;
-  id: number;
-  title: string;
-  kind: string;
-  state: RunState;
-  began: number;
-  ended?: number;
-  checks?: number;
-  failures?: number;
-  branch: string;
-  commit: string;
-  pull?: number;
-}
-
-export interface TestLine {
-  name: string;
-  verdict: "passed" | "failed" | "skipped";
-  seconds: number;
-}
-
-export interface Failure {
-  name: string;
-  suite: string;
-  place?: string;
-  output: string;
-  command: string;
-}
-
-export interface Job {
-  id: number;
-  name: string;
-  state: RunState;
-  queued: number;
-  started?: number;
-  ended?: number;
-  /** How many checks it had. */
-  checks?: number;
-  failures?: number;
-  tests?: TestLine[];
-  /** While it runs: the step it is at, the steps that ended, and its tests so far. */
-  doing?: string;
-  steps?: { name: string; seconds: number; ok: boolean }[];
-  passed?: number;
-  failed?: number;
-  last?: TestLine[];
-}
-
-export interface RunPage extends Run {
-  jobs: Job[];
-  failed: Failure[];
-  flakes: Failure[];
-  /** Why it has no jobs yet, or none at all. */
-  why?: "planned" | "never" | "nothing";
-  /** The run it waits for. */
-  behind?: { id: number; title: string };
-  /** Jobs that passed in an earlier attempt and did not run again. */
-  kept?: number;
-  /** How many failed in all, when more than are named here. */
-  all?: number;
-  /** What was not this repository's to fix. */
-  broken: { name: string; output: string }[];
-  attempt?: number;
-  minutes?: number;
-}
-
-export interface Past {
-  list: Pull[];
-  left: number;
-  repos: string[];
-}
-export interface Runs {
-  list: Run[];
-  left: number;
-  repos: string[];
-}
-/** What waits on GitHub, for Home. */
-export type Waits = { k: "ready"; pull: Pull } | { k: "red"; run: Run };
 
 /** What stands before the app, when somebody is not in it. */
 export type Gate =

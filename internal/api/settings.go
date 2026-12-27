@@ -13,7 +13,7 @@ import (
 // The settings the gateway keeps, with what they are until somebody changes them. Those of the
 // agents and their connections are devrexd's.
 var defaults = map[string]string{
-	"notify": `{"needs":"now","ci":"now","system":"now"}`,
+	"notify": `{"needs":"now","system":"now"}`,
 	"quiet":  `{"on":true,"from":"22:00","to":"07:00","zone":"UTC"}`,
 	"start":  `{"agent":"last","model":"","effort":""}`,
 	"keys":   `["esc","tab","ctrl","←","↑","↓","→","/"]`,

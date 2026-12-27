@@ -34,7 +34,6 @@ import (
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
 	"github.com/prabhask5/devbox/tests/fakes/box"
-	"github.com/prabhask5/devbox/tests/fakes/ci"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/fakes/owner"
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
@@ -280,24 +279,9 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	// a test asks for one with its reset (`POST /reset?warn=10s`).
 	timings.Warn = 0
 
-	// What is on the internet: the user's standards dashboard, and nothing else.
-	answers, err := os.ReadFile(filepath.Join("tests", "fixtures", "dashboard", "answers.json"))
-	if err != nil {
-		return err
-	}
-	var web atomic.Pointer[ci.Dashboard]
-	webListener, err := listen("127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	go http.Serve(webListener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { web.Load().ServeHTTP(w, r) })) // ends with the process
+	// Nothing is on the internet here.
 	internet := func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host != "ci.example.com" {
-			return nil, fmt.Errorf("%s is not on this internet", r.URL.Host)
-		}
-		there := r.Clone(r.Context())
-		there.URL.Scheme, there.URL.Host = "http", webListener.Addr().String()
-		return http.DefaultTransport.RoundTrip(there)
+		return nil, fmt.Errorf("%s is not on this internet", r.URL.Host)
 	}
 
 	// startGateway runs a fresh gateway with empty state and returns how to stop it.
@@ -367,11 +351,7 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 			inside.Close()
 			inside = nil
 		}
-		dashboard, err := ci.New(answers)
-		if err != nil {
-			return err
-		}
-		web.Store(dashboard)
+		var err error
 		if inside, err = box.Open(slog.New(slog.NewTextHandler(os.Stderr, nil)), "atlas", "harbor"); err != nil {
 			return err
 		}
@@ -466,14 +446,6 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 			return
 		}
 		_, _ = io.WriteString(w, "/link/"+link)
-	})
-	// POST /let-in?page=<url>: the owner of the standards dashboard opens the page a pairing leads to.
-	control.HandleFunc("POST /let-in", func(_ http.ResponseWriter, r *http.Request) {
-		if page, err := http.NewRequestWithContext(r.Context(), http.MethodGet, r.URL.Query().Get("page"), nil); err == nil {
-			if answer, err := internet(page); err == nil {
-				_ = answer.Body.Close()
-			}
-		}
 	})
 	// POST /session: a browser that signed in with the passkey, as the cookie it has. The passkey is
 	// made with a link of `devbox passkey` by a stand-in for the system's.

@@ -30,17 +30,14 @@ type Said struct {
 
 // The codes a page acts on.
 const (
-	CodeSignIn       = "sign-in"       // nobody is signed in here
-	CodeAsleep       = "asleep"        // devbox sleeps, and only a person wakes it
-	CodeLine         = "line"          // devbox did not answer
-	CodeGone         = "gone"          // it is not there (any more)
-	CodeRefused      = "refused"       // asked for, and not done
-	CodeWrong        = "wrong"         // the request does not make sense
-	CodeLocked       = "locked"        // too many wrong tries
-	CodeNotConnected = "not-connected" // no standards dashboard is connected
-	CodeNotDashboard = "not-dashboard" // that address is not a standards dashboard
-	CodeDashboard    = "dashboard"     // the dashboard did not answer
-	CodeRex          = "rex"           // Rex speaks an API devbox was not tested with
+	CodeSignIn  = "sign-in" // nobody is signed in here
+	CodeAsleep  = "asleep"  // devbox sleeps, and only a person wakes it
+	CodeLine    = "line"    // devbox did not answer
+	CodeGone    = "gone"    // it is not there (any more)
+	CodeRefused = "refused" // asked for, and not done
+	CodeWrong   = "wrong"   // the request does not make sense
+	CodeLocked  = "locked"  // too many wrong tries
+	CodeRex     = "rex"     // Rex speaks an API devbox was not tested with
 )
 
 // Write answers with JSON.

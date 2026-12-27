@@ -2,8 +2,7 @@ import type { Act, Backend, Part, Problem, TerminalLine, TerminalSink } from "..
 import { EMPTY, Store } from "../store.ts";
 import type { State } from "../store.ts";
 import type { Chat, ChatItem, Gate, Power, Session, Settings } from "../types.ts";
-import { Github, outdates } from "./github.ts";
-import type { Answer, Http } from "./http.ts";
+import type { Http } from "./http.ts";
 import { Refused } from "./http.ts";
 import { forget, keep, readKept } from "./kept.ts";
 import type { Kept } from "./kept.ts";
@@ -27,7 +26,6 @@ const PATH: Partial<Record<Part, string>> = {
   docs: "docs",
   history: "history",
   schedules: "schedules",
-  waits: "waits",
   log: "power/log",
 };
 
@@ -41,7 +39,6 @@ const SETTINGS = [
   "machines",
   "devices",
   "repos",
-  "dashboard",
 ] as const;
 
 /** Whether an event makes a path old. */
@@ -56,10 +53,6 @@ function old(e: Event, path: string): boolean {
       return under(`sessions/${id}/screens`);
     case "doc":
       return under(`docs/${id}`) || path.startsWith("docs/~");
-    case "pull":
-    case "run":
-    case "live":
-      return outdates(e.k, id, path);
     default:
       return false;
   }
@@ -84,7 +77,6 @@ export class Devbox implements Backend {
   readonly demo = false;
   readonly store = new Store();
   private readonly line: Line;
-  private readonly github: Github;
   private readonly readers = new Set<Reader>();
   private readonly wanted = new Map<Part, number>();
   private readonly reading = new Map<string, Promise<void>>();
@@ -99,7 +91,6 @@ export class Devbox implements Backend {
     private readonly gate: boolean,
     private readonly go: (path: string) => void = () => undefined,
   ) {
-    this.github = new Github(http);
     this.line = new Line({
       url: (after) => http.url(`live?after=${String(after)}`, "ws"),
       on: (e) => {
@@ -227,7 +218,7 @@ export class Devbox implements Backend {
       try {
         do {
           this.stale.delete(path);
-          const { value, asOf } = await this.ask(path);
+          const { value, asOf } = await this.http.get<unknown>(path);
           const at = asOf ?? Date.now();
           this.kept.set(path, { value, at });
           void keep(path, value, at);
@@ -241,13 +232,6 @@ export class Devbox implements Backend {
     })();
     this.reading.set(path, run);
     return run;
-  }
-
-  /** One path as the page knows it: GitHub's come from the dashboard, in its own shapes. */
-  private async ask(path: string): Promise<Answer<unknown>> {
-    return Github.has(path)
-      ? { value: await this.github.read(path) }
-      : this.http.get<unknown>(path);
   }
 
   private show(path: string, value: unknown): void {
@@ -278,7 +262,6 @@ export class Devbox implements Backend {
     const machines = read("machines") as Settings["machines"] | undefined;
     const devices = read("devices") as Settings["devices"] | undefined;
     const repos = read("repos") as Pick<Settings, "repos" | "docsRepo"> | undefined;
-    const dashboard = read("dashboard") as { address?: string } | undefined;
     return {
       ...own,
       agents: agents ?? [],
@@ -289,7 +272,6 @@ export class Devbox implements Backend {
       devices: devices ?? [],
       repos: repos?.repos ?? [],
       docsRepo: repos?.docsRepo ?? null,
-      ...(dashboard?.address === undefined ? {} : { dashboard: { address: dashboard.address } }),
     };
   }
 
@@ -360,7 +342,7 @@ export class Devbox implements Backend {
   }
 
   async read<T>(path: string): Promise<T> {
-    return (await this.ask(path)).value as T;
+    return (await this.http.get<unknown>(path)).value as T;
   }
 
   // What changed
@@ -398,13 +380,6 @@ export class Devbox implements Backend {
       case "computer":
         if (this.wanted.has("settings"))
           for (const p of SETTINGS) if (p === "settings" || p.startsWith(e.k)) void this.fetch(p);
-        break;
-      case "notice":
-        void this.fetch("waits");
-        return;
-      case "pull":
-      case "run":
-        if (this.wanted.has("waits")) void this.fetch("waits");
         break;
     }
     for (const path of new Set([...this.readers].map((r) => r.path)))
@@ -763,22 +738,7 @@ export class Devbox implements Backend {
         return call("POST", `docs/${a.doc}/comments/${a.id}/reply`, { text: a.text });
       case "comments-send":
         return call("POST", `docs/${a.doc}/comments/send`, { to: a.to });
-      case "pull":
-        await this.at(none, () => this.github.actOnPull(a.repo, a.number, a.what, a.commit));
-        this.actedOn(`pulls/${a.repo}/${String(a.number)}`);
-        return {};
-      case "run":
-        await this.at(none, () => this.github.actOnRun(a.repo, a.id, a.what));
-        this.actedOn(`runs/${a.repo}/${String(a.id)}`);
-        return {};
     }
-  }
-
-  /** What was acted on is read again at once; the rest follows with the dashboard's own word. */
-  private actedOn(path: string): void {
-    for (const p of new Set([...this.readers].map((r) => r.path)))
-      if (p === path || /^(pulls|runs)(\?|$)/.test(p)) void this.fetch(p);
-    if (this.wanted.has("waits")) void this.fetch("waits");
   }
 
   private async thenLoad(done: Promise<{ id?: string }>): Promise<{ id?: string }> {
@@ -849,12 +809,6 @@ export class Devbox implements Backend {
       case "sync":
         await http.call("POST", "repos/sync");
         void this.fetch("repos");
-        return {};
-      case "dashboard":
-        if (name !== "remove")
-          return open(await http.call("POST", "dashboard/pair", { address: value }));
-        await http.call("DELETE", "dashboard");
-        void this.fetch("dashboard");
         return {};
     }
     throw new Refused("wrong", `There is no setting ${key}.`);

@@ -76,8 +76,3 @@ export async function devrex(
 export async function link(request: APIRequestContext): Promise<string> {
   return (await request.post(`${CONTROL}/link`)).text();
 }
-
-/** Whoever the standards dashboard belongs to says yes on its page, which is at `url`. */
-export async function letIn(request: APIRequestContext, url: string): Promise<void> {
-  await request.post(`${CONTROL}/let-in`, { params: { page: url } });
-}

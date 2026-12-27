@@ -202,12 +202,7 @@ function CloseSheet({ s, close }: { s: Session; close: () => void }): JSX.Elemen
         : {
             icon: ICON.tick,
             name: "Everything is on GitHub",
-            about: [
-              what.branch ?? "",
-              what.pull === undefined ? "" : `pull request #${String(what.pull)}`,
-            ]
-              .filter(Boolean)
-              .join(", "),
+            about: what.branch ?? "",
           },
     );
     if (what.repo !== undefined)

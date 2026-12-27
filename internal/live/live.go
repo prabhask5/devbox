@@ -1,5 +1,5 @@
-// Package live is the one sequence of events every client follows: the gateway's own, devrexd's
-// and the standards dashboard's, each numbered as it comes. A client that was away says the last
+// Package live is the one sequence of events every client follows: the gateway's own and
+// devrexd's, each numbered as it comes. A client that was away says the last
 // number it saw and gets what it missed; when that is too old it is told to read everything again.
 package live
 

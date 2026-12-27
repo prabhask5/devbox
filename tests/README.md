@@ -12,7 +12,7 @@ tests/
   agents/           qa and the skills devbox puts in the VM (Python); live/ runs them with real browsers and the Android emulator
   compat/           a consumer crate outside the workspace: the library crates as an embedder sees them
   perf/             the measurements behind budgets.toml
-  fakes/            fake Incus and VM services, Rex, Claude Code, a model, a standards dashboard, a system's passkeys
+  fakes/            fake Incus and VM services, Rex, Claude Code, a model, a system's passkeys
   fixtures/         golden files and recorded answers
 ```
 
@@ -40,7 +40,6 @@ A fake is only worth something if it answers like the real thing, so each is hel
 - **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server with a shell, exec, sftp, forwards and agent forwarding).
 
 - **What runs in DevRex's sessions**: `fakes/rex` speaks Rex's own protocol with real terminals, `fakes/claude` writes the transcript and runs the hooks that Claude Code does, and `fakes/model` is a model that does what its message says (`run`, `ask`, `write`…), for the three real agents. The tests of `go/devrexd` hold the first two to the real programs: with `DEVREX_REAL=1` the same tests run with Rex, Claude Code, Codex and opencode themselves, which `agents/live/devrexd.sh` does every night with the newest of each. `fakes/box` is a whole devrexd on them, for the browser.
-- **The internet** (`fakes/ci`): a standards dashboard with the answers a real one gives for its own demo (`fixtures/dashboard/`), its pairing and its stream.
 - **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds a host as a release left it (`v1.0.0/`: every file with mode and owner, and the VM's Incus settings), which the update's unattended `up` and `down` are run on.
 
 ## Real programs (`container/`)

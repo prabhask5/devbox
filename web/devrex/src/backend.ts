@@ -42,13 +42,7 @@ export type Act =
   | { do: "comment"; doc: string; block: string; words?: string; text: string; id: string }
   | { do: "comment-drop"; doc: string; id: string }
   | { do: "comment-reply"; doc: string; id: string; text: string }
-  | { do: "comments-send"; doc: string; to: string }
-  | { do: "pull"; repo: string; number: number; commit: string; what: PullAct }
-  | { do: "run"; repo: string; id: number; what: RunAct };
-
-export type PullAct =
-  "merge" | "merge-anyway" | "close" | "reopen" | "revert" | "update" | "drop-branch" | "again";
-export type RunAct = "cancel" | "again" | "again-all";
+  | { do: "comments-send"; doc: string; to: string };
 
 interface Start {
   agent: AgentKind;
@@ -79,7 +73,7 @@ export interface TerminalSink {
 
 /** Why something could not be read. */
 export interface Problem {
-  /** `line`, `gone`, `slow`, or what the server's answer said. */
+  /** `line`, `gone`, or what the server's answer said. */
   code: string;
   text: string;
 }
@@ -107,8 +101,7 @@ export interface Backend {
   upload(file: File): Promise<string>;
 }
 
-export type Part =
-  "sessions" | "load" | "docs" | "history" | "settings" | "schedules" | "waits" | "log";
+export type Part = "sessions" | "load" | "docs" | "history" | "settings" | "schedules" | "log";
 
 export interface App {
   store: Store;
