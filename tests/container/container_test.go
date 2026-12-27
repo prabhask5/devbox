@@ -59,13 +59,24 @@ func docker(t testing.TB, args ...string) string {
 }
 
 // buildVM makes the image, unless one that is there is to be used: behind a proxy, say, that the
-// Dockerfile knows nothing of.
+// Dockerfile knows nothing of. The tests run beside each other, each with containers of its own, and
+// the first makes it for all.
 func buildVM(t testing.TB) {
 	t.Helper()
-	if os.Getenv("DEVBOX_TEST_VM") != "built" {
-		docker(t, "build", "-q", "-t", image, "vm")
+	if err := built(); err != nil {
+		t.Fatal(err)
 	}
 }
+
+var built = sync.OnceValue(func() error {
+	if os.Getenv("DEVBOX_TEST_VM") == "built" {
+		return nil
+	}
+	if out, err := exec.Command("docker", "build", "-q", "-t", image, "vm").CombinedOutput(); err != nil {
+		return fmt.Errorf("docker build: %w\n%s", err, out)
+	}
+	return nil
+})
 
 // env is the gateway in this process in front of the container.
 type env struct {
@@ -366,6 +377,7 @@ func (e *env) rex(args ...string) (string, error) {
 }
 
 func TestOpenSSHThroughTheGatewayToARealSSHD(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 
 	// Awake: the command's bytes, and its exit status, exactly.
@@ -415,6 +427,7 @@ func TestOpenSSHThroughTheGatewayToARealSSHD(t *testing.T) {
 // the gateway, across a wake: its protocol arrives intact, and the session it made is there
 // after the VM sleeps and wakes again.
 func TestTheRealRexClientThroughTheGatewayAcrossAWake(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	e.rexClient()
 
@@ -491,6 +504,7 @@ func (e *env) shows(block string) []string {
 // awake again, and under it its prompt with what was typed, with no key pressed: the client is
 // attached and sizes its terminal again while the line is drawn.
 func TestARexShellShowsItsPromptAgainUnderTheAwakeLine(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	e.devbox()
 	e.rexClient()

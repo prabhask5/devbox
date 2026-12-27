@@ -74,32 +74,39 @@ interface Player {
   devrexDemo: { play: (id: string) => void; slow: (rate: number) => void };
 }
 
-test("every moment plays to its end", async ({ page }) => {
-  test.setTimeout(900_000);
-  const said = quiet(page);
-  await page.goto(`${DEV}/demo?frame`);
-  const ids = CATALOG.filter(
-    (m: Entry) => m.only === undefined || (m.only === "phone") === phone(page),
-  ).map((m) => m.id);
-  expect(ids.length).toBeGreaterThan(80);
-  await page.waitForFunction(() => "devrexDemo" in window);
-  for (const id of ids) {
-    await page.evaluate((m) => {
-      const { devrexDemo } = window as unknown as Player;
-      devrexDemo.slow(4);
-      devrexDemo.play(m);
-    }, id);
-    await expect(page.locator("html"), id).toHaveAttribute("data-demo", "over", {
-      timeout: 30_000,
-    });
-    // A press on what is not there, an error, a file that is missing: the console has each.
-    expect(said, id).toEqual([]);
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-      `${id} is wider than the screen`,
-    ).toBeLessThanOrEqual(0);
-  }
-});
+// In parts, so that several machines can share them.
+const PARTS = 4;
+for (let part = 0; part < PARTS; part++) {
+  test(`every moment plays to its end, part ${String(part + 1)} of ${String(PARTS)}`, async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+    const said = quiet(page);
+    await page.goto(`${DEV}/demo?frame`);
+    const all = CATALOG.filter(
+      (m: Entry) => m.only === undefined || (m.only === "phone") === phone(page),
+    ).map((m) => m.id);
+    expect(all.length).toBeGreaterThan(80);
+    await page.waitForFunction(() => "devrexDemo" in window);
+    const size = Math.ceil(all.length / PARTS);
+    for (const id of all.slice(part * size, (part + 1) * size)) {
+      await page.evaluate((m) => {
+        const { devrexDemo } = window as unknown as Player;
+        devrexDemo.slow(4);
+        devrexDemo.play(m);
+      }, id);
+      await expect(page.locator("html"), id).toHaveAttribute("data-demo", "over", {
+        timeout: 30_000,
+      });
+      // A press on what is not there, an error, a file that is missing: the console has each.
+      expect(said, id).toEqual([]);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        `${id} is wider than the screen`,
+      ).toBeLessThanOrEqual(0);
+    }
+  });
+}
 
 test("a question is answered in place, and the next one takes its room", async ({ page }) => {
   await page.goto(`${DEV}/demo`);

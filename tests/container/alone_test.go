@@ -81,6 +81,7 @@ func (e *env) decisions() string {
 // drawn in one) is never the user working. Well over the threshold of a minute's traffic goes
 // through, and the countdown does not restart.
 func TestWhatTheRexClientOfAComputerSendsByItselfIsNotTheOwnerWorking(t *testing.T) {
+	t.Parallel()
 	e := start(t)
 	e.devbox()
 	e.rexClient()
@@ -124,6 +125,7 @@ func TestWhatTheRexClientOfAComputerSendsByItselfIsNotTheOwnerWorking(t *testing
 //
 // Then a key in a terminal still wakes it.
 func TestADevboxLeftAloneSleepsAndStaysAsleepForFiveMinutes(t *testing.T) {
+	t.Parallel()
 	e := startWith(t, "[sleep]\nidle = \"1m\"\nmin_up = \"1m\"\n")
 	e.devbox()
 	e.rexClient()
