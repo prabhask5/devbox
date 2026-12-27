@@ -10,38 +10,24 @@ import { Avatar, Dot, ICON, Mark, Tick } from "./icons.tsx";
 import { Bar, Overlay, css } from "./kit.tsx";
 
 const NAV = [
-  { path: "/", name: "Dashboard", icon: ICON.home },
+  { path: "/", name: "Dashboard", short: "Home", icon: ICON.home },
   { path: "/sessions", name: "Sessions", icon: ICON.sessions },
   { path: "/artifacts", name: "Artifacts", icon: ICON.doc },
   { path: "/history", name: "History", icon: ICON.history },
   { path: "/settings", name: "Settings", icon: ICON.settings },
 ];
-const TABS = [
-  { path: "/", name: "Home", icon: ICON.home },
-  { path: "/sessions", name: "Sessions", icon: ICON.sessions },
-  { path: "/pulls", name: "PRs", icon: ICON.pull },
-  { path: "/runs", name: "Runs", icon: ICON.runs },
-  { path: "/artifacts", name: "Artifacts", icon: ICON.doc },
-];
 /** The place in the navigation a page belongs to. */
-function owner(path: string, phone: boolean): string {
+function owner(path: string): string {
   if (path.startsWith("/sessions") || path === "/scheduled") return "/sessions";
   if (path.startsWith("/artifacts")) return "/artifacts";
-  if (path.startsWith("/pulls")) return "/pulls";
-  if (path.startsWith("/runs")) return "/runs";
-  if (path === "/history") return phone ? "/sessions" : "/history";
-  if (path.startsWith("/settings")) return phone ? "/" : "/settings";
+  if (path === "/history") return "/history";
+  if (path.startsWith("/settings")) return "/settings";
   return "/";
 }
 /** Pages that the phone pushes over the list they come from, without the bar. */
-export const detail = (path: string): boolean =>
-  /^\/(sessions|artifacts|pulls|runs)\/.+|^\/settings/.test(path);
+export const detail = (path: string): boolean => /^\/(sessions|artifacts|settings)\/.+/.test(path);
 /** How deep a page is under the bar's own: a deeper one is pushed, a shallower one uncovered. */
-export const depth = (path: string): number =>
-  detail(path)
-    ? path.split("/").length -
-      (/^\/(pulls|runs)\//.test(path) ? 3 : path.startsWith("/sessions/") ? 2 : 1)
-    : 0;
+export const depth = (path: string): number => (detail(path) ? path.split("/").length - 2 : 0);
 
 export function Sidebar({ path }: { path: string }): JSX.Element {
   const { go, find } = useUi();
@@ -49,7 +35,7 @@ export function Sidebar({ path }: { path: string }): JSX.Element {
   const docs = usePart((s) => s.docs?.list.length);
   const load = usePart((s) => s.load);
   const power = usePart((s) => s.power.state);
-  const at = NAV.findIndex((n) => n.path === owner(path, false));
+  const at = NAV.findIndex((n) => n.path === owner(path));
   const count: Record<string, number | undefined> = { "/sessions": sessions, "/artifacts": docs };
   return (
     <nav class="side" aria-label="DevRex">
@@ -109,12 +95,12 @@ export function Sidebar({ path }: { path: string }): JSX.Element {
 export function Tabs({ path }: { path: string }): JSX.Element {
   const { go, begin, backend } = useUi();
   const asleep = usePart((s) => s.power.state === "asleep" || s.power.state === "stopped");
-  const at = owner(path, true);
+  const at = owner(path);
   return (
     <>
       <div class="fade" />
-      <nav class="tabs" style={css({ "--n": TABS.length })} aria-label="DevRex">
-        {TABS.map((n) => (
+      <nav class="tabs" style={css({ "--n": NAV.length })} aria-label="DevRex">
+        {NAV.map((n) => (
           <button
             key={n.path}
             type="button"
@@ -126,7 +112,7 @@ export function Tabs({ path }: { path: string }): JSX.Element {
             }}
           >
             {n.icon}
-            {n.name}
+            {n.short ?? n.name}
           </button>
         ))}
       </nav>
@@ -404,14 +390,7 @@ export function Offline({ since }: { since: string }): JSX.Element {
 }
 
 /** On the phone, what is under it stands as it last was while devbox sleeps, without its colour. */
-export function WhileAsleep({
-  children,
-  live = null,
-}: {
-  children: ComponentChildren;
-  /** What is true all the same, above what is not. */
-  live?: ComponentChildren;
-}): JSX.Element {
+export function WhileAsleep({ children }: { children: ComponentChildren }): JSX.Element {
   const { phone, backend } = useUi();
   const power = usePart((s) => s.power);
   const now = useNow();
@@ -437,7 +416,6 @@ export function WhileAsleep({
           </button>
         </div>
       ) : null}
-      {asleep ? live : null}
       <div class={asleep ? "lastk" : "lastk wake"} inert={asleep}>
         {children}
       </div>

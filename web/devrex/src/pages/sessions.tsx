@@ -10,12 +10,10 @@ import { WhileAsleep } from "../ui/shell.tsx";
 import { Preview, SessionRow, Status } from "./cards.tsx";
 import { AsleepPill } from "./artifacts.tsx";
 import { NewButton } from "./dashboard.tsx";
-import { Ended } from "./history.tsx";
 import { ScheduleSheet } from "./sheets.tsx";
 
-const WEB = ["All", "Running", "Needs you", "Agents", "Terminals", "Scheduled"] as const;
-const PHONE = ["All", "Running", "Needs you", "Scheduled", "History", "Terminals"] as const;
-export type Filter = (typeof WEB)[number] | (typeof PHONE)[number];
+const FILTERS = ["All", "Running", "Needs you", "Agents", "Terminals", "Scheduled"] as const;
+export type Filter = (typeof FILTERS)[number];
 
 const MATCH: Record<Filter, (s: Session) => boolean> = {
   All: () => true,
@@ -23,7 +21,6 @@ const MATCH: Record<Filter, (s: Session) => boolean> = {
   "Needs you": (s) => s.state === "need",
   Agents: (s) => s.agent !== "tm",
   Terminals: (s) => s.agent === "tm",
-  History: () => false,
   Scheduled: () => false,
 };
 
@@ -83,14 +80,9 @@ function List({
       )}
       <WhileAsleep>
         <div class="it" style={{ marginBottom: "14px", flexShrink: 0 }}>
-          <Choice<Filter> options={phone ? PHONE : WEB} value={filter} pick={pick} />
+          <Choice<Filter> options={FILTERS} value={filter} pick={pick} />
         </div>
-        {filter === "History" ? (
-          <Ended />
-        ) : filter === "Scheduled" ? null : (
-          <Cards list={list} filter={filter} />
-        )}
-        {filter === "Scheduled" ? <Scheduled /> : null}
+        {filter === "Scheduled" ? <Scheduled /> : <Cards list={list} filter={filter} />}
       </WhileAsleep>
     </>
   );

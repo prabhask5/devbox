@@ -91,7 +91,6 @@ const REST: FullPose = {
   arm: 0,
   lL: 0,
   lR: 0,
-  shake: 0,
 };
 
 const TAIL_LENGTH = [28, 26, 24, 22];
@@ -141,7 +140,7 @@ export class Rig {
 
   draw(pose: Pose, effects: Effect[], t: number): void {
     const P: FullPose = { ...REST, ...pose };
-    let shake = P.shake;
+    let shake = 0;
     for (const e of effects) {
       if (e.what === "stomp" && t >= e.at && t < e.at + 0.28) {
         shake = Math.max(shake, (1 - (t - e.at) / 0.28) * 0.9);
@@ -322,7 +321,6 @@ export class Rig {
           behind += `<circle cx="${n1(x)}" cy="${n1(y)}" r="22" fill="#fff" opacity=".9"/>`;
       }
       if (e.what === "clank" && g < 0.22) front += this.clank(g, e.x ?? -1, P);
-      if (e.what === "roar" && g < 1.25) front += roar(g, 286 + P.hx, 136 + P.hy + P.by);
     }
     const back = this.part("fxs");
     const fore = this.part("fx");
@@ -386,24 +384,6 @@ function spark(g: number, x0: number, y0: number): string {
     const x = x0 + Math.cos(a) * v * q;
     const y = y0 + Math.sin(a) * v * q + 60 * q * q;
     out += `<path d="M${n1(x)} ${n1(y)} l${n1(Math.cos(a) * 9 * (1 - q))} ${n1(Math.sin(a) * 9 * (1 - q) + 4 * q)}" stroke="${i % 3 > 0 ? AMBER : "#fff"}" stroke-width="2.6" stroke-linecap="round" opacity="${n1(1 - q * q)}"/>`;
-  }
-  return out;
-}
-
-function roar(g: number, cx: number, cy: number): string {
-  const colours = ["#8fe8cf", "#d9fff4", "#b9a9f0"];
-  let out = "";
-  for (let i = 0; i < 6; i++) {
-    const d = g - i * 0.14;
-    if (d < 0 || d > 0.62) continue;
-    const p = d / 0.62;
-    const r = 20 + p * 190;
-    const w = 0.6 - 0.1 * p;
-    const points: Point[] = [0, 1, 2, 3, 4].map((j) => {
-      const a = 0.08 - w + (2 * w * j) / 4;
-      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
-    });
-    out += `<path d="M${path(points)}" fill="none" stroke="${at(colours, i % 3)}" stroke-width="${n1(11 * (1 - p) + 1.5)}" stroke-linejoin="round" stroke-linecap="round" opacity="${n1(1 - p)}"/>`;
   }
   return out;
 }

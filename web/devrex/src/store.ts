@@ -12,7 +12,6 @@ import type {
   Schedule,
   Session,
   Settings,
-  Waits,
 } from "./types.ts";
 
 /** Everything the app knows. A part that was never read is absent, and its page shows its shape. */
@@ -31,8 +30,6 @@ export interface State {
   history?: Ended[];
   settings?: Settings;
   schedules?: Schedule[];
-  /** What waits on GitHub. */
-  waits?: Waits[];
   /** What devbox did in the last days, newest first. */
   log?: PowerNote[];
   chats: Record<string, Chat>;

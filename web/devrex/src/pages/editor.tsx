@@ -32,7 +32,6 @@ export function Editor({ backend }: { backend: Devbox }): JSX.Element {
       toast: say,
       begin: () => undefined,
       sheet: () => undefined,
-      roar: () => Promise.resolve(false),
       find: () => undefined,
     }),
     [backend],

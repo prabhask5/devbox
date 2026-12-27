@@ -9,8 +9,6 @@ import { Dashboard } from "./pages/dashboard.tsx";
 import { Devbox } from "./pages/devbox.tsx";
 import { Gate } from "./pages/gate.tsx";
 import { History } from "./pages/history.tsx";
-import { PullOne, Pulls } from "./pages/pulls.tsx";
-import { RunOne, Runs } from "./pages/runs.tsx";
 import { Changes, Screen, Screens } from "./pages/screens.tsx";
 import { Session } from "./pages/session.tsx";
 import { ScheduleSheet } from "./pages/sheets.tsx";
@@ -21,8 +19,6 @@ import type { Store } from "./store.ts";
 import { span } from "./text.ts";
 import { NewSession } from "./ui/begin.tsx";
 import { Overlay } from "./ui/kit.tsx";
-import { Roar } from "./ui/roar.tsx";
-import type { Merging } from "./ui/roar.tsx";
 import {
   LinePill,
   Offline,
@@ -54,8 +50,7 @@ function useMedia(m: MediaQueryList): boolean {
 
 const part = (path: string, i: number): string => decodeURIComponent(path.split("/")[i] ?? "");
 
-function page(path: string, phone: boolean): JSX.Element {
-  const at = path.split("?")[0] ?? "/";
+function page(at: string): JSX.Element {
   if (at.startsWith("/sessions/")) {
     const id = part(at, 2);
     if (part(at, 3) === "changes") return <Changes id={id} />;
@@ -65,23 +60,11 @@ function page(path: string, phone: boolean): JSX.Element {
   }
   if (at === "/sessions") return <Sessions />;
   if (at === "/scheduled") return <Sessions first="Scheduled" />;
-  if (at === "/history") return phone ? <Sessions first="History" /> : <History />;
+  if (at === "/history") return <History />;
   if (at.startsWith("/settings")) return <Settings at={part(at, 2)} />;
   if (at === "/devbox") return <Devbox />;
   if (at.startsWith("/artifacts/")) return <Reader id={at.slice(11)} />;
   if (at === "/artifacts") return <Artifacts />;
-  // Pull requests and runs are the phone's; on a computer there is the dashboard itself.
-  if (at.startsWith("/pulls/"))
-    return (
-      <PullOne
-        repo={part(at, 2)}
-        n={Number(part(at, 3))}
-        {...(path.endsWith("?ci") ? { first: "ci" as const } : {})}
-      />
-    );
-  if (at.startsWith("/runs/")) return <RunOne repo={part(at, 2)} id={Number(part(at, 3))} />;
-  if (at === "/pulls") return <Pulls />;
-  if (at === "/runs") return <Runs />;
   return <Dashboard />;
 }
 
@@ -118,14 +101,12 @@ export function App({
 }: Props): JSX.Element {
   const phone = useMedia(narrow);
   const night = useMedia(dark);
-  const here = (): string =>
-    (location.pathname.slice(base.length) || "/") + (location.search === "?ci" ? "?ci" : "");
+  const here = (): string => location.pathname.slice(base.length) || "/";
   const count = useRef(0);
   const [shown, show] = useState<Shown[]>(() => [{ path: here(), id: 0, as: "" }]);
   const [toasts, say] = useState<(Toast & { out?: boolean })[]>([]);
   const [first, open] = useState<Begin>();
   const [sheet, put] = useState<SheetOf>();
-  const [merging, roars] = useState<Merging>();
   const [palette, find] = useState(false);
   const phoneNow = useRef(phone);
   phoneNow.current = phone;
@@ -224,10 +205,6 @@ export function App({
             : { id: ++count.current, content, name, ...(width === undefined ? {} : { width }) },
         );
       },
-      roar: (name, ok) =>
-        new Promise((done) => {
-          roars({ name, ok, done });
-        }),
       find: () => {
         find(true);
       },
@@ -240,7 +217,7 @@ export function App({
   }, [ui]);
   const path = shown.find(staying)?.path ?? "/";
   useEffect(() => {
-    backend.look(path.split("?")[0] ?? "/");
+    backend.look(path);
   }, [backend, path]);
   useEffect(() => {
     const move = (): void => {
@@ -289,14 +266,6 @@ export function App({
         )}
         {over}
         <Toasts list={toasts} />
-        {merging === undefined ? null : (
-          <Roar
-            of={merging}
-            done={() => {
-              roars(undefined);
-            }}
-          />
-        )}
       </div>
     </UiContext.Provider>
   );
@@ -384,7 +353,7 @@ function Frame({
         <div class="views">
           {shown.map((p) => (
             <div class={`view ${p.as}`} key={p.id} inert={p.as === "leave" || p.as.endsWith("out")}>
-              {page(p.path, phone)}
+              {page(p.path)}
             </div>
           ))}
         </div>

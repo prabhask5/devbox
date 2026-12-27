@@ -11,20 +11,13 @@ import type {
   Load,
   MemoryPart,
   PowerNote,
-  Pull,
-  Run,
-  RunPage,
   Schedule,
   Session,
   Settings,
   Shot,
-  Waits,
 } from "../types.ts";
-import type { Pairing } from "../pages/connect.tsx";
-import { CHANGES, MODELS, fresh, fromGithub, list, planChat, reviewer, saved } from "./chats.ts";
+import { CHANGES, MODELS, fresh, list, planChat, reviewer, saved } from "./chats.ts";
 import { docs, info, markdown, version } from "./docs.ts";
-import { FILES, LOG, RUN_KIND, past, pullPage, pulls, run, runs } from "./github.ts";
-import type { Kind } from "./github.ts";
 import { shots } from "./shots.ts";
 
 // Invented work: a devbox with a few sessions, for looking at. Nothing here reaches a devbox.
@@ -307,7 +300,7 @@ const history = (): Ended[] => [
 ];
 
 const settings = (): Settings => ({
-  notify: { needs: "now", ci: "now", system: "now" },
+  notify: { needs: "now", system: "now" },
   quiet: { on: true, from: "22:00", to: "07:00" },
   agents: [
     { kind: "cc", signedIn: true, plan: "Max plan", models: MODELS },
@@ -325,7 +318,6 @@ const settings = (): Settings => ({
     { id: "linear", name: "Linear", state: "in" },
     { id: "sentry", name: "Sentry", state: "out" },
   ],
-  dashboard: { address: "ci.example.com" },
   mac: { name: "MacBook Pro", connected: true, about: "macOS 26, Xcode 26.6", agents: true },
   computers: [{ id: "k1", name: "MacBook Pro", seen: START - 4 * M - 5 * S }],
   machines: {
@@ -439,21 +431,6 @@ const log = (): PowerNote[] => [
     why: "A schedule: Morning check of open pull requests",
   },
 ];
-const waits = (): Waits[] => {
-  const ready = pulls(START)[0];
-  const red = runs(START)[1];
-  return [
-    ...(ready === undefined ? [] : [{ k: "ready" as const, pull: ready }]),
-    ...(red === undefined
-      ? []
-      : [
-          {
-            k: "red" as const,
-            run: { ...red, branch: "main", failures: 1, ended: START - 40 * M - 5 * S },
-          },
-        ]),
-  ];
-};
 
 const G = "\u001b[32m";
 const D = "\u001b[90m";
@@ -510,7 +487,6 @@ const awake = (): State => ({
   settings: settings(),
   docs: { list: [], bin: [] },
   schedules: schedules(),
-  waits: waits(),
   log: log(),
   chats: {
     list: list(),
@@ -532,8 +508,6 @@ export class World implements Backend {
   readonly store = new Store();
   /** What the next acts are refused with, to show a refusal. */
   refuse: string | undefined;
-  /** How long GitHub takes to answer. */
-  slow = 700;
   /** How fast the demo plays: what takes time here takes it at that speed too. */
   rate = 1;
   /** Called with each act, so that a moment can play what comes of it. */
@@ -543,11 +517,7 @@ export class World implements Backend {
   private readonly hears = new Set<Hears>();
   readonly sinks = new Set<TerminalSink>();
   docs = docs(START);
-  pulls: Pull[] = pulls(START);
-  runs: Run[] = runs(START);
-  runPages = new Map<number, RunPage>();
   shots: Shot[] = shots();
-  pairing: Pairing["state"] = "waits";
   closing = { commits: 2, files: 3 };
 
   constructor() {
@@ -557,16 +527,11 @@ export class World implements Backend {
   reset(change: Partial<State> = {}): void {
     began = performance.now();
     this.refuse = undefined;
-    this.slow = 700;
     this.onAct = undefined;
     this.waking = {};
     this.forced.clear();
     this.docs = docs(START);
-    this.pulls = pulls(START);
-    this.runs = runs(START);
-    this.runPages.clear();
     this.shots = shots();
-    this.pairing = "waits";
     this.closing = { commits: 2, files: 3 };
     this.store.reset({ ...awake(), docs: this.docList(), ...change });
     this.tell("");
@@ -767,77 +732,10 @@ export class World implements Backend {
           .map((h) => h.id);
       case "repos":
         return ["main", "session-list", "passkeys"];
-      case "dashboard":
-        return { address: "ci.example.com", open: "", signs: "K7qX2m", state: this.pairing };
-      case "pulls": {
-        if (b === "") {
-          if (q.get("state") !== "past") return { list: this.pulls };
-          if (q.has("skip")) return { list: [], left: 0, repos: [] };
-          return {
-            list: past(START, q.get("repo") ?? ""),
-            left: 184,
-            repos: ["devbox", "feed", "moi", "standards", "stellar"],
-          };
-        }
-        const one = [...this.pulls, ...past(START)].find(
-          (p) => p.repo === b && p.number === Number(c),
-        );
-        if (one === undefined) return undefined;
-        return d === "files" ? FILES : pullPage(one, START);
-      }
-      case "runs": {
-        if (b === "") {
-          if (q.has("skip")) return { list: [], left: 0, repos: [] };
-          const list = this.runs.filter(
-            (r) =>
-              (!q.has("repo") || r.repo === q.get("repo")) &&
-              (!q.has("state") || r.state === q.get("state")),
-          );
-          return { list, left: 612, repos: ["devbox", "feed", "moi", "stellar"] };
-        }
-        if (d === "jobs") return { text: LOG };
-        const id = Number(c);
-        return this.runPages.get(id) ?? this.runOf(id, b);
-      }
       default:
         return undefined;
     }
   }
-  /** The page of a run of the list, told as the list tells it. */
-  private runOf(id: number, repo: string): RunPage {
-    const kind: Kind = RUN_KIND[id] ?? "passed";
-    const page = run(kind, START, id);
-    const row = this.runs.find((r) => r.id === id);
-    const pull = [...this.pulls, ...past(START)].find((p) => p.run === id && p.repo === repo);
-    return {
-      ...page,
-      repo,
-      ...(row === undefined
-        ? {}
-        : {
-            title: row.title,
-            kind: row.kind,
-            ...(row.pull === undefined ? {} : { pull: row.pull }),
-          }),
-      ...(pull === undefined ? {} : { title: pull.title, pull: pull.number, branch: pull.branch }),
-    };
-  }
-  pull(repo: string, number: number, change: Partial<Pull> | "gone"): void {
-    this.pulls =
-      change === "gone"
-        ? this.pulls.filter((p) => p.repo !== repo || p.number !== number)
-        : this.pulls.map((p) => (p.repo === repo && p.number === number ? { ...p, ...change } : p));
-    this.tell("pulls");
-  }
-  run(id: number, change: Partial<Run>): void {
-    this.runs = this.runs.map((r) => (r.id === id ? { ...r, ...change } : r));
-    this.tell("runs");
-  }
-  page(p: RunPage): void {
-    this.runPages.set(p.id, p);
-    this.tell(`runs/${p.repo}/${String(p.id)}`);
-  }
-
   /** Everything is there, or a moment hides it. */
   need(): () => void {
     return () => undefined;
@@ -940,17 +838,7 @@ export class World implements Backend {
         const id = `new${String(Math.round(performance.now()))}`;
         const doc = s.doc;
         soon(500, () => {
-          this.chatSet(
-            id,
-            doc !== undefined
-              ? planChat("start")
-              : s.repo === "feed" && s.branch !== undefined
-                ? fromGithub(
-                    s.text.includes("import::") ? "one" : "ask",
-                    s.text.split("\n")[0] ?? "",
-                  )
-                : fresh(s.text),
-          );
+          this.chatSet(id, doc !== undefined ? planChat("start") : fresh(s.text));
           this.put({
             ...blank(s.agent, s.agent === "tm" ? "~/code" : title(s.text), s.repo),
             id,
@@ -1178,68 +1066,10 @@ export class World implements Backend {
           comments_: d.comments_.map((c) => (c.state === "draft" ? { ...c, state: "sent" } : c)),
         }));
         break;
-      case "pull":
-        return new Promise((done) => {
-          soon(this.slow, () => {
-            this.pulled(a.repo, a.number, a.what);
-            done({});
-          });
-        });
-      case "run":
-        return new Promise((done) => {
-          soon(this.slow, () => {
-            const had = this.runPages.get(a.id) ?? this.runOf(a.id, a.repo);
-            const next =
-              a.what === "cancel"
-                ? { ...had, state: "stopping" as const }
-                : {
-                    ...run("queued", now(), a.id),
-                    title: had.title,
-                    repo: had.repo,
-                    kind: had.kind,
-                  };
-            this.page(next);
-            this.run(a.id, { state: next.state, began: now() });
-            done({});
-          });
-        });
       default:
         break;
     }
     return Promise.resolve({});
-  }
-
-  private pulled(repo: string, n: number, what: string): void {
-    const gone = { state: "merged" as const, ended: now() };
-    switch (what) {
-      case "merge":
-      case "merge-anyway":
-        this.pull(repo, n, gone);
-        this.set({
-          waits: (this.store.state.waits ?? []).filter(
-            (w) => w.k !== "ready" || w.pull.number !== n,
-          ),
-        });
-        // It leaves the list of open ones once its page had time to say so.
-        setTimeout(() => {
-          this.pulls = this.pulls.filter((p) => p.state !== "merged");
-          this.tell("pulls?");
-          for (const h of [...this.hears]) if (h.path === "pulls") this.answer(h);
-        }, 400 / this.rate);
-        break;
-      case "close":
-        this.pull(repo, n, { state: "closed", ended: now() });
-        break;
-      case "reopen":
-        this.pull(repo, n, { state: "failing" });
-        break;
-      case "update":
-      case "again":
-        this.pull(repo, n, { state: "waiting" });
-        break;
-      default:
-        break;
-    }
   }
 
   /** What a sleep looks like from the page: upkeep, saving, stopped. */

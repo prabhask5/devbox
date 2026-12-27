@@ -37,7 +37,7 @@ const Asleep = (): JSX.Element => {
       <div class="emp it">
         <Mech clip="off" />
         <h2>devbox is asleep</h2>
-        <p>Your docs live on it. PRs and runs work as always.</p>
+        <p>Your docs live on it.</p>
         <button
           type="button"
           class="btn p"

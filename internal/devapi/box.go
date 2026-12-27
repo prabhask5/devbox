@@ -108,7 +108,7 @@ type Sub struct {
 	Ended int64  `json:"ended,omitempty"`
 }
 
-// Item is one thing in a chat. K says which: you, say, tools, subs, ask, shots, note, dead, comments or from.
+// Item is one thing in a chat. K says which: you, say, tools, subs, ask, shots, note, dead or comments.
 type Item struct {
 	ID        string   `json:"id"`
 	K         string   `json:"k"`
@@ -127,9 +127,6 @@ type Item struct {
 	First     []Shot   `json:"first,omitempty"`
 	Doc       string   `json:"doc,omitempty"`
 	Texts     []string `json:"texts,omitempty"`
-	Title     string   `json:"title,omitempty"`
-	Lines     []string `json:"lines,omitempty"`
-	Command   string   `json:"command,omitempty"`
 }
 
 // MarshalJSON writes what an item of its kind always has, empty or not.
@@ -261,7 +258,6 @@ type Closing struct {
 	Files   int      `json:"files"`
 	Repo    string   `json:"repo,omitempty"`
 	Branch  string   `json:"branch,omitempty"`
-	Pull    int      `json:"pull,omitempty"`
 	Started []string `json:"started"`
 }
 
@@ -296,16 +292,8 @@ type Start struct {
 	Model  string   `json:"model,omitempty"`
 	Effort string   `json:"effort,omitempty"`
 	Plan   bool     `json:"plan,omitempty"`
-	Doc    string   `json:"doc,omitempty"`  // it starts from this doc
-	From   *From    `json:"from,omitempty"` // it starts from a pull request or a run
+	Doc    string   `json:"doc,omitempty"` // it starts from this doc
 	Title  string   `json:"title,omitempty"`
-}
-
-// From is the pull request or run a session is started for, as its first item shows it.
-type From struct {
-	Title   string   `json:"title"`
-	Lines   []string `json:"lines"`
-	Command string   `json:"command,omitempty"`
 }
 
 // Schedule is a session that begins at a set time.
