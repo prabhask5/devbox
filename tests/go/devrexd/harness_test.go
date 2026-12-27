@@ -106,6 +106,9 @@ func start(t *testing.T) *harness {
 		Env: map[string]string{
 			"HOME": home, "IS_SANDBOX": "1", "ANTHROPIC_BASE_URL": h.model.URL, "ANTHROPIC_API_KEY": "FAKEFAKEFAKEFAKEFAKE", "FAKE_KEY": "FAKE",
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "NO_PROXY": "127.0.0.1,localhost", "SHELL": "/bin/bash",
+			// Rex adds what /etc/environment sets, and a machine of GitHub's sets this one there: OpenCode
+			// would read that home's configuration.
+			"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
 		},
 	}
 	if testing.Verbose() {
@@ -117,28 +120,6 @@ func start(t *testing.T) *harness {
 	}}}
 	h.open()
 	t.Cleanup(h.close)
-	t.Cleanup(func() {
-		if !t.Failed() {
-			return
-		}
-		pids, _ := filepath.Glob("/proc/[0-9]*/environ")
-		for _, p := range pids {
-			env, _ := os.ReadFile(p)
-			if !strings.Contains(string(env), home) {
-				continue
-			}
-			cmd, _ := os.ReadFile(filepath.Join(filepath.Dir(p), "cmdline"))
-			var names []string
-			for _, v := range strings.Split(string(env), "\x00") {
-				n, val, _ := strings.Cut(v, "=")
-				if strings.HasPrefix(n, "XDG") || strings.HasPrefix(n, "OPENCODE_CONFIG") || n == "HOME" || strings.Contains(n, "SYSTEMD") {
-					n += "=" + val
-				}
-				names = append(names, n)
-			}
-			t.Logf("DBG %.120q %v", string(cmd), names)
-		}
-	})
 	return h
 }
 
