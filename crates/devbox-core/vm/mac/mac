@@ -104,10 +104,10 @@ axe() { # axe <command> [argument…]
     udid=$(xcrun simctl list devices | sed -n "s/^ *devbox (\([0-9A-F-]*\)).*/\1/p" | head -1)
     [ -n "$udid" ] || { echo "no simulator yet: mac sim" >&2; exit 1; }
     said=$(mktemp)
-    for try in 1 2 3 4; do
+    for try in 1 2 3 4 5 6; do
       code=0; axe "$@" --udid "$udid" 2>"$said" || code=$?
-      [ $code != 0 ] && grep -q "preparation deadline expired" "$said" || break
-      [ $try = 4 ] || sleep 5
+      [ $code != 0 ] && grep -qiE "timed out .*simulator (accessibility|remote automation)|simulator accessibility preparation deadline expired" "$said" || break
+      [ $try = 6 ] || sleep 5
     done
     cat "$said" >&2; rm -f "$said"; exit $code' "$@" </dev/null
 }

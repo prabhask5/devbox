@@ -94,11 +94,14 @@ cat >"$work/fake/axe" <<END
 #!/bin/sh
 echo x >>"$work/tries"
 [ "\$1" != swipe ] || { echo "Error: no such place" >&2; exit 1; }
-[ "\$(wc -l <"$work/tries")" -ge 2 ] || { echo "Error: Simulator Accessibility preparation deadline expired after framework loading" >&2; exit 1; }
+case \$(wc -l <"$work/tries" | tr -d ' ') in
+  1) echo "Error: Simulator Accessibility preparation deadline expired after framework loading" >&2; exit 1 ;;
+  2) echo "Error: Timed out creating the simulator remote automation session" >&2; exit 1 ;;
+esac
 echo ready
 END
 printf '#!/bin/sh\nshift 5; PATH=%s:$PATH exec "$@"\n' "$work/fake" >"$work/linux/devbox"; chmod 755 "$work/fake"/*
-[ "$(session ui)" = ready ] && [ "$(wc -l <"$work/tries")" -eq 2 ] || fail "AXe that is not ready yet"
+[ "$(session ui)" = ready ] && [ "$(wc -l <"$work/tries")" -eq 3 ] || fail "AXe that is not ready yet"
 : >"$work/tries"; session swipe 1 2 3 4 2>"$work/said" && fail "a failed swipe was not said"
 [ "$(cat "$work/said")" = "Error: no such place" ] || fail "$(cat "$work/said")"
 [ "$(wc -l <"$work/tries")" -eq 1 ] || fail "a failure of its own is not tried again"
