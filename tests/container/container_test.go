@@ -472,15 +472,23 @@ func TestTheRealRexClientThroughTheGatewayAcrossAWake(t *testing.T) {
 	}
 }
 
+// cli builds `devbox`, once for all tests.
+var cli = sync.OnceValue(func() error {
+	build := exec.Command("cargo", "build", "--quiet", "-p", "devbox-cli")
+	build.Dir = filepath.Join("..", "..")
+	if out, err := build.CombinedOutput(); err != nil {
+		return fmt.Errorf("building devbox: %w\n%s", err, out)
+	}
+	return nil
+})
+
 // devbox puts the built `devbox` into the VM, where `devbox up` installs it, and the line into
 // the user's ~/.bashrc that has every interactive shell draw the gateway's notices itself; and
 // stand-ins for sudo and the clock's setter, which a wake waits for (a container has one clock).
 func (e *env) devbox() {
 	e.t.Helper()
-	build := exec.Command("cargo", "build", "--quiet", "-p", "devbox-cli")
-	build.Dir = filepath.Join("..", "..")
-	if out, err := build.CombinedOutput(); err != nil {
-		e.t.Fatalf("building devbox: %v\n%s", err, out)
+	if err := cli(); err != nil {
+		e.t.Fatal(err)
 	}
 	docker(e.t, "exec", "-u", "dev", e.vm, "mkdir", "-p", "/home/dev/.local/bin")
 	docker(e.t, "cp", filepath.Join("..", "..", "target", "debug", "devbox"), e.vm+":/home/dev/.local/bin/devbox")

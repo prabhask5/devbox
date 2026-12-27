@@ -234,9 +234,10 @@ func TestClaudesWordsAreThereOnce(t *testing.T) {
 			h.stands(id, devapi.Idle)
 			var got []string
 			for _, it := range h.chat(id).Items {
-				if it.K == "tools" {
+				switch it.K {
+				case "tools":
 					got = append(got, fmt.Sprint(len(it.Tools)))
-				} else if it.K == "say" {
+				case "say":
 					got = append(got, it.Text)
 				}
 			}
