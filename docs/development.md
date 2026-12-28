@@ -36,7 +36,7 @@ standards check                       # what CI would run for your change
 
 CI is the shared pipeline ([prabhask5/standards](https://github.com/prabhask5/standards)). It finds the tests of Go, Rust and the web by itself; [`tests/ci.toml`](../tests/ci.toml) names what it cannot see: the container, compatibility, budget, fuzz and agent suites, the hygiene rules of this repository, and the release. No suite runs a real Incus instance (ARCHITECTURE.md § Limits). A test file that no suite would run fails the `sync` check.
 
-Every merge to `main` that changes what ships is a release (CLAUDE.md § 7).
+A release is asked for: `standards release minor` (CLAUDE.md § 7).
 
 ## Making a change
 

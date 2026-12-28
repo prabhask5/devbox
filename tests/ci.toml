@@ -3,9 +3,9 @@
 # What each suite proves is in tests/README.md.
 version = 2
 
-# Every merge that changes what ships is the next minor release; devbox-update installs it.
+# Asked for (`standards release minor`, or its button on GitHub); devbox-update installs it. ARCHITECTURE.md § Releases.
 [release]
-when = "merge"
+when = "asked"
 binaries = ["devbox", "devbox-gateway"]
 crates = ["devbox-core", "devbox-sync", "devbox-context", "devbox-cli"]
 installer = "install.sh"

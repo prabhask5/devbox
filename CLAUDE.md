@@ -19,7 +19,7 @@ Not in scope: several users, several VMs per host (instance names are configurab
 
 ## 2. How the work goes
 
-Every merge that changes shipped code becomes a release that hosts install the next morning (§ 7), so `main` is always releasable. Nothing in development touches a real server, and moi (`../moi`) is only read, for the `devbox-core` API it uses; a change moi needs is its own pull request there, after devbox's crates are published.
+A release is asked for (§ 7), and hosts install it the next morning. Anybody may ask at any time, so `main` is always releasable. Nothing in development touches a real server, and moi (`../moi`) is only read, for the `devbox-core` API it uses; a change moi needs is its own pull request there, after devbox's crates are published.
 
 The user-facing docs (`README.md`, `docs/`) describe what the tree does now, and the hygiene check refuses milestone names and provisional wording in them. What is not built yet is an issue, not a paragraph.
 
@@ -136,14 +136,18 @@ The proxy in front of the editor is a byte copy and uses no WebSocket library. N
 **One number for everything.** A release's tag (`v1.N.P`), what `devbox --version`, the gateway and the VM's binary say, and the crates on crates.io (`devbox-core`, `devbox-sync`, `devbox-context`, `devbox-cli`) all count the same way, and moi counts the same way:
 
 - **Major** (`v2.0.0`): someone has to change something to keep working. A command, flag, config key, `--json` field, health string, `/__devbox/*` endpoint or release file is removed or means something else (§ 4, "Interfaces do not change casually"), or the library crates lose or change something public.
-- **Minor** (`v1.4.0`): anything else that ships, a feature or a fix. Every automatic release is the next minor.
+- **Minor** (`v1.4.0`): something new that breaks nothing, with whatever fixes came with it.
 - **Patch** (`v1.4.1`): a release asked for as one, when it holds a fix and nothing else.
 
 Nobody writes a version down: standards works it out from the tags and stamps it into what it builds. The version in `Cargo.toml` is the lowest the next release may have, so a **new major is started by raising it** (`2.0.0`) in the pull request that breaks something.
 
-How each is made (`[release]` in `tests/ci.toml`; ARCHITECTURE.md § Releases):
+A release is asked for, as moi's is, and standards makes it from `main` (`[release]` in `tests/ci.toml`; ARCHITECTURE.md § Releases):
 
-- **Every merge to `main` that changes what ships** is the next minor, once its tests passed: the binaries, `install.sh`, and on crates.io each of the four crates whose files changed since it was last published (or that needs one that did). The host's `devbox-update.timer` installs it once nothing runs in the VM. *Release* on the standards dashboard makes one without a merge, of any size.
-- **A release that is bad** is withdrawn on the dashboard, which makes the one before it the latest again, and mended by merging its fix (or its revert): that is the next minor. `main` is always releasable, so nothing is ever built on top of an old tag. A pre-release (*pre* on the dashboard) is one no server installs and which publishes no crate.
+```bash
+standards release minor        # or patch, major, pre; or the Run workflow button of CI on GitHub
+```
+
+- **A merge releases nothing.** What was merged since the last release goes out with the next one, once every test passed: the binaries, `install.sh`, and on crates.io each of the four crates whose files changed since it was last published (or that needs one that did). The host's `devbox-update.timer` installs it once nothing runs in the VM.
+- **A release that is bad** is withdrawn on the dashboard, which makes the one before it the latest again, and mended by merging its fix (or its revert) and asking for a patch. `main` is always releasable, so nothing is ever built on top of an old tag. A pre-release (*pre* on the dashboard) is one no server installs and which publishes no crate.
 - crates.io keeps a version for ever. Publishing needs `CARGO_REGISTRY_TOKEN` in the `crates-io` environment.
 - **Order with moi**: devbox's release first, then moi takes the crates it published.
