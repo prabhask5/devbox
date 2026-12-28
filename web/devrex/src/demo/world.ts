@@ -766,6 +766,12 @@ export class World implements Backend {
         }));
         this.session(a.session, { state: "run", status: "Thinking" });
         break;
+      case "here":
+        this.chatSet(a.session, (c) => {
+          const { machine: _, ...rest } = c;
+          return rest;
+        });
+        break;
       case "interrupt":
         this.session(a.session, { state: "need", status: "Waiting on you" });
         this.chatSet(a.session, (c) => ({

@@ -182,10 +182,14 @@ export interface PowerNote {
 }
 
 /** What a session has of GitHub's. */
-interface Machine {
+export interface Machine {
   system: "Linux" | "macOS" | "Linux and macOS";
-  state: "starting" | "up";
+  state: "waits" | "starting" | "up";
   since: number;
+  /** The step that waits for it. */
+  step?: string;
+  /** What waits can be sent to devbox: the user said to go on waiting. */
+  here?: boolean;
 }
 
 export interface Model {

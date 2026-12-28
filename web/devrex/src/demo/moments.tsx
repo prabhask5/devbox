@@ -2,10 +2,10 @@ import type { JSX } from "preact";
 import type { Ui } from "../context.ts";
 import { REFUSED } from "../pages/settings.tsx";
 import { PowerUp } from "../pages/stages.tsx";
-import type { ChatItem, Doc, Gate, Session, Tool, Wake } from "../types.ts";
+import type { ChatItem, Doc, Gate, Machine, Session, Tool, Wake } from "../types.ts";
 import type { ClipName } from "../mech/clips.ts";
 import type { Id } from "./catalog.ts";
-import { SAID, DIFF, planChat, saved, standing } from "./chats.ts";
+import { SAID, DIFF, NONE, planChat, saved, standing } from "./chats.ts";
 import type { PlanScene, Scene } from "./chats.ts";
 import { COMMENTS, VERSIONS, notes, passkey, plan } from "./docs.ts";
 import { Editor, Lock, Solo } from "./props.tsx";
@@ -408,6 +408,33 @@ export const PLAYS: Record<Id, Play> = {
     await s.wait(1700);
   },
   "one-machine": inScene("machine", 3600),
+  "one-wait": async (s) => {
+    const { world, wait } = s;
+    scene(s, "wait");
+    s.put("/sessions/saved");
+    await wait(2600);
+    const ask = NONE(now());
+    world.session("saved", { state: "need", status: "Waiting on you", ask });
+    world.chatSet("saved", (c) => ({ ...c, items: [...c.items, { id: "s3", k: "ask", ask }] }));
+    await wait(2600);
+    s.tap(".ask .btn");
+    await wait(900);
+    const machine = (m: Partial<Machine>): void => {
+      world.chatSet("saved", (c) =>
+        c.machine === undefined ? c : { ...c, machine: { ...c.machine, ...m } },
+      );
+    };
+    machine({ here: true });
+    await wait(2800);
+    world.chatSet("saved", (c) => ({
+      ...c,
+      machine: { system: "Linux", state: "up", since: now() },
+      items: c.items.map((i) =>
+        i.k === "tools" ? { ...i, tools: i.tools.map((t) => ({ ...t, where: "github" })) } : i,
+      ),
+    }));
+    await wait(2000);
+  },
   "one-retry": inScene("retry", 3400),
   "one-dead": async (s) => {
     scene(s, "subs");

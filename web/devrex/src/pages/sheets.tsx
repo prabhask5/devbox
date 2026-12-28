@@ -6,6 +6,7 @@ import { plural, span } from "../text.ts";
 import type { Closing, Schedule, Session } from "../types.ts";
 import { ICON } from "../ui/icons.tsx";
 import { Choice } from "../ui/kit.tsx";
+import { alone } from "./chat.tsx";
 
 interface Line {
   icon: JSX.Element;
@@ -49,7 +50,7 @@ export function useDetails(s: Session): () => void {
 
 function Details({ s, close }: { s: Session; close: () => void }): JSX.Element {
   const ui = useUi();
-  const { go, phone, sheet } = ui;
+  const { backend, go, phone, sheet, toast } = ui;
   const chat = usePart((st) => st.chats[s.id]);
   const now = useNow();
   const to = (path: string): void => {
@@ -88,7 +89,19 @@ function Details({ s, close }: { s: Session; close: () => void }): JSX.Element {
       list.push({
         icon: ICON.cloud,
         name: "Machine",
-        about: `GitHub, ${chat.machine.system}, ${chat.machine.state === "starting" ? "starting" : `up ${span(now - chat.machine.since)}`}`,
+        about: `GitHub, ${chat.machine.system}, ${chat.machine.state === "starting" ? "starting" : `${chat.machine.state === "waits" ? "waiting" : "up"} ${span(now - chat.machine.since)}`}`,
+      });
+    if (alone(chat))
+      list.push({
+        icon: ICON.bolt,
+        name: "Run on devbox",
+        about: "It waits for a machine of GitHub's",
+        press: () => {
+          close();
+          backend.act({ do: "here", session: s.id }).catch(() => {
+            toast("devbox did not take that");
+          });
+        },
       });
     list.push({
       icon: ICON.clock,

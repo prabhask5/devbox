@@ -45,6 +45,9 @@ type Options struct {
 	Log    *slog.Logger
 
 	Version string
+	// Patience is how long a command waits for a machine of GitHub's before its user is asked; 10
+	// minutes when 0, and the tests shorten it.
+	Patience time.Duration
 	// Quick is what waits for something outside look for it this often; the tests shorten it.
 	Quick time.Duration
 }
@@ -92,6 +95,7 @@ type Daemon struct {
 	docs   *docs
 
 	machines machines
+	waits    waits
 }
 
 // New opens devrexd's own state.
@@ -110,7 +114,8 @@ func New(ctx context.Context, o Options) (*Daemon, error) {
 		return nil, err
 	}
 	d := &Daemon{o: o, log: o.Log, db: db, mux: http.NewServeMux(), ctx: ctx, sessions: map[string]*session{}, rexUp: make(chan struct{})}
-	d.machines.of = map[string]chan struct{}{}
+	d.machines.of, d.machines.is = map[string]chan struct{}{}, map[string]string{}
+	d.waits.of = map[string]*wait{}
 	d.lines.views = map[chan devapi.Event]bool{}
 	if o.Docker != "" {
 		d.docker = newDockers(d)

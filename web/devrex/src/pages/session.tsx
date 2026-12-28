@@ -9,7 +9,7 @@ import type { Chat as ChatData, Doc, DocInfo, Session as SessionData } from "../
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
 import { Card } from "./artifacts.tsx";
-import { Chat, Strip } from "./chat.tsx";
+import { alone, Chat, RunHere, Strip } from "./chat.tsx";
 import { Send, Turned, Versions, useTools } from "./doc.tsx";
 import { useDetails } from "./sheets.tsx";
 import { Terminal } from "./terminal.tsx";
@@ -594,7 +594,12 @@ function Panel({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
             <b>
               {ICON.cloud}GitHub, {m.system}
             </b>
-            <span>{m.state === "starting" ? "starting" : `up ${span(now - m.since)}`}</span>
+            <span>
+              {m.state === "starting"
+                ? "starting"
+                : `${m.state === "waits" ? "waiting" : "up"} ${span(now - m.since)}`}
+            </span>
+            {alone(chat) ? <RunHere s={s} /> : null}
           </div>
         </>
       )}

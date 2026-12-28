@@ -25,6 +25,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	_ = os.Setenv("GORACE", "atexit_sleep_ms=0") // what the race detector waits at the end of every program
 	if code, done := box.Program(os.Args[1:]); done {
 		os.Exit(code)
 	}
@@ -41,6 +42,7 @@ what=$2; shift 2; on=linux
 is="$HOME/machine-$on"
 case $what in
   start)
+    [ ! -e "$HOME/no-minutes" ] || { echo "standards: no machine now: this month's free minutes for private repositories are used up; they begin again on 1 January. Run it here, or try again later" >&2; exit 3; }
     [ ! -e "$HOME/ci-waits" ] || { echo "standards: no machine now: CI waits for a runner. Run it here, or try again later" >&2; exit 3; }
     [ -e "$is" ] || { echo "A machine of GitHub's is asked for ($on)" >&2; echo asked >"$is"; while [ -e "$HOME/slow" ]; do sleep 0.05; done; echo ready >"$is"; echo hired >>"$HOME/hired"; }
     echo "ready: docker 28.0.4" ;;
@@ -131,8 +133,11 @@ func (w *world) ask(method, path string, v, into any) {
 	}
 }
 
-// machine is what the session's page says of its machine, as somebody who opens it now sees it.
-func (w *world) machine() *devapi.Machine {
+// machine is what the session's page says of its machine.
+func (w *world) machine() *devapi.Machine { return w.chat().Machine }
+
+// chat is the session's page as somebody who opens it now sees it.
+func (w *world) chat() devapi.Chat {
 	w.t.Helper()
 	c, _, err := websocket.Dial(w.t.Context(), "ws://devrexd/sessions/"+w.id+"/chat", &websocket.DialOptions{HTTPClient: w.client()})
 	if err != nil {
@@ -148,7 +153,7 @@ func (w *world) machine() *devapi.Machine {
 	if err := json.Unmarshal(data, &first); err != nil {
 		w.t.Fatal(err)
 	}
-	return first.Chat.Machine
+	return first.Chat
 }
 
 func (w *world) command(args ...string) *exec.Cmd {
@@ -196,7 +201,7 @@ func TestACommandRunsOnAMachineOfGitHubs(t *testing.T) {
 		out, bad, code := w.run("run", "--on", "github", "--", "cat note.txt; exit 3")
 		done <- said{out, bad, code}
 	}()
-	w.until("the page to say that one is coming", func() bool { m := w.machine(); return m != nil && m.State == "starting" && m.System == "Linux" })
+	w.until("the page to say that one is coming", func() bool { m := w.machine(); return m != nil && m.State == "waits" && m.System == "Linux" })
 	if err := os.Remove(filepath.Join(w.box.Home, "slow")); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +257,7 @@ func TestWhatIsEndedHereEndsThere(t *testing.T) {
 	}
 }
 
-func TestWithoutAMachineItRunsOnDevbox(t *testing.T) {
+func TestWhatIsSmallOrCannotGoThereRunsOnDevbox(t *testing.T) {
 	w := start(t, map[string]string{"standards": standards})
 	if out, bad, code := w.run("run", "--", "echo", "it's", "$HOME"); out != "it's $HOME\n" || code != 0 || !strings.HasPrefix(bad, "qa: on devbox: it is small") {
 		t.Errorf("a small one: %q %q %d", out, bad, code)
@@ -267,16 +272,6 @@ func TestWithoutAMachineItRunsOnDevbox(t *testing.T) {
 	if out, _, _ := w.run("where", "--on", "devbox", "--", "cargo test"); out != "devbox\n" {
 		t.Errorf("one that was told where: %q", out)
 	}
-	w.put("ci-waits")
-	if out, bad, code := w.run("run", "--", "go build ./... 2>/dev/null; echo here"); out != "here\n" || code != 0 || !strings.Contains(bad, "CI waits for a runner") || !strings.Contains(bad, "qa: on devbox after all: ") {
-		t.Errorf("while CI waits: %q %q %d", out, bad, code)
-	}
-	if out, bad, code := w.run("run", "--on", "github", "--", "echo no"); out != "" || code != 3 || !strings.Contains(bad, "there is no machine of GitHub's now") {
-		t.Errorf("told to go there: %q %q %d", out, bad, code)
-	}
-	if _, _, code := w.run("start"); code != 3 {
-		t.Errorf("one asked for early: %d", code)
-	}
 
 	bare := start(t, nil)
 	if _, err := exec.LookPath("standards"); err == nil {
@@ -284,5 +279,225 @@ func TestWithoutAMachineItRunsOnDevbox(t *testing.T) {
 	}
 	if out, bad, code := bare.run("run", "--", "go build ./... 2>/dev/null; echo here"); out != "here\n" || code != 0 || !strings.Contains(bad, "`standards`, which has GitHub's machines, is not on this devbox") {
 		t.Errorf("without standards: %q %q %d", out, bad, code)
+	}
+}
+
+// waiting starts a command while GitHub has no machine; what it gives comes on the channel.
+type result struct {
+	out, bad string
+	code     int
+}
+
+func (w *world) later(args ...string) chan result {
+	done := make(chan result, 1)
+	go func() { out, bad, code := w.run(args...); done <- result{out, bad, code} }()
+	return done
+}
+
+func (w *world) question() *devapi.Ask {
+	for _, it := range w.chat().Items {
+		if it.K == "ask" {
+			return it.Ask
+		}
+	}
+	return nil
+}
+
+func (w *world) asked(options ...string) *devapi.Ask {
+	w.t.Helper()
+	var q *devapi.Ask
+	w.until("the question", func() bool { q = w.question(); return q != nil })
+	var labels []string
+	for _, o := range q.Questions[0].Options {
+		labels = append(labels, o.Label)
+	}
+	if strings.Join(labels, "|") != strings.Join(options, "|") {
+		w.t.Errorf("%q is answered with %q", q.Questions[0].Text, labels)
+	}
+	return q
+}
+
+func (w *world) answer(q *devapi.Ask, says string) {
+	w.t.Helper()
+	w.ask("POST", "/sessions/"+w.id+"/answer", map[string]any{"ask": q.ID, "answers": [][]string{{says}}}, nil)
+}
+
+func (w *world) state() string {
+	var is struct{ State string }
+	w.ask("GET", "/sessions/"+w.id, nil, &is)
+	return is.State
+}
+
+func (w *world) gone(path string) {
+	w.t.Helper()
+	if err := os.Remove(filepath.Join(w.box.Home, path)); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+const (
+	build = "go build ./... 2>/dev/null; echo here"
+	wait  = "Keep waiting"
+	here  = "Run it on devbox"
+	skip  = "Skip it, let CI run it"
+	mine  = "I'll connect my Mac"
+)
+
+func impatient(t *testing.T) {
+	t.Helper()
+	was := box.Patience
+	box.Patience = 1200 * time.Millisecond
+	t.Cleanup(func() { box.Patience = was })
+}
+
+func TestWithNoMachineFreeItWaitsAndThenAsks(t *testing.T) {
+	impatient(t)
+	w := start(t, map[string]string{"standards": standards})
+	w.put("ci-waits")
+	began := time.Now()
+	done := w.later("run", "--", build)
+	w.until("the page to say that it waits", func() bool { m := w.machine(); return m != nil && m.State == "waits" && !m.Here })
+	q := w.asked(wait, here, skip)
+	if took := time.Since(began); took < box.Patience {
+		t.Errorf("it asked after %s", took)
+	}
+	if text := q.Questions[0].Text; !strings.HasPrefix(text, "No GitHub machine is free yet. "+build+" has waited 1 s") {
+		t.Errorf("it asked %q", text)
+	}
+	if is := w.state(); is != devapi.Asking {
+		t.Errorf("the session is %q", is)
+	}
+	// Nobody answers: it goes on asking GitHub, and a machine takes the question away.
+	w.gone("ci-waits")
+	if got := <-done; got.out != "here\n" || got.code != 0 || !strings.Contains(got.bad, "CI waits for a runner") || strings.Contains(got.bad, "on devbox") {
+		t.Errorf("once there is one: %+v", got)
+	}
+	w.until("the question to go", func() bool { return w.question() == nil && w.state() == devapi.Idle })
+	if !strings.Contains(w.file("standards.log"), "machine run -- "+build) {
+		t.Error("it did not run there")
+	}
+}
+
+func TestAYesIsForTheSession(t *testing.T) {
+	impatient(t)
+	w := start(t, map[string]string{"standards": standards})
+	w.put("ci-waits")
+	done := w.later("run", "--", build)
+	w.answer(w.asked(wait, here, skip), here)
+	if got := <-done; got.out != "here\n" || got.code != 0 || !strings.Contains(got.bad, "qa: on devbox: your user said so") {
+		t.Errorf("sent to devbox: %+v", got)
+	}
+	// The next one tries GitHub for a shorter time, and asks nobody.
+	began := time.Now()
+	if got := <-w.later("run", "--", "make -v >/dev/null; echo here"); got.out != "here\n" || got.code != 0 {
+		t.Errorf("the next: %+v", got)
+	}
+	if took := time.Since(began); took < box.Patience*3/10 {
+		t.Errorf("GitHub was tried for %s", took)
+	}
+	if w.question() != nil {
+		t.Error("it asked again")
+	}
+	if _, _, code := w.run("start", "--", "make up"); code != 4 {
+		t.Errorf("a stack that is to run here: %d", code)
+	}
+	// What was meant for GitHub by name never runs here.
+	done = w.later("run", "--on", "github", "--", "echo root")
+	w.answer(w.asked(wait, skip), skip)
+	if got := <-done; got.out != "" || got.code != 3 || !strings.Contains(got.bad, "qa: not run: your user says to skip it") {
+		t.Errorf("skipped: %+v", got)
+	}
+}
+
+func TestOneThatIsToWaitIsNotAskedAboutAgain(t *testing.T) {
+	impatient(t)
+	w := start(t, map[string]string{"standards": standards})
+	w.put("ci-waits")
+	// An agent's time limit cuts it off, and the agent starts it again: it is the same wait.
+	cut := w.command("run", "--", build)
+	if err := cut.Start(); err != nil {
+		t.Fatal(err)
+	}
+	q := w.asked(wait, here, skip)
+	_ = cut.Process.Signal(syscall.SIGTERM)
+	_ = cut.Wait()
+	if code := cut.ProcessState.ExitCode(); code != 128+15 {
+		t.Errorf("cut off, it ended with %d", code)
+	}
+	done := w.later("run", "--", build)
+	time.Sleep(box.Patience / 2)
+	if now := w.question(); now == nil || now.ID != q.ID {
+		t.Fatalf("it asks anew: %+v", now)
+	}
+	w.answer(q, wait)
+	w.until("the page to offer devbox", func() bool { m := w.machine(); return m != nil && m.State == "waits" && m.Here })
+	time.Sleep(box.Patience + box.Patience/4)
+	if w.question() != nil {
+		t.Error("it asked again")
+	}
+	w.ask("POST", "/sessions/"+w.id+"/wait/here", struct{}{}, nil)
+	if got := <-done; got.out != "here\n" || got.code != 0 {
+		t.Errorf("sent to devbox after all: %+v", got)
+	}
+	w.until("the page to say no more of it", func() bool { return w.machine() == nil })
+	// One whose agent does not come back is over.
+	other := w.command("run", "--on", "github", "--", "echo left")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	w.asked(wait, skip)
+	_ = other.Process.Kill()
+	_ = other.Wait()
+	w.until("its question to go", func() bool { return w.question() == nil })
+}
+
+func TestWithNoMinutesLeftItAsksAtOnceAndOnce(t *testing.T) {
+	for _, says := range []string{here, skip} {
+		t.Run(says, func(t *testing.T) {
+			w := start(t, map[string]string{"standards": standards}) // as patient as ever
+			w.put("no-minutes")
+			for i := range 2 {
+				done := w.later("run", "--", build)
+				if i == 0 {
+					q := w.asked(here, skip)
+					if text := q.Questions[0].Text; text != "This month's free GitHub minutes for private repositories are used up, so "+build+" can't run there." {
+						t.Errorf("it asked %q", text)
+					}
+					w.answer(q, says)
+				}
+				got := <-done
+				if says == here && (got.out != "here\n" || got.code != 0) || says == skip && (got.out != "" || got.code != 3) {
+					t.Errorf("time %d: %+v", i+1, got)
+				}
+			}
+		})
+	}
+}
+
+func TestWithNoMacFreeTheUsersOwnDoes(t *testing.T) {
+	impatient(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	_ = l.Close()
+	was := box.Mac
+	box.Mac = port
+	defer func() { box.Mac = was }()
+	w := start(t, map[string]string{"standards": standards, "mac": `echo "on my Mac: $*"`})
+	w.put("ci-waits")
+	done := w.later("run", "--on", "mac", "--", "xcodebuild test")
+	q := w.asked(wait, skip, mine)
+	if text := q.Questions[0].Text; !strings.HasPrefix(text, "No GitHub Mac is free yet.") {
+		t.Errorf("it asked %q", text)
+	}
+	w.answer(q, mine)
+	if l, err = net.Listen("tcp", "127.0.0.1:"+port); err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if got := <-done; got.out != "on my Mac: run bash -c xcodebuild test\n" || got.code != 0 {
+		t.Errorf("once it is connected: %+v", got)
 	}
 }

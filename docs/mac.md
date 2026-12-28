@@ -1,6 +1,6 @@
 # A Mac for your agents
 
-The devbox runs Linux, and Apple's iOS Simulator runs only on a Mac. Connect a Mac, and agents on the devbox build there, run the app in a simulator, tap through it and look at it. While none is connected, a session of DevRex's uses a Mac of GitHub's that it has to itself, for as long as the month's free minutes last (a private repository's count ten times).
+The devbox runs Linux, and Apple's iOS Simulator runs only on a Mac. Connect a Mac, and agents on the devbox build there, run the app in a simulator, tap through it and look at it. While none is connected, a session of DevRex's uses a Mac of GitHub's that it has to itself, for as long as the month's free minutes last (a private repository's count ten times). When GitHub has none free, you are asked after ten minutes whether to go on waiting ([devrex.md](devrex.md#where-heavy-work-runs)).
 
 ## Connecting it
 

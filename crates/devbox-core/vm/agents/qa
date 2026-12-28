@@ -219,7 +219,7 @@ def once(args):
 
 
 def elsewhere(args):
-    """Where `start` runs, when that is not devbox: the machine is there when this returns."""
+    """Where `start` runs, when that is not devbox: the machine is there when this returns, however long that took."""
     if args.on == "devbox" or not (there() or args.on):
         return None
     if not shutil.which("devbox"):
@@ -230,11 +230,14 @@ def elsewhere(args):
         place = said.stdout.strip()
         if said.returncode or place == "devbox":
             return None
-    if subprocess.run([*MACHINE, "start", *(["--on", args.on] if args.on else [])]).returncode == 0:
+    code = subprocess.run([*MACHINE, "start", *(["--on", args.on] if args.on else []), "--", *args.command]).returncode
+    if code == 0:
         return place
-    if args.on:
-        sys.exit(3)  # it said why
-    print("qa: on devbox after all", file=sys.stderr)
+    if code != 4:
+        sys.exit(code)  # it said why
+    if place == "mac":
+        fail("the user's own Mac is connected now: start it there with `mac run`")
+    print("qa: on devbox: your user said so", file=sys.stderr)
     return None
 
 

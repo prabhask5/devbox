@@ -6,6 +6,8 @@ export type Act =
   | { do: "answer"; session: string; ask: string; answers: string[][] }
   | { do: "send"; session: string; text: string; id: string; images?: string[]; plan?: boolean }
   | { do: "interrupt"; session: string }
+  /** What waits for a machine of GitHub's runs on devbox now. */
+  | { do: "here"; session: string }
   | { do: "model"; session: string; model: string; effort: string }
   | { do: "start"; start: Start }
   | { do: "end"; session: string }

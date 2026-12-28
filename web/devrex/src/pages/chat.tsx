@@ -29,7 +29,7 @@ export function Chat({ s, chat }: { s: Session; chat: ChatData }): JSX.Element {
   }
   return (
     <div class="chat">
-      <Messages items={chat.items} s={s} sub={open} more={pending} />
+      <Messages items={chat.items} s={s} sub={open} more={pending} machine={chat.machine} />
       <Composer
         s={s}
         chat={chat}
@@ -78,10 +78,12 @@ function Messages({
   s,
   sub,
   more = [],
+  machine,
 }: {
   items: ChatItem[];
   s: Session;
   sub?: (id: string) => void;
+  machine?: ChatData["machine"];
   more?: { id: string; text: string }[];
 }): JSX.Element {
   const list = useRef<HTMLDivElement>(null);
@@ -105,7 +107,7 @@ function Messages({
     >
       <span class="push" />
       {items.map((i) => (
-        <Item key={i.id} item={i} s={s} sub={sub} />
+        <Item key={i.id} item={i} s={s} sub={sub} machine={machine} />
       ))}
       {more.map((m) => (
         <div class="msg" key={m.id}>
@@ -120,9 +122,11 @@ function Item({
   item,
   s,
   sub,
+  machine,
 }: {
   item: ChatItem;
   s: Session;
+  machine: ChatData["machine"];
   sub: ((id: string) => void) | undefined;
 }): JSX.Element {
   const { go, phone } = useUi();
@@ -162,7 +166,14 @@ function Item({
       return (
         <div class="tools">
           {item.tools.map((t) => (
-            <ToolRow key={t.id} t={t} />
+            <ToolRow
+              key={t.id}
+              t={t}
+              s={s}
+              waits={
+                machine?.state === "waits" && machine.step === t.id && runs(t) ? machine : undefined
+              }
+            />
           ))}
         </div>
       );
@@ -472,8 +483,50 @@ export const DiffLines = ({ lines }: { lines: [op: string, text: string][] }): J
   </div>
 );
 
-function ToolRow({ t }: { t: Tool }): JSX.Element {
+/** Whether a step has not ended. */
+const runs = (t: Tool): boolean =>
+  t.ms === undefined && t.failed !== true && t.stopped !== true && t.said === undefined;
+
+/** What waits for a machine can go to devbox, and no step in the chat that runs has the button. */
+export const alone = (chat: ChatData): boolean =>
+  chat.machine?.here === true &&
+  !chat.items.some(
+    (i) => i.k === "tools" && i.tools.some((t) => t.id === chat.machine?.step && runs(t)),
+  );
+
+/** Sends what waits for a machine of GitHub's to devbox. */
+export function RunHere({ s }: { s: Session }): JSX.Element {
+  const { backend, toast } = useUi();
+  const [sent, send] = useState(false);
+  return (
+    <button
+      type="button"
+      class="btn here"
+      disabled={sent}
+      onClick={() => {
+        send(true);
+        backend.act({ do: "here", session: s.id }).catch(() => {
+          send(false);
+          toast("devbox did not take that");
+        });
+      }}
+    >
+      Run on devbox
+    </button>
+  );
+}
+
+function ToolRow({
+  t,
+  s,
+  waits,
+}: {
+  t: Tool;
+  s: Session;
+  waits: ChatData["machine"];
+}): JSX.Element {
   const { go } = useUi();
+  const now = useNow();
   const [open, set] = useState(t.diff !== undefined && t.ms !== undefined);
   const was = useRef(t.ms);
   // A diff opens by itself when its tool ends.
@@ -481,8 +534,7 @@ function ToolRow({ t }: { t: Tool }): JSX.Element {
     if (was.current === undefined && t.ms !== undefined && t.diff !== undefined) set(true);
     was.current = t.ms;
   }, [t.ms]);
-  const running =
-    t.ms === undefined && t.failed !== true && t.stopped !== true && t.said === undefined;
+  const running = runs(t);
   const time = t.ms === undefined ? "" : took(t.ms);
   const head = (
     <>
@@ -497,7 +549,12 @@ function ToolRow({ t }: { t: Tool }): JSX.Element {
       )}
       <b>{t.name}</b>
       <span>
-        {t.where === undefined ? null : (
+        {waits !== undefined ? (
+          <span class="where">
+            {ICON.cloud}
+            waits for GitHub
+          </span>
+        ) : t.where === undefined ? null : (
           <span class="where">
             {t.where === "github" ? ICON.cloud : ICON.mac}
             {t.where === "github" ? "GitHub" : "Your Mac"}
@@ -510,7 +567,9 @@ function ToolRow({ t }: { t: Tool }): JSX.Element {
           ? "stopped"
           : t.failed === true
             ? `failed${time === "" ? "" : `, ${time}`}`
-            : (t.said ?? time)}
+            : waits !== undefined
+              ? span(now - waits.since)
+              : (t.said ?? time)}
       </em>
     </>
   );
@@ -534,6 +593,7 @@ function ToolRow({ t }: { t: Tool }): JSX.Element {
     return (
       <div class="tool">
         <div class="th">{head}</div>
+        {waits?.here === true ? <RunHere s={s} /> : null}
       </div>
     );
   return (

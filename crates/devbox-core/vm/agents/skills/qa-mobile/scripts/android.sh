@@ -14,6 +14,8 @@
 # Installing the SDK accepts Google's Android SDK license. ANDROID_API chooses the version.
 set -euo pipefail
 if [ -n "${DEVREX_SESSION:-}" ] && [ "${ANDROID_ON:-github}" != devbox ] && command -v standards >/dev/null; then
+  # It is waited for, and the user is asked when that takes long.
+  if command -v devbox >/dev/null; then devbox machine start --on github -- "android.sh $*" >&2 || exit 3; fi
   # The machine has no skills, so this script goes with its own text; only `run` needs the files.
   files=(--no-files); [ "${1:-}" != run ] || files=()
   there=(standards machine run ${files[@]+"${files[@]}"} -- env ANDROID_THERE=1 "ANDROID_API=${ANDROID_API:-35}" bash -c "$(cat "$0")" android.sh)

@@ -21,7 +21,7 @@ qa start web --url http://localhost:3000 --needs 700 -- pnpm dev
 - Find the commands in `docs/development.md`, `dev/README.md`, `package.json` and the compose files. Keys for local use are in the repository (`dev/**/dev.env`).
 - A change to a component needs the dev server, not the database. A change to a query needs the database, not a browser. `docker compose up -d --wait db` starts one service.
 - Use the usual ports and names: in a session of DevRex's localhost and Docker's names are yours alone.
-- No machine, or none any more (it goes after ten quiet minutes)? The next `qa` command gets a new one: start the stack again, which is why its seed is the same every time.
+- No machine any more (it goes after ten quiet minutes)? The next `qa` command gets a new one, and waits when GitHub has none free: start the stack again, which is why its seed is the same every time.
 - When it all has to run here, one heavy thing at a time: end the dev server before a production build, the browser before an emulator.
 
 ## When a repository has no stack

@@ -167,6 +167,10 @@ func (d *Daemon) answerTo(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return d.say2(w, r, func(s *session) error {
+		if strings.HasPrefix(a.Ask, "wait-") {
+			d.asks.answer(a.Ask, a.Answers) // devbox's own question (waits.go), whatever its agent does meanwhile
+			return nil
+		}
 		ask := s.asked()
 		if ask == nil || ask.ID != a.Ask {
 			return nil // it was answered already
