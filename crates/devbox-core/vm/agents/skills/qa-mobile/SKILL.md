@@ -58,7 +58,7 @@ Look at `mac ui` before you tap, never guess a place from a picture. A deep link
 
 `mac status` says whose Mac it is. The user's is their own computer: work only through `mac run` in the copy, change no settings, install nothing without asking, touch no simulator but `devbox`, and `mac clean` at the end.
 
-One of GitHub's is new for the session and has nothing of yours but the repository: the first command takes some minutes, and a simulator that was booted there is gone once the machine is, after ten quiet minutes. In a private repository its minutes count ten times. When GitHub has no Mac free, `mac` says so: go on with something else and try again.
+One of GitHub's is new for the session and has nothing of yours but the repository: the first command takes some minutes, and a simulator that was booted there is gone once the machine is, after ten quiet minutes. In a private repository its minutes count ten times. When GitHub has no Mac free, `mac` waits, and devbox asks the user after ten minutes; it ends with 3 when they want it skipped. `standards iphone open` does not wait: `devbox machine start --on mac` before it does.
 
 ## What to look at
 

@@ -177,16 +177,26 @@ func (d *Daemon) whereOf(w http.ResponseWriter, r *http.Request) error {
 type machines struct {
 	mu sync.Mutex
 	of map[string]chan struct{} // by session: a word to look at once
+	is map[string]string        // by session and place: standards' word for how it stands
 }
 
-// hired is told that a session asks for a machine, or has one now.
+// hired is told that a session asks for a machine, or has one now, and says whether one was up a
+// moment ago.
 func (d *Daemon) hired(w http.ResponseWriter, r *http.Request) error {
 	s, err := d.session(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
 	d.lookAfter(s)
-	return ok(w, nil)
+	var v struct {
+		On string `json:"on"`
+	}
+	if err := body(r, &v); err != nil {
+		return err
+	}
+	d.machines.mu.Lock()
+	defer d.machines.mu.Unlock()
+	return ok(w, map[string]bool{"up": d.machines.is[s.now().ID+" "+v.On] == "ready"})
 }
 
 // lookAfter has the page say which machine a session has, until it has none.
@@ -210,35 +220,37 @@ func (d *Daemon) lookAfter(s *session) {
 		defer func() {
 			d.machines.mu.Lock()
 			delete(d.machines.of, k.ID)
+			delete(d.machines.is, k.ID+" "+onGitHub)
+			delete(d.machines.is, k.ID+" "+onMac)
 			d.machines.mu.Unlock()
 		}()
 		since := map[string]int64{}
 		// One that was only just asked for is not in standards' list yet.
 		for none := 0; none < 3 && !s.over(); {
 			if m, err := d.machineOf(k, since); err == nil {
-				if m == nil {
+				if m == nil && d.waitOf(k.ID) == nil {
 					none++
 				} else {
 					none = 0
 				}
-				s.chat.meta(map[string]any{"machine": m})
+				s.chat.meta(map[string]any{"machine": d.withWait(k, m)})
 			}
-			wait := lookEvery
-			if none > 0 {
-				wait /= 10
+			next := lookEvery
+			if none > 0 || d.waitOf(k.ID) != nil {
+				next /= 10
 			}
 			select {
 			case <-d.ctx.Done():
 				return
 			case <-now:
-			case <-time.After(wait):
+			case <-time.After(next):
 			}
 		}
 	})
 }
 
 // systems are standards' words for them, and a page's.
-var systems = []struct{ word, name string }{{"linux", "Linux"}, {"macos", "macOS"}}
+var systems = []struct{ word, name, on string }{{"linux", "Linux", onGitHub}, {"macos", "macOS", onMac}}
 
 // machineOf is a session's machine as `standards machine list` says it, a line for each system:
 // "linux: ready, 1 at work, https://…" or "macos: none". since keeps when each was first seen.
@@ -257,6 +269,9 @@ func (d *Daemon) machineOf(k kept, since map[string]int64) (*devapi.Machine, err
 				continue
 			}
 			state, _, _ := strings.Cut(how, ",")
+			d.machines.mu.Lock()
+			d.machines.is[k.ID+" "+system.on] = state
+			d.machines.mu.Unlock()
 			if state == "none" || state == "" {
 				delete(since, word)
 				delete(since, word+" up")
@@ -264,8 +279,11 @@ func (d *Daemon) machineOf(k kept, since map[string]int64) (*devapi.Machine, err
 			}
 			is := devapi.Machine{System: system.name, State: "starting"}
 			key := word
-			if state == "ready" {
+			switch state {
+			case "ready":
 				is.State, key = "up", word+" up"
+			case "waits for GitHub":
+				is.State = "waits"
 			}
 			if since[key] == 0 {
 				since[key] = d.now()
@@ -284,6 +302,19 @@ func (d *Daemon) machineOf(k kept, since map[string]int64) (*devapi.Machine, err
 		}
 	}
 	return m, nil
+}
+
+// withWait is a session's machine with the command that waits for one, once it waited a moment.
+func (d *Daemon) withWait(k kept, m *devapi.Machine) *devapi.Machine {
+	w := d.waitOf(k.ID)
+	if w == nil || d.now()-w.since < d.part(shownAfter) || d.comes(k.ID, w, 0) {
+		return m
+	}
+	is := devapi.Machine{System: "Linux", State: "waits", Since: w.since, Step: w.step, Here: w.kept && w.here()}
+	if w.On == onMac {
+		is.System = "macOS"
+	}
+	return &is
 }
 
 // over reports whether the session is being closed.

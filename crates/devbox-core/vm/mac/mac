@@ -42,7 +42,15 @@ connected() {
     done
   fi
   where=github
-  command -v standards >/dev/null && git config --get remote.origin.url 2>/dev/null | grep -q '[@/]github\.com[:/]' && return
+  if command -v standards >/dev/null && git config --get remote.origin.url 2>/dev/null | grep -q '[@/]github\.com[:/]'; then
+    case $command in status | clean) return ;; esac
+    # In a session of DevRex's it is waited for, and the user is asked when that takes long.
+    { [ -n "${DEVREX_SESSION:-}" ] && command -v devbox >/dev/null; } || return 0
+    local code=0; devbox machine start --on mac -- "mac $said" >&2 || code=$?
+    [ $code != 4 ] || { connected; return; } # the user's own was connected meanwhile
+    [ $code = 0 ] || exit $code
+    return
+  fi
   cat >&2 <<'TEXT'
 no Mac is connected. The user connects one that has `ssh devbox`, in a terminal there:
   bash <(ssh devbox mac bridge)
@@ -114,7 +122,7 @@ axe() { # axe <command> [argument…]
 }
 number() { [[ ${1:-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; }
 
-command=${1:-}; [ $# -eq 0 ] || shift
+command=${1:-}; said=$*; [ $# -eq 0 ] || shift
 case ${1:-} in -h | --help) command=--help ;; esac
 case $command in
   bridge)

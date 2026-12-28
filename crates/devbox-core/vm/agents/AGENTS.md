@@ -22,7 +22,8 @@ On a machine:
 - **Files it changes stay there.** Bring back what you need: `standards machine get target/report --to .qa`.
 - A page or an API you start there with `qa start … --url` is on your localhost here. Nothing else is: what talks to a database there runs there.
 - A new one takes about two minutes, and goes ten minutes after its last command. If heavy work is coming, `standards machine start &` early; put what belongs together in one command.
-- When GitHub has none free, the work runs here. With `--on github` or `--on mac` it ends with 3 instead: use `--on devbox`, or go on with something else and try again.
+- **When GitHub has none free, the command waits, and devbox asks your user after ten minutes**: wait on, run it here, or skip it. Do not ask them yourself, and do not send it here with `--on devbox` to get around the wait. Run what may wait in the background and go on with what does not need it. If your time limit cut the command off, run the same one again: it goes on waiting where it was.
+- It ends with 3 when it is not to run: go on without it, push so that CI runs it, and say in the pull request that you did not.
 
 `standards machine --help` has the rest. `qa status` shows what runs and what is free, `qa clean` ends all you started: when you are done, when you give up, and before you ask something that may take a while.
 

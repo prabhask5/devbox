@@ -93,7 +93,7 @@ class Qa(unittest.TestCase):
         self.far = self.port + 1
         (there / "devbox").write_text(
             "#!/bin/bash\nprintf '%s\\n' \"$*\" >>\"$HOME/asked\"\n"
-            'case "$2" in where) echo github ;; start) [ ! -e "$HOME/none" ] || { echo "CI waits" >&2; exit 3; } ;;\n'
+            'case "$2" in where) echo github ;; start) [ ! -e "$HOME/ends" ] || { echo "not run" >&2; exit "$(cat "$HOME/ends")"; } ;;\n'
             f'run) while [ "$1" != -- ]; do shift; done; shift; exec bash -c "${{*//{self.port}/{self.far}}}" ;; esac\n'
         )
         (there / "standards").write_text(
@@ -132,7 +132,7 @@ class Qa(unittest.TestCase):
         self.assertTrue(self.gone(), "and so is its end")
         self.assertEqual((self.repo / "undone").read_text(), "undone\n")
         self.assertTrue(asked()[0].startswith("machine where -- setsid"))
-        self.assertEqual(asked()[1], "machine start")
+        self.assertTrue(asked()[1].startswith("machine start -- setsid"))
         self.assertEqual(asked()[-1], f"machine run --on github -- {down}")
         self.assertEqual((self.home / "bin/standards.log").read_text(), f"machine open {self.port}\n")
 
@@ -148,17 +148,19 @@ class Qa(unittest.TestCase):
         self.qa("stop", "web")
         self.assertTrue(self.gone())
 
-    def test_with_no_machine_to_be_had_a_stack_runs_here(self):
+    def test_with_no_machine_a_stack_runs_here_only_when_its_user_said_so(self):
         asked = self.devbox()
-        (self.home / "none").touch()
+        (self.home / "ends").write_text("4")
         started = self.server()
         self.assertEqual(started.returncode, 0, started.stderr)
-        self.assertIn("on devbox after all", started.stderr)
+        self.assertIn("qa: on devbox: your user said so", started.stderr)
         self.assertTrue(self.up())
         self.assertEqual([a.split()[1] for a in asked()], ["where", "start"])
         self.qa("clean")
-        told = self.server("--on", "github")
-        self.assertEqual((told.returncode, told.stderr), (3, "CI waits\n"))
+        (self.home / "ends").write_text("3")
+        for told in (self.server(), self.server("--on", "github")):
+            self.assertEqual((told.returncode, told.stderr), (3, "not run\n"))
+        self.assertTrue(self.gone())
 
     def test_pages_are_photographed_in_both_engines_and_shown(self):
         asked = self.devbox()

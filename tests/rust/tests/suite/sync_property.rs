@@ -65,18 +65,19 @@ fn tree(s: &Sandbox, dir: &std::path::Path, commit: &str) -> Files {
     files
 }
 
-/// One aspect of one file after an update, given what it was when the sides parted, here before
-/// the sync, and upstream: changed here, it is exactly that; untouched here, it is what upstream
-/// has. Where both sides changed it and git could still merge, what was here wins in the working
+/// One aspect of one file after an update, given what it was when the sides parted, in the last
+/// commit here, in the working tree before the sync, and upstream: changed here, it is exactly that;
+/// untouched here, it is what upstream has. A file that was committed and then put back without a
+/// commit looks as it was when the sides parted, and is changed here all the same. Where both sides changed it and git could still merge, what was here wins in the working
 /// tree and upstream's is in the history — except that `nothing_here` (a new file that is empty,
 /// which to git's merge is no change at all) takes what upstream put there.
 fn kept_or_updated<T: PartialEq + std::fmt::Debug>(
     path: &str,
     aspect: &str,
-    [was, mine, theirs, after]: &[T; 4],
+    [was, committed, mine, theirs, after]: &[T; 5],
     nothing_here: bool,
 ) -> Result<(), TestCaseError> {
-    if mine == was || (nothing_here && after == theirs) {
+    if (mine == was && committed == was) || (nothing_here && after == theirs) {
         prop_assert_eq!(after, theirs, "{} of {}", aspect, path);
     } else {
         prop_assert_eq!(after, mine, "{} of {}", aspect, path);
@@ -138,6 +139,7 @@ fn check(local_ops: &[Local], upstream_ops: &[Upstream]) -> Result<(), TestCaseE
     s.git(&seed, &["push", "--quiet", "origin", "main"]);
 
     let before = s.snapshot(&dir);
+    let committed = tree(&s, &dir, "HEAD");
     let unpushed: u32 =
         s.git(&dir, &["rev-list", "--count", &format!("{base}..HEAD")]).parse().unwrap();
     let result = s.sync_one("app");
@@ -168,7 +170,7 @@ fn check(local_ops: &[Local], upstream_ops: &[Upstream]) -> Result<(), TestCaseE
                 // A file's content and whether it is executable are changed, and merged, apart.
                 let content = |files: &Files| files.get(path).map(|(_, content)| content.clone());
                 let executable = |files: &Files| files.get(path).map(|(executable, _)| *executable);
-                let states = [&ours, &before.files, &theirs, &after.files];
+                let states = [&ours, &committed, &before.files, &theirs, &after.files];
                 let new_and_empty = !ours.contains_key(path)
                     && before.files.get(path).is_some_and(|(_, content)| content.is_empty());
                 kept_or_updated(path, "content", &states.map(content), new_and_empty)?;
@@ -196,4 +198,11 @@ proptest! {
     ) {
         check(&local_ops, &upstream_ops)?;
     }
+}
+
+/// A file committed here, deleted without a commit, and added upstream as well: it stays deleted.
+#[test]
+fn a_deletion_of_a_file_that_upstream_adds_too_is_kept() {
+    let mine = [Local::Write(4, 0), Local::Stage(4), Local::Commit, Local::Remove(4)];
+    check(&mine, &[(4, Some(0))]).unwrap();
 }

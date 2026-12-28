@@ -88,6 +88,13 @@ git remote add origin git@github.com:dev/app.git
 mv "$vm/.local/state/devbox/mac/user" "$work/user"
 grep -q "one of GitHub's" <<<"$(session status)" || fail "status names no Mac of GitHub's"
 [ "$(session run xcodebuild -version)" = "github: xcodebuild -version" ] || fail "a Mac of GitHub's"
+# There, one is waited for with devbox's own word; when that is the user's Mac after all, it goes there.
+printf '#!/bin/sh\necho "$*" >>%s\nexit "$(cat %s)"\n' "$work/waits" "$work/ends" >"$work/linux/devbox"; chmod 755 "$work/linux/devbox"
+echo 0 >"$work/ends"
+[ "$(session run xcodebuild -version)" = "github: xcodebuild -version" ] && [ "$(cat "$work/waits")" = "machine start --on mac -- mac run xcodebuild -version" ] || fail "it does not wait for a Mac: $(cat "$work/waits")"
+echo 3 >"$work/ends"; code=0; session run true || code=$?; [ "$code" = 3 ] || fail "a Mac that is not to be: $code"
+session status >/dev/null || fail "its status waits for a Mac"
+rm "$work/linux/devbox"
 # AXe that is not ready yet is asked again; what it says otherwise is said once.
 mkdir "$work/fake"
 printf '#!/bin/sh\necho "    devbox (ABCD-0) (Booted)"\n' >"$work/fake/xcrun"

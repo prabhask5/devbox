@@ -188,8 +188,10 @@ type Command struct {
 // Machine is what a session has of GitHub's.
 type Machine struct {
 	System string `json:"system"` // Linux, macOS, or both
-	State  string `json:"state"`  // starting or up
+	State  string `json:"state"`  // waits, starting or up
 	Since  int64  `json:"since"`
+	Step   string `json:"step,omitempty"` // the step that waits for it
+	Here   bool   `json:"here,omitempty"` // its user can send that to devbox
 }
 
 // Shot is a picture of a screen.

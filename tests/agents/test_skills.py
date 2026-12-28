@@ -55,7 +55,14 @@ class Skills(unittest.TestCase):
             fake.chmod(0o755)
             env = {"PATH": f"{home}:{os.environ['PATH']}", "HOME": home, "DEVREX_SESSION": "s1"}
             android = str(SKILLS / "qa-mobile/scripts/android.sh")
+            waits = Path(home) / "devbox"  # which waits for the machine, and asks when that takes long
+            waits.write_text(f"#!/bin/sh\necho \"$*\" >{home}/waits\n[ ! -e {home}/none ]\n")
+            waits.chmod(0o755)
             subprocess.run(["bash", android, "adb", "shell", "input text 'a b'"], env=env, check=True)
+            self.assertEqual((Path(home) / "waits").read_text(), "machine start --on github -- android.sh adb shell input text 'a b'\n")
+            (Path(home) / "none").touch()
+            self.assertEqual(subprocess.run(["bash", android, "start"], env=env, check=False).returncode, 3)
+            (Path(home) / "none").unlink()
             asked = (Path(home) / "asked").read_text()
             self.assertTrue(asked.startswith("machine\nrun\n--no-files\n--\nenv\nANDROID_THERE=1\n"), asked[:80])
             self.assertTrue(asked.endswith("\nandroid.sh\nadb\nshell\ninput text 'a b'\n"), asked[-80:])

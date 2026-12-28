@@ -47,6 +47,13 @@ type Box struct {
 // Close ends everything in it.
 func (b *Box) Close() { b.stop() }
 
+// Patience is how long a command waits for a machine before its user is asked, and Mac is the port the
+// user's own Mac is at.
+var (
+	Patience = 10 * time.Minute
+	Mac      = "1"
+)
+
 // Open makes one in a directory of its own, with these repositories.
 func Open(log *slog.Logger, repos ...string) (*Box, error) { return OpenWith(log, nil, repos...) }
 
@@ -114,7 +121,7 @@ func OpenWith(log *slog.Logger, programs map[string]string, repos ...string) (*B
 		Home: home, Data: filepath.Join(home, "data"), State: filepath.Join(home, "state"), Runtime: runtime, Code: filepath.Join(home, "code"), Work: filepath.Join(home, "work"),
 		Artifacts: filepath.Join(home, "artifacts"), Rex: socket, Socket: b.Socket, Self: self,
 		Run:   devrexd.System{Env: []string{"HOME=" + home, "GIT_CONFIG_GLOBAL=" + filepath.Join(home, ".gitconfig")}},
-		World: devrexd.Shared{}, Version: "test", Quick: 50 * time.Millisecond, Log: log,
+		World: devrexd.Shared{}, Version: "test", Quick: 50 * time.Millisecond, Patience: Patience, Mac: Mac, Log: log,
 		Env: map[string]string{"HOME": home, "ANTHROPIC_BASE_URL": talks.URL, "ANTHROPIC_API_KEY": "FAKE", "NO_PROXY": "127.0.0.1,localhost", "SHELL": "/bin/bash"},
 	})
 	if err != nil {

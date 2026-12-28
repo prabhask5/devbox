@@ -53,6 +53,8 @@ type kept struct {
 	Resumes  int64        `json:"resumes,omitempty"`
 	Tokens   int64        `json:"tokens,omitempty"`
 	Schedule string       `json:"schedule,omitempty"`
+	Here     bool         `json:"here,omitempty"`  // its user lets heavy work run on devbox when GitHub has no machine
+	Skips    bool         `json:"skips,omitempty"` // and has it skipped where GitHub cannot have one
 }
 
 type session struct {

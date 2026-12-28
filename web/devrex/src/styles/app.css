@@ -4678,6 +4678,22 @@ ins .w {
   width: 12px;
   height: 12px;
 }
+.btn.here {
+  height: 30px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  background: var(--c3);
+}
+.tool .btn.here {
+  margin: 0 13px 11px 38px;
+}
+.panel .mc .btn.here {
+  justify-self: start;
+  margin-top: 6px;
+}
+.ph .btn.here {
+  height: 36px;
+}
 .panel .mc {
   display: grid;
   gap: 4px;

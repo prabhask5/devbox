@@ -69,7 +69,16 @@ Each kind comes at once, batched every 30 minutes, or not at all. In the quiet h
 
 The devbox's memory is for agents. A whole build, a test suite, an app with its databases or an emulator goes to a machine of GitHub's that the session has to itself, Linux or a Mac. The step in the chat says **GitHub** or **Mac**, and the session's **Machine** box shows the machine while it is there: ten minutes after its last command, at the latest.
 
-It is the command `standards machine` of [standards](https://github.com/prabhask5/standards/blob/main/docs/machines.md), so it is there in a repository of that standard, on a devbox whose dotfiles have its [kit](dotfiles.md). Without either, or when GitHub has no machine free, the work runs on the devbox, one heavy thing at a time. Files that git ignores stay on the devbox, so secrets in them do not travel. Nothing is ever paid for: public repositories cost nothing, and private ones stop at the month's free minutes.
+It is the command `standards machine` of [standards](https://github.com/prabhask5/standards/blob/main/docs/machines.md), so it is there in a repository of that standard, on a devbox whose dotfiles have its [kit](dotfiles.md). Without either, the work runs on the devbox, one heavy thing at a time. Files that git ignores stay on the devbox, so secrets in them do not travel. Nothing is ever paid for: public repositories cost nothing, and private ones stop at the month's free minutes.
+
+**When GitHub has no machine free**, nothing heavy runs on the devbox without your word:
+
+- The step says **waits for GitHub**, and after 10 minutes you are asked, in the chat and with a notification: *Keep waiting*, *Run it on devbox*, or *Skip it, let CI run it*. It goes on trying meanwhile, and a machine that comes takes the question away.
+- Don't answer, and it goes on trying. The devbox stays awake for it.
+- *Keep waiting* asks no more about that command. Its step then has a button, **Run on devbox**.
+- *Run it on devbox* counts for the rest of that session: its next heavy work tries GitHub for 3 minutes, then runs on the devbox.
+- For a Mac there is no devbox to choose, but *I'll connect my Mac*: it runs there as soon as it is connected.
+- When a private repository's free minutes are used up, waiting can't help: you are asked at once, and once for each session.
 
 ## What an agent has to work with
 

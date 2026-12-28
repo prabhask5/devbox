@@ -600,6 +600,8 @@ export class Devbox implements Backend {
       }
       case "interrupt":
         return call("POST", `sessions/${a.session}/stop`);
+      case "here":
+        return call("POST", `sessions/${a.session}/wait/here`);
       case "model":
         return call(
           "POST",

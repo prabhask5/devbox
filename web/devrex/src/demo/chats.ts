@@ -1,4 +1,4 @@
-import type { Chat, ChatItem, FileDiff, Model, Session, Tool } from "../types.ts";
+import type { Ask, Chat, ChatItem, FileDiff, Model, Session, Tool } from "../types.ts";
 import { strip } from "./shots.ts";
 
 // What the demo's agents say and do.
@@ -84,7 +84,7 @@ export const list = (): Chat => ({
 });
 
 /** What the reader's agent is in the middle of. */
-export type Scene = "subs" | "shots" | "machine" | "dead" | "stop" | "choices" | "retry";
+export type Scene = "subs" | "shots" | "machine" | "wait" | "dead" | "stop" | "choices" | "retry";
 const LEAD = you("s0", "Add a Saved page to the reader, for phone and computer.");
 
 function scene(k: Scene, now: number): ChatItem[] {
@@ -147,6 +147,12 @@ function scene(k: Scene, now: number): ChatItem[] {
           does("Run", "cargo test --workspace", { where: "github" }),
           did("Run", "xcodebuild test", 126, { where: "mac" }),
         ),
+      ];
+    case "wait":
+      return [
+        LEAD,
+        say("s1", "The page is built. Now the whole suite, on a GitHub machine."),
+        tools("s2", does("Run", "cargo test --workspace")),
       ];
     case "dead":
       return [
@@ -214,6 +220,22 @@ function scene(k: Scene, now: number): ChatItem[] {
   }
 }
 
+/** What devbox asks when no machine came for ten minutes. */
+export const NONE = (now: number): Ask => ({
+  id: "q-wait",
+  at: now,
+  questions: [
+    {
+      text: "No GitHub machine is free yet. cargo test --workspace has waited 10 min.",
+      options: [
+        { label: "Keep waiting" },
+        { label: "Run it on devbox" },
+        { label: "Skip it, let CI run it" },
+      ],
+    },
+  ],
+});
+
 export const saved = (k: Scene, now: number): Chat => ({
   ...BASE,
   items: scene(k, now),
@@ -229,17 +251,17 @@ export const saved = (k: Scene, now: number): Chat => ({
     { path: "tests/saved.spec.ts", added: 54, removed: 0, fresh: true },
   ],
   shots: { count: 16, changed: 2, first: strip() },
-  machine: {
-    system: "Linux",
-    state: "up",
-    since: now - 12 * 60_000,
-  },
+  machine:
+    k === "wait"
+      ? { system: "Linux", state: "waits", since: now - 10 * 60_000 + 2500, step: "s2-0" }
+      : { system: "Linux", state: "up", since: now - 12 * 60_000 },
 });
 /** How the session stands with that. */
 export const standing: Record<Scene, Pick<Session, "state" | "status">> = {
   subs: { state: "run", status: "Working" },
   shots: { state: "idle", status: "Finished" },
   machine: { state: "run", status: "Working" },
+  wait: { state: "run", status: "Working" },
   dead: { state: "stop", status: "Stopped" },
   stop: { state: "need", status: "Waiting on you" },
   choices: { state: "need", status: "Waiting on you" },

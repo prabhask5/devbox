@@ -245,6 +245,14 @@ export const CATALOG = [
     timing: ["badge with each step"],
   },
   {
+    id: "one-wait",
+    group: "A session",
+    kind: "Live",
+    title: "No machine is free",
+    note: "The step waits for GitHub. After 10 minutes it asks you, and goes on trying meanwhile. Keep waiting, and the step has a button that sends it to devbox. A machine that comes takes the question away.",
+    timing: ["asks after 10 min", "badge changes in place"],
+  },
+  {
     id: "one-retry",
     group: "A session",
     kind: "Live",
