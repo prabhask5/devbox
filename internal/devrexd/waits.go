@@ -33,7 +33,7 @@ const (
 
 // What became of a wait.
 const (
-	waitHere = "here" // on devbox, by the user's word
+	waitHere = "here" // on devbox
 	waitOwn  = "own"  // on the user's own Mac, which was connected meanwhile
 	waitSkip = "skip" // not at all
 )
