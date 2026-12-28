@@ -188,7 +188,7 @@ export interface Machine {
   since: number;
   /** The step that waits for it. */
   step?: string;
-  /** What waits can be sent to devbox: the user said to go on waiting. */
+  /** What waits can be sent to devbox: its user goes on waiting. */
   here?: boolean;
 }
 

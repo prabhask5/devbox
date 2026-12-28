@@ -22,7 +22,7 @@ import (
 const (
 	// patience is how long a command waits before its user is asked.
 	patience = 10 * time.Minute
-	// Where the user said that a session may use devbox, GitHub is tried for this part of it first: a
+	// Where a session may use devbox, GitHub is tried for this part of it first: a
 	// machine that is free takes about two minutes to be ready.
 	triedFor = 0.3
 	// The page says that a command waits after this part of it: a machine that is there takes a moment.
@@ -33,7 +33,7 @@ const (
 
 // What became of a wait.
 const (
-	waitHere = "here" // on devbox, as the user said
+	waitHere = "here" // on devbox, by the user's word
 	waitOwn  = "own"  // on the user's own Mac, which was connected meanwhile
 	waitSkip = "skip" // not at all
 )
@@ -65,7 +65,7 @@ type wait struct {
 	by    int   // commands that hold it now
 	left  int64 // when the last one left
 	step  string
-	kept  bool   // the user said to go on waiting
+	kept  bool   // its user goes on waiting
 	never string // why no waiting helps
 	end   *waitEnd
 	over  chan struct{} // closed with its end

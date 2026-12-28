@@ -172,16 +172,18 @@ func hire(session string, w waitsFor) hiring {
 			return hiredNone
 		}
 		ended := make(chan error, 1)
-		go func() { ended <- cmd.Wait() }()
+		go func() { ended <- cmd.Wait(); close(ended) }()
 		var wrong error
 		select {
 		case s := <-signals:
 			leave(cmd.Process, s)
-			_ = <-ended
+			for range ended { // until it has
+			}
 			return hiredNone
 		case e := <-end:
 			_ = cmd.Process.Signal(os.Interrupt) // which has the machine taken back
-			_ = <-ended
+			for range ended {                    // until it has
+			}
 			return e.tell(w)
 		case wrong = <-ended:
 		}
