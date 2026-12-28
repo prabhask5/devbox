@@ -267,6 +267,65 @@ test("a PIN opens it where a passkey does not", async ({ page }) => {
   expect(said).toEqual([]);
 });
 
+test("a phone's keyboard covers nothing that is pressed", async ({ page }) => {
+  test.skip(!phone(page), "a computer's keyboard is not on its screen");
+  const said = quiet(page);
+  // No browser here has the keyboard itself: this is what one tells a page when it comes up.
+  await page.addInitScript(() => {
+    const seen = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, "visualViewport", { value: seen });
+    Object.assign(window, {
+      keyboard: (height: number, offsetTop = 0) => {
+        Object.assign(seen, { height, offsetTop });
+        seen.dispatchEvent(new Event("resize"));
+      },
+    });
+  });
+  const seen = async (height: number, above = 0): Promise<void> => {
+    await page.evaluate(
+      ([h, a]) => {
+        (window as unknown as { keyboard: (h?: number, a?: number) => void }).keyboard(h, a);
+      },
+      [height, above],
+    );
+  };
+  const inside = async (name: RegExp | string, height: number, above = 0): Promise<void> => {
+    await expect(async () => {
+      const box = await page.getByRole("button", { name }).last().boundingBox();
+      expect(box?.y ?? 0).toBeGreaterThanOrEqual(above);
+      expect((box?.y ?? 0) + (box?.height ?? 9999)).toBeLessThanOrEqual(above + height);
+    }).toPass({ timeout: 5000 });
+  };
+  await signedIn(page);
+  await page.goto(`${DEV}/settings/devices`);
+  await page
+    .getByRole("button", { name: /^(Set|Change)$/ })
+    .last()
+    .click();
+  await seen(384);
+  await inside(/(Set|Change) it/, 384);
+  // Pressed too early, it goes to the digits, which opens a keyboard that is not there.
+  await page.getByLabel("Six digits").blur();
+  await page.getByRole("button", { name: /(Set|Change) it/ }).click();
+  await expect(page.getByLabel("Six digits")).toBeFocused();
+  await page.getByLabel("Six digits").fill("482915");
+  await page.getByRole("button", { name: /(Set|Change) it/ }).click();
+  await expect(page.getByText("The new PIN works now")).toBeVisible();
+  await seen(page.viewportSize()?.height ?? 0);
+  await page.goto(`${DEV}/sessions`);
+  await page.getByRole("button", { name: "New session" }).last().click();
+  // Some browsers move the page up by a part as well.
+  await seen(384, 60);
+  await inside("Start", 384, 60);
+  await page.goto(`${DEV}/settings/devices`);
+  await page.getByRole("button", { name: "Sign out" }).first().click();
+  await page.getByRole("button", { name: "Sign out" }).last().click();
+  await page.getByRole("button", { name: "Use a PIN" }).click();
+  await seen(384);
+  await inside("Back", 384);
+  expect(said).toEqual([]);
+});
+
 test("the pictures an agent took are looked at, commented on and sent back", async ({ page }) => {
   const said = quiet(page);
   await signedIn(page);

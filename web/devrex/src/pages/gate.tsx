@@ -269,8 +269,12 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
           <button
             type="button"
             class="btn p"
-            disabled={digits.length !== 6 && at.typed === undefined}
             onClick={() => {
+              // Not every phone opens its keyboard before the dots are touched: this does it too.
+              if (digits.length !== 6) {
+                input.current?.focus();
+                return;
+              }
               backend.act({ do: "set", key: "pin", value: digits }).then(() => {
                 go(2);
               }, no);

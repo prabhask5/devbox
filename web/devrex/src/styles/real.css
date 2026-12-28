@@ -28,6 +28,38 @@ html[data-night="0"] body {
   position: fixed;
   inset: var(--bar) 0 0;
 }
+/* a phone's keyboard is up: the app has what is left (keyboard.ts) */
+html[data-keys] #app {
+  --sab: 0px;
+}
+html[data-keys] .app {
+  top: calc(var(--bar) + var(--above));
+  bottom: auto;
+  height: calc(var(--seen) - var(--bar));
+}
+html[data-keys] .ph .full {
+  padding-bottom: 14px;
+  overflow-y: auto;
+  justify-content: safe center;
+}
+html[data-keys] .ph .dock {
+  zoom: 0.46;
+}
+html[data-keys] .ph .sheet {
+  max-height: calc(100% - 8px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding-bottom: 14px;
+}
+html[data-keys] .ph .sheet textarea {
+  min-height: 0;
+  height: 52px;
+}
+/* what stands before the app is dark by day as well, and so is what shows behind a keyboard */
+html:has(.full),
+html:has(.full) body {
+  background: #0a0d1c;
+}
 .app.over {
   z-index: 20;
   pointer-events: none;
