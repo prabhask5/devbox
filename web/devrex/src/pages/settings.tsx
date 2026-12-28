@@ -881,8 +881,11 @@ function PinSheet({ close, set }: { close: () => void; set: boolean }): JSX.Elem
         <button
           type="button"
           class="btn p"
-          disabled={pin.length !== 6}
           onClick={() => {
+            if (pin.length !== 6) {
+              box.current?.focus();
+              return;
+            }
             backend.act({ do: "set", key: "pin", value: pin }).then(
               () => {
                 close();
