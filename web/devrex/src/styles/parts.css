@@ -1284,9 +1284,6 @@ html[data-keys] .ph .slips {
   font: 500 14px/1.5 var(--fm);
   overflow-wrap: anywhere;
 }
-.copy9.long9 code {
-  font-size: 12.5px;
-}
 .cs9 {
   position: relative;
   width: 20px;
@@ -1543,10 +1540,6 @@ html[data-keys] .ph .slips {
   min-height: 48px;
   font-weight: 600;
   color: var(--acc);
-}
-.none9 {
-  color: var(--fa);
-  margin: 8px 0 0;
 }
 
 /* ---- the model and how hard it thinks */

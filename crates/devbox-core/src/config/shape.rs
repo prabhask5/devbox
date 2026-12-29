@@ -102,10 +102,6 @@ pub(crate) const DURATION_OR_ZERO: Format =
     Format { valid: duration_or_zero, message: "expected a duration like 24h, or 0 for never" };
 pub(crate) const LISTEN: Format =
     Format { valid: listen, message: "expected a listen address like :8080" };
-pub(crate) const LISTEN_OPTIONAL: Format = Format {
-    valid: |s| s.is_empty() || listen(s),
-    message: "expected a listen address like :2222, or \"\" to turn it off",
-};
 pub(crate) const NAME: Format =
     Format { valid: name, message: "expected a name of lowercase letters, digits and dashes" };
 pub(crate) const ABSPATH: Format =
@@ -133,13 +129,12 @@ pub(crate) const BRANCH: Format = Format {
 };
 
 /// Every format by the name the shared fixture `tests/fixtures/schema/formats.json` gives it.
-pub(crate) const FORMATS: [(&str, &Format); 11] = [
+pub(crate) const FORMATS: [(&str, &Format); 10] = [
     ("hostname", &HOSTNAME),
     ("ipv4", &IPV4),
     ("devbox-duration", &DURATION),
     ("devbox-duration-or-zero", &DURATION_OR_ZERO),
     ("devbox-listen", &LISTEN),
-    ("devbox-listen-optional", &LISTEN_OPTIONAL),
     ("devbox-name", &NAME),
     ("devbox-abspath", &ABSPATH),
     ("devbox-relpath", &RELPATH),

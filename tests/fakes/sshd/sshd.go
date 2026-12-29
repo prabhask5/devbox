@@ -181,13 +181,6 @@ func (s *Server) Sessions() []Session {
 	return append([]Session{}, s.sessions...)
 }
 
-// Connections is how many connections are open.
-func (s *Server) Connections() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.conns)
-}
-
 // Close stops the server and every connection.
 func (s *Server) Close() {
 	_ = s.listener.Close()

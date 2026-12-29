@@ -193,27 +193,8 @@ pub fn host() -> FakeSystem {
         let script = command.args.get(1).map_or_default(String::as_str);
         if script.starts_with("getent passwd dev") { printed("/home/dev\n") } else { None }
     });
-    // ssh-keygen -l: the size, a fingerprint made from the key and its kind. Making a key works, and leaves
-    // its files (`FakeSystem`).
-    system.program("ssh-keygen", |command| {
-        if command.args.iter().any(|arg| arg == "-t") {
-            return printed("");
-        }
-        let line =
-            String::from_utf8_lossy(command.stdin.as_deref().unwrap_or_default()).into_owned();
-        let mut words = line.split_whitespace();
-        let (kind, blob) = (words.next()?, words.next()?);
-        if !blob.starts_with("AAAA") {
-            return Some(Output { code: Some(255), ..Output::default() });
-        }
-        let (bits, name) = match kind {
-            "ssh-rsa" if blob.contains("SHORT") => (2048, "RSA"),
-            "ssh-rsa" => (4096, "RSA"),
-            "ssh-ed25519" => (256, "ED25519"),
-            _ => (256, "ECDSA"),
-        };
-        printed(&format!("{bits} SHA256:{} no comment ({name})\n", blob.trim_start_matches("AAAA")))
-    });
+    // Making a key works, and leaves its files (`FakeSystem`).
+    system.program("ssh-keygen", |_| printed(""));
     system.program("curl", |command| {
         let url = command.args.last().map_or_default(String::as_str);
         if url == "https://api.ipify.org" {
@@ -221,9 +202,7 @@ pub fn host() -> FakeSystem {
         } else if url.ends_with("/__devbox/health") || url.ends_with("/api/v1/health") {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
-            let reached = REACHED_FROM_OUTSIDE.with(std::cell::Cell::get);
-            let reached = if reached > 0 { format!(r#","reachedFromOutside":{reached}"#) } else { String::new() };
-            printed(&format!(r#"{{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","idle":{{"gatewayIdleMs":240000,"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3","node vite"],"vmIdleMs":0}},"lastStop":{{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200}},"ssh":{{"banned":1,"bans":2,"failures":14,"yoursBans":0{reached}}}}}"#))
+            printed(r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","idle":{"gatewayIdleMs":240000,"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3","node vite"],"vmIdleMs":0},"lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200}}"#)
         } else if url == "-" {
             // DevRex's API, asked at its own name, the address on standard input.
             let config = String::from_utf8_lossy(command.stdin.as_deref().unwrap_or_default()).into_owned();
@@ -251,8 +230,6 @@ pub fn host() -> FakeSystem {
     });
     // Its route to the internet leaves from its address on the home network.
     system.prints("ip", "1.1.1.1 via 192.168.1.1 dev eth0 src 192.168.1.20 uid 0\n    cache\n");
-    // From the internet, port 22 of the public address is the gateway (the router forwards it).
-    system.prints("ssh-keyscan", "203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n");
     system.put(
         "/home/dev/.ssh/authorized_keys",
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",
@@ -376,9 +353,6 @@ pub fn agent(system: &FakeSystem, agent: Agent) -> Arc<Mutex<Agent>> {
 }
 
 thread_local! {
-    /// When the gateway's status says a connection from the internet reached it (Unix ms; 0: never),
-    /// for the test on this thread.
-    pub static REACHED_FROM_OUTSIDE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
     /// Whether nobody can sign in to DevRex yet.
     pub static NOBODY_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What the gateway says of the link of `devbox passcode`, in the order it is asked.

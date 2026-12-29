@@ -1,12 +1,11 @@
  1. Preflight
     ok: root, Incus 6.0.5, routes in /etc/dokploy/traefik/dynamic/devbox.yml, firewall: none
     Traefik network: dokploy-network (bridge, 172.18.0.1; detected from dokploy-traefik)
- 2. Gateway user and keys
+ 2. Gateway user and key
     + create the system user devbox-gateway, which the gateway runs as
-    + make the gateway's host key, which your computers pin (/var/lib/devbox/gateway/ssh/host_ed25519_key)
     + make the gateway's own key, which lets it log in to the devbox (/var/lib/devbox/gateway/ssh/upstream_ed25519_key)
  3. Incus instance
-    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the server, user dev with 1 SSH key(s)
+    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the server, user dev
  4. Provision the devbox
     + install as dev in devbox: base packages, Docker, code-server on :8080, claude, devbox (from /opt/build) and its timer, agent instructions, GitHub sign-in
     + let the gateway's SSH key into the devbox, from 10.77.0.1 only, and record the devbox's SSH host key
@@ -15,9 +14,7 @@
  6. Server config
     + write /etc/devbox/devbox.toml: code.example.com → devbox (10.77.0.10)
     + write /etc/devbox/gateway.toml: what the gateway reads of it
-    + write /etc/devbox/ssh-host.json: the SSH host's name, for the gateway's SSH server
     + write /etc/devbox/dev.json: where DevRex and the editor are
-    + let 1 SSH key(s) of yours in through the gateway (/etc/devbox/authorized_keys)
  7. Gateway
     + write /etc/systemd/system/devbox-gateway.service: the unit as this release has it
     + write /etc/systemd/system/devbox-update.service: the unit as this release has it
@@ -28,32 +25,14 @@
  8. Routing
     + write /etc/dokploy/traefik/dynamic/devbox.yml: dev.example.com and code.example.com → http://172.18.0.1:8080
  9. Firewall
-    left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
+    left to you: allow tcp 172.18.0.1:8080 from 172.18.0.0/16
 10. From the internet
     ok: dev.example.com and code.example.com resolve
     with Cloudflare Access in front: let https://dev.example.com/api and https://dev.example.com/demo past it (a Bypass policy for Everyone, for each path); DevRex signs you in there itself
-    On your router: let SSH from the internet reach this server
-      1. On your router's DHCP page ("address reservation", "static lease"
-         or "DHCP binding"), reserve 192.168.1.20 for this server, so that
-         the forwarding still leads to it after the router or the server
-         restarts
-      2. On your router's port forwarding page, forward TCP port 22
-         (external) to 192.168.1.20 port 2222 (this server, where the
-         gateway listens)
-      Then:       the port counts as open once a connection from the
-                  internet reaches the gateway: `devbox status` shows it,
-                  and `devbox doctor` checks it from outside.
-      If not:     If the internet address on your router's status page is
-                  not 203.0.113.7, or is between 100.64.0.0 and
-                  100.127.255.255, your provider shares one address among
-                  several homes (CGNAT) and no forwarding reaches this
-                  server: ask them for a public IPv4 address
-    left to you: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
-    the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin
 11. Monitors
     the health URL for a monitor is https://dev.example.com/api/v1/health
     left to you: an Uptime Kuma push monitor "Devbox updates" (heartbeat interval 26 h); pass its URL with --kuma-updates-url, and every update reports to it
 12. Verify
     ask https://dev.example.com/api/v1/health through the public path, as a browser would
 
-18 changes.
+15 changes.

@@ -436,30 +436,18 @@ fn down_shows_its_list_and_asks_about_the_vm_by_name() {
 }
 
 /// Under an embedder, every command a command prints or fails with is the one its user types,
-/// wherever in the library the text was made: `moi devbox ssh keys` never prints `devbox ssh keys`, from
-/// the key list or from an error of `setup`.
+/// wherever in the library the text was made.
 #[test]
-fn an_embedders_user_is_told_the_commands_as_they_type_them_in_what_is_printed_and_in_errors() {
+fn an_embedders_user_is_told_the_commands_as_they_type_them_in_errors() {
     let system = dokploy();
-    system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/setup/devbox.toml"));
-    system.prints("getent", "devbox-gateway:x:997:\n");
     let front = Front {
         system: &system,
         program: "moi devbox",
         terminal: &devbox_core::talk::Answers::new(&agreeing),
     };
-
-    let mut out = Vec::new();
-    commands::ssh_keys(&front, commands::Keys::List, false, &mut out).unwrap();
-    let out = String::from_utf8(out).unwrap();
-    assert!(out.contains("on the server, `moi devbox ssh keys add`"), "{out}");
-    assert!(!out.contains("`devbox "), "{out}");
-
-    let mut out = Vec::new();
-    let failed = commands::ssh_keys(&front, commands::Keys::Remove("atlas-phone"), false, &mut out)
-        .unwrap_err()
-        .to_string();
-    assert!(failed.contains("`moi devbox ssh keys` lists them"), "{failed}");
+    let failed = commands::passkey(&front, false, &mut Vec::new()).unwrap_err().to_string();
+    assert!(failed.contains("`moi devbox up` sets it up"), "{failed}");
+    assert!(!failed.contains("`devbox "), "{failed}");
 }
 
 /// devbox's host commands are listed once, for devbox and every embedder: `devbox --help` gives

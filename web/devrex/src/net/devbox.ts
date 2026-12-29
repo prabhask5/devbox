@@ -59,7 +59,6 @@ const SETTINGS = [
   "settings",
   "agents",
   "connections",
-  "computers",
   "devices",
   "repos",
   "auth/passkeys",
@@ -326,15 +325,12 @@ export class Devbox implements Backend {
     if (own?.models === undefined) return undefined;
     const agents = read("agents") as Settings["agents"] | undefined;
     const connections = read("connections") as Settings["connections"] | undefined;
-    const computers = read("computers") as Pick<Settings, "computers" | "mac"> | undefined;
     const devices = read("devices") as Settings["devices"] | undefined;
     const repos = read("repos") as Pick<Settings, "repos" | "artifactsRepo"> | undefined;
     return {
       ...own,
       agents: agents ?? [],
       connections: connections ?? [],
-      computers: computers?.computers ?? [],
-      ...(computers?.mac === undefined ? {} : { mac: computers.mac }),
       devices: devices ?? [],
       passkeys: (read("auth/passkeys") as Settings["passkeys"] | undefined) ?? [],
       tokens: (read("tokens") as Settings["tokens"] | undefined) ?? [],
@@ -900,18 +896,6 @@ export class Devbox implements Backend {
         else if (name === "signin") return open(await http.call("POST", `connections/${id}/in`));
         else return open(await http.call("POST", "connections", { address: value }));
         return {};
-      case "mac":
-        await http.call(
-          "PATCH",
-          "computers",
-          name === "remove" ? { mac: null } : { agents: value },
-        );
-        return {};
-      case "computer":
-        await http.call("DELETE", `computers/${encodeURIComponent(id)}`);
-        return {};
-      case "connect":
-        return { id: ((await http.call("POST", "computers")) as { line: string }).line };
       case "sync":
         await http.call("POST", "repos/sync");
         void this.fetch("repos");

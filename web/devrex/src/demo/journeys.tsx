@@ -1491,7 +1491,7 @@ export const journeys = (): Journey[] => {
     {
       id: "settings",
       name: "The rest of Settings",
-      says: "Night and day, agents, connections, your Mac, repositories.",
+      says: "Night and day, agents, connections, repositories.",
       to: "/settings",
       steps: [
         {
@@ -1591,45 +1591,6 @@ export const journeys = (): Journey[] => {
             }),
             inRow("Linear", "Remove"),
             { wait: 600 },
-            tap("Remove it"),
-          ],
-        },
-        {
-          part: "Your Mac",
-          says: "With your Mac, agents try iPhone apps in its Simulator.",
-          do: [
-            { wait: 500 },
-            back,
-            row("Your Mac"),
-            does((w) => {
-              const { mac } = w.store.state.settings ?? {};
-              if (mac !== undefined) w.settings({ mac: { ...mac, connected: false } });
-            }),
-            { wait: 1100 },
-            does((w) => {
-              const { mac } = w.store.state.settings ?? {};
-              if (mac !== undefined) w.settings({ mac: { ...mac, connected: true } });
-            }),
-            { wait: 600 },
-            tap("Agents may use it"),
-            { wait: 600 },
-            inRow("MacBook Pro", "Disconnect"),
-            { wait: 500 },
-            tap("Disconnect"),
-          ],
-        },
-        {
-          says: "One line in its terminal connects it again.",
-          do: [
-            { wait: 500 },
-            tap("Copy the line"),
-            does((w) => {
-              const had = w.store.state.settings?.computers ?? [];
-              w.settings({ computers: [...had, { id: "new", name: "Workstation", seen: 0 }] });
-            }),
-            { wait: 1000 },
-            inRow("Workstation", "Remove"),
-            { wait: 900 },
             tap("Remove it"),
           ],
         },

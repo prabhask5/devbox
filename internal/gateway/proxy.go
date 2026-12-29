@@ -194,7 +194,7 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	authed := g.api.SignedIn(r)
 	if isPage(r) && (!ready || v.phase == PhaseWaking || !authed) {
 		// The boot screen: DevRex's own, which signs in, powers up and then comes back here. No page
-		// load wakes the VM, as `ssh devbox` waits for Enter: Chrome marks a load its user began and
+		// load wakes the VM: Chrome marks a load its user began and
 		// WebKit, every browser on iOS, never does, so a rule that trusted the mark would wake the
 		// VM by itself on one device and show the button on another.
 		g.site.ServeAt(w, "https://"+place.Host)
@@ -269,7 +269,7 @@ func (g *Gateway) serveNowhere(w http.ResponseWriter, r *http.Request) {
 	code, text := http.StatusMisdirectedRequest, "Nothing of devbox is at this address."
 	switch {
 	case g.devHost.Load() == nil:
-		code, text = http.StatusServiceUnavailable, "devbox is not set up yet. On the server: "+g.command()+" up"
+		code, text = http.StatusServiceUnavailable, "devbox is not set up yet. On the server: devbox up"
 	case g.api == nil:
 		code, text = http.StatusServiceUnavailable, "DevRex could not open its database. The gateway's log says why."
 	}
@@ -326,7 +326,7 @@ func (u *upgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 // trackedConn is a client connection the gateway copies bytes over itself: an upgraded
-// WebSocket or SSH. Bytes read from the client count as activity, and the gateway can close it
+// WebSocket. Bytes read from the client count as activity, and the gateway can close it
 // when the VM stops or the gateway shuts down.
 type trackedConn struct {
 	net.Conn

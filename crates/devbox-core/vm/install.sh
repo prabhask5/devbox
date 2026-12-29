@@ -34,7 +34,7 @@ give() {
   done
 }
 # Links a command of ~/.local/bin into /usr/local/bin, so that it is found from every shell: only a
-# login shell has ~/.local/bin on its PATH, and `ssh devbox '<command>'`, scripts and agents often
+# login shell has ~/.local/bin on its PATH, and commands over SSH, scripts and agents often
 # run without one. A name the system has, or somebody else put there, is left alone.
 pin() { # pin <name>
   local link=${DEVBOX_ROOT:-}/usr/local/bin/$1
@@ -220,10 +220,11 @@ as_user ln -sfn "releases/$RELEASE" "$home/.local/lib/devbox/current"
 as_user ln -sf "$home/.local/lib/devbox/current/devbox" "$home/.local/bin/devbox"
 
 step "mac"
-# A Mac the user connects, for the iOS Simulator: the command here, and the program for the Mac.
+# A Mac of GitHub's, for the iOS Simulator.
 give -m 755 "$bundle/mac/mac" "$home/.local/bin/mac"
 pin mac
-give -m 644 "$bundle/mac/bridge" "$home/.local/lib/devbox/mac-bridge"
+# What an earlier devbox had for the user's own Mac.
+rm -rf "$home/.local/lib/devbox/mac-bridge" "$home/.ssh/devbox_mac" "$home/.ssh/devbox_mac.pub" "$home/.local/state/devbox/mac"
 
 step "agents"
 # The machine instructions (from this VM's memory and disk), `qa` and the skills that use it,
@@ -346,7 +347,7 @@ for name in devbox claude codex opencode; do
   pin "$name"
 done
 # A new interactive shell that would start in the home folder starts in ~/code, where the editor
-# opens: `ssh devbox` and the editor's terminals. A command run over SSH, and a shell opened elsewhere, are
+# opens: DevRex's and the editor's terminals. A command run over SSH, and a shell opened elsewhere, are
 # left where they are.
 start='case $- in *i*) [ "$PWD" = "$HOME" ] && [ -d "$HOME/code" ] && cd "$HOME/code" ;; esac # devbox: start in ~/code'
 grep -qF '# devbox: start in ~/code' "$home/.bashrc" 2>/dev/null \

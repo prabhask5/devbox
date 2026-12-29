@@ -261,8 +261,6 @@ export interface Settings {
   models: Record<Bot, string>;
   efforts: Record<Bot, string>;
   connections: { id: string; name: string; state: "in" | "out"; builtIn?: string }[];
-  mac?: { name: string; connected: boolean; about: string; agents: boolean };
-  computers: { id: string; name: string; seen: number }[];
   devices: Device[];
   passkeys: Passkey[];
   tokens: Token[];

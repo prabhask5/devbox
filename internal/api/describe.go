@@ -163,19 +163,6 @@ type (
 		Digits   int      `json:"digits"`
 		Version  string   `json:"version"`
 	}
-	computersNow struct {
-		Computers []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-			Seen int64  `json:"seen"`
-		} `json:"computers"`
-		Mac *struct {
-			Name      string `json:"name"`
-			Connected bool   `json:"connected"`
-			About     string `json:"about"`
-			Agents    bool   `json:"agents"`
-		} `json:"mac,omitempty"`
-	}
 	reposNow struct {
 		Repos []struct {
 			Name  string `json:"name"`
@@ -299,15 +286,6 @@ var described = map[string]operation{
 	"PUT schedules/{id}":      {about: "Changes one.", in: devapi.Schedule{}, out: devapi.Schedule{}},
 	"DELETE schedules/{id}":   {about: "Removes one.", out: nothing{}},
 	"POST schedules/{id}/run": {about: "Begins its session now.", out: nothing{}},
-
-	"GET computers": {about: "The computers `ssh devbox` lets in, and the Mac agents may use.", out: computersNow{}},
-	"POST computers": {about: "A line to paste on a new computer.", out: struct {
-		Line string `json:"line"`
-	}{}},
-	"PATCH computers":          {about: "`agents`: whether they may use the Mac; `mac: null` forgets it.", in: map[string]any{}, out: nothing{}},
-	"DELETE computers/{id...}": {about: "Lets a computer in no more.", out: nothing{}},
-	"GET connect/{key}":        {about: "The script behind that line.", kind: "text/plain"},
-	"POST connect/{key}":       {about: "The new computer's own key, from that script.", kind: "text/plain"},
 
 	"GET sessions":      {about: "The open sessions.", out: []devapi.Session{}},
 	"POST sessions":     {about: "Begins one.", in: devapi.Start{}, out: idOf{}},

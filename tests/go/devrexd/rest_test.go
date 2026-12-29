@@ -8,8 +8,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -640,53 +638,5 @@ func TestAConnection(t *testing.T) {
 	plan, _ := os.ReadFile(filepath.Join(h.home, "state", "sessions", id, "start.json"))
 	if !strings.Contains(string(plan), `\"notes\"`) || strings.Contains(string(plan), "FAKE-access") {
 		t.Errorf("what the agent is told: %s", plan)
-	}
-}
-
-// `devrexd mac` is a session's way to the user's Mac, which is on devbox's localhost and not on
-// the session's: both ways, whole, and over once the Mac's end is.
-func TestASessionReachesTheUsersMac(t *testing.T) {
-	h := start(t)
-	h.close()
-	mac, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mac.Close()
-	_, h.o.Mac, _ = net.SplitHostPort(mac.Addr().String())
-	h.open()
-	go func() {
-		for {
-			c, err := mac.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				_, _ = io.WriteString(c, "SSH-2.0-mac\r\n")
-				_, _ = io.CopyN(c, c, 1<<20)
-			}()
-		}
-	}()
-	run := func(in io.Reader) (string, error) {
-		cmd := exec.CommandContext(t.Context(), h.o.Self, "mac")
-		cmd.Env = []string{"DEVREXD_SOCKET=" + h.o.Socket}
-		cmd.Stdin = in
-		out, err := cmd.Output()
-		return string(out), err
-	}
-	sent := strings.Repeat("0123456789abcdef", 1<<16)
-	hold, more, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer more.Close()
-	go func() { _, _ = io.WriteString(more, sent) }()
-	if out, err := run(hold); err != nil || out != "SSH-2.0-mac\r\n"+sent {
-		t.Errorf("%d bytes came back: %v", len(out), err)
-	}
-	_ = mac.Close()
-	if out, err := run(strings.NewReader("")); err == nil || out != "" {
-		t.Errorf("without a Mac: %q, %v", out, err)
 	}
 }

@@ -6,7 +6,7 @@
 //! - In a Rex terminal, every program counts, in front, in the background or detached. Rex keeps
 //!   each terminal's processes in a cgroup of its own (`rex.service/terminal-<id>`), which a
 //!   process cannot leave by starting a new session, so nothing gets away. Nothing here asks Rex.
-//! - In any other pseudo-terminal (an SSH session's, code-server's), the program in front counts.
+//! - In any other pseudo-terminal (code-server's), the program in front counts.
 //! - A shell waiting for a command does not count, nor do the ignored programs (pagers,
 //!   monitors), the helpers tools leave behind (`ssh-agent`), or a program stopped with ctrl-z.
 //! - An agent (Claude Code, Codex, `OpenCode`) counts while it is at work, and not while it waits
@@ -544,7 +544,7 @@ pub fn open_terminals(system: &dyn System, proc: &Path) -> io::Result<BTreeSet<S
 }
 
 /// Whose a pseudo-terminal (`pts/3`) is, by what runs on it: `rex` (a terminal of Rex's
-/// server), `editor` (code-server's) or `terminal` (any other: `ssh devbox`, Mosh).
+/// server), `editor` (code-server's) or `terminal` (any other).
 #[must_use]
 pub fn terminal_of(system: &dyn System, proc: &Path, terminal: &str) -> &'static str {
     let on: Vec<Process> =

@@ -8,7 +8,6 @@ devbox puts a machine with your code, your credentials and your agents on the in
 |---|---|---|
 | DevRex (`dev.<domain>`) | the internet, through your Traefik; the listener itself only from Traefik's network | A passcode, or a passkey. Without one it gives the app's own files, the demo, which holds nothing of yours, and the health, which holds no secrets |
 | The editor (`code.<domain>`) | the same | The same sign-in. Without it only the static files of code-server's release and what browsers fetch without cookies (manifest, icon, health) are served, by a plain read |
-| SSH (port 2222 on the server) | the internet, through your router's forward | SSH public-key authentication against the computers let in through DevRex and `/etc/devbox/authorized_keys`, with deadlines, rate limits and bans before it; only an authenticated connection wakes or reaches the devbox ([ssh.md](ssh.md)) |
 | A machine of GitHub's that a session uses | nothing of devbox's | It does not reach the devbox or the server, and nothing listens for it. `standards machine` ([standards](https://github.com/prabhask5/standards)) sends it the session's copy of the repository without what git ignores, and the commands, through the standards dashboard; only its owner sees them there. No secret belongs in a command |
 | The devbox: code-server, sshd | the gateway only; the server firewall allows nothing else in | code-server's own password, which the gateway logs in with and nobody is asked for; for sshd, the gateway's key, accepted only from the server's bridge address |
 | The devbox: the metrics agent (port 45876), only with `devbox up --metrics-key` | whatever on the server can reach the devbox's address; devbox opens nothing for it | Beszel's agent is an SSH server that lets in one key, the hub's, whose public half you gave; to anybody else it says its version and nothing more. Its user is in the `docker` group, and so as good as root **in the devbox**, as your own user is; the program, its unit and the key are root's files, which that user cannot change |
@@ -28,16 +27,16 @@ devbox puts a machine with your code, your credentials and your agents on the in
 
 ## Secrets
 
-devbox keeps few: the gateway's own SSH keys, the sign-ins as hashes, and the key of the notifications in `/var/lib/devbox/gateway/`, readable by the gateway alone; a GitHub token you gave in `/etc/devbox/github-token` (mode 0600); and in the devbox, the keys of your connections in a file only you can read, which agents use through devbox and never see.
+devbox keeps few: the gateway's key for the devbox, the sign-ins as hashes, and the key of the notifications in `/var/lib/devbox/gateway/`, readable by the gateway alone; a GitHub token you gave in `/etc/devbox/github-token` (mode 0600); and in the devbox, the keys of your connections in a file only you can read, which agents use through devbox and never see.
 
 Secrets are never in logs, `--json` output, status endpoints, the generated context, or error messages. In the code they are a type that prints as `***` however it is formatted, and tests look for each secret in every output.
 
 ## What the tests hold
 
-- **Nothing wakes the devbox without a sign-in or an authorized key.** A fuzzer sends a sleeping devbox arbitrary methods, hosts, paths, cookies and forwarding headers; Incus is never asked to start anything.
+- **Nothing wakes the devbox without a sign-in.** A fuzzer sends a sleeping devbox arbitrary methods, hosts, paths, cookies and forwarding headers; Incus is never asked to start anything.
 - **No secret leaves its file**, as above.
 - **The gateway asks Incus only for what is on its list.**
-- **What the gateway parses from outside is fuzzed**: request headers, cookies, config files, and whatever a stranger sends the SSH server before logging in.
+- **What the gateway parses from outside is fuzzed**: request headers, cookies and config files.
 - **Sync never loses work** ([sync.md](sync.md)), and **the context never contains a secret** ([context.md](context.md)).
 
 ## Supply chain
@@ -51,10 +50,8 @@ Secrets are never in logs, `--json` output, status endpoints, the generated cont
 
 What runs in the devbox as you can do what you can: agents read your code, use your GitHub token (`repo`, `workflow`, `read:org`) and, through Docker, are as good as root **in the devbox**. The boundary is the devbox, not the user in it. To give agents less, give devbox a [fine-grained token](https://github.com/settings/personal-access-tokens) for the repositories they may touch (contents, pull requests and workflows: read and write), and protect your default branches with a ruleset.
 
-A Mac you connect ([mac.md](mac.md)) is open to agents as the user who connected it.
-
 ## What devbox does not protect against
 
-- Whoever holds an authorized key is your devbox's user: they can do anything you can.
+- Whoever is signed in to DevRex is your devbox's user: they can do anything you can.
 - The devbox's user can do anything in the devbox, and so can the agents you run there. devbox does not sandbox agents.
-- Root on the server controls everything; so does whoever controls your DNS, your router or your Traefik.
+- Root on the server controls everything; so does whoever controls your DNS or your Traefik.

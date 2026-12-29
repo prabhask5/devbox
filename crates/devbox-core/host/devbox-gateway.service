@@ -21,7 +21,7 @@ StateDirectory=devbox/gateway
 StateDirectoryMode=0700
 UMask=0077
 
-# Hardened: it faces the internet on the SSH port.
+# Hardened: it answers what comes in from the internet.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

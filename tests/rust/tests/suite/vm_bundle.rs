@@ -263,7 +263,7 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     let want = "devbox-clean.service devbox-clean.timer devbox-context.service devbox-context.timer devbox-docker-proxy.service devbox-sync.service devbox-sync.timer";
     assert_eq!(units.join(" "), want);
     assert_eq!(mode(&vm.home(".local/bin/mac")), 0o755);
-    assert!(vm.home(".local/lib/devbox/mac-bridge").exists());
+    assert!(!vm.home(".local/lib/devbox/mac-bridge").exists());
     // Each Rex terminal is a session: its line in ~/.bashrc, once.
     assert_eq!(vm.read(".bashrc").matches("# devbox: session").count(), 1);
     let sudoers = std::fs::read_to_string(vm.path("root/etc/sudoers.d/devbox")).unwrap();

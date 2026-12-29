@@ -334,8 +334,6 @@ export const settings = (): Settings => ({
     { id: "linear", name: "Linear", state: "in" },
     { id: "sentry", name: "Sentry", state: "out" },
   ],
-  mac: { name: "MacBook Pro", connected: true, about: "macOS 26, Xcode 26.6", agents: true },
-  computers: [{ id: "k1", name: "MacBook Pro", seen: START - 4 * M - 5 * S }],
   devices: [
     { id: "d1", name: "Safari on iPhone", how: "Passcode", kind: "phone", here: true, seen: START },
     {
@@ -643,7 +641,6 @@ export class World implements Backend {
           models: [],
         })),
         connections: [],
-        computers: [],
         passkeys: [],
         tokens: [],
       },
@@ -1196,28 +1193,12 @@ export class World implements Backend {
         break;
       }
       case "set":
-        if (a.key === "connect")
-          return new Promise((done) => {
-            soon(700, () => {
-              done({
-                id: "bash <(curl -fsS https://dev.example.com/api/v1/connect/FAKE4M2)",
-              });
-            });
-          });
         if (a.key === "connection.remove")
           this.settings({
             connections: (this.store.state.settings?.connections ?? []).filter(
               (c) => c.id !== a.value,
             ),
           });
-        if (a.key === "computer.remove")
-          this.settings({
-            computers: (this.store.state.settings?.computers ?? []).filter((c) => c.id !== a.value),
-          });
-        if (a.key === "mac.remove") {
-          const { mac: _, ...rest } = this.store.state.settings ?? settings();
-          this.set({ settings: rest });
-        }
         if (a.key === "sync")
           return new Promise((done) => {
             setTimeout(() => {

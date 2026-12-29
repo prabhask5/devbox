@@ -5,7 +5,6 @@ import { useLock } from "../lock.ts";
 import { usePresence } from "../motion.ts";
 import { AGENT, gib, plural, span, wholeGib } from "../text.ts";
 import type { Bot, Settings as All, When } from "../types.ts";
-import { Copy } from "../ui/copy.tsx";
 import { Empty } from "../ui/empty.tsx";
 import { Eyes, Wait } from "../ui/eyes.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
@@ -33,7 +32,6 @@ const PAGES = {
     about: "What each one starts with, and who is signed in.",
   },
   connections: { name: "Connections", icon: ICON.plug },
-  mac: { name: "Your Mac", icon: ICON.mac },
   repositories: { name: "Repositories", icon: ICON.branch },
   devbox: { name: "devbox", icon: ICON.bolt },
   keys: { name: "Terminal keys", icon: ICON.command },
@@ -122,7 +120,6 @@ function List({ all }: { all: All }): JSX.Element {
     tokens: access.tokens,
     agents: `${String(inn)} of ${String(all.agents.length)} signed in`,
     connections: String(all.connections.length),
-    mac: all.mac === undefined ? "None" : all.mac.connected ? "Connected" : "Away",
     repositories: `${String(all.repos.length)}${all.repos.some((r) => r.kept === true) ? "" : ", all current"}`,
     devbox: all.version,
     keys: all.keys.join(" "),
@@ -173,7 +170,6 @@ function List({ all }: { all: All }): JSX.Element {
           "tokens",
           "agents",
           "connections",
-          "mac",
           "repositories",
           "devbox",
           "keys",
@@ -210,8 +206,6 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
       return <Agents all={all} />;
     case "connections":
       return <Connections all={all} />;
-    case "mac":
-      return <Mac all={all} />;
     case "repositories":
       return <Repos all={all} />;
     case "devbox":
@@ -504,100 +498,6 @@ function Connections({ all }: { all: All }): JSX.Element {
   );
 }
 
-function Mac({ all }: { all: All }): JSX.Element {
-  const { backend, ask } = useUi();
-  const set = useSet(all);
-  const now = useNow();
-  const { mac } = all;
-  const list = usePresence(all.computers, (c) => c.id);
-  return (
-    <>
-      {mac === undefined ? (
-        <Empty
-          small
-          scene="devices"
-          title="No Mac yet"
-          about="With one, agents build and try iPhone apps in its Simulator."
-        />
-      ) : (
-        <Card>
-          <Row
-            title={mac.name}
-            icon={ICON.mac}
-            about={
-              <>
-                <Dot state={mac.connected ? "run" : "idle"} />{" "}
-                {mac.connected ? `Connected, ${mac.about}` : "Away. It connects by itself"}
-              </>
-            }
-          >
-            <button
-              type="button"
-              class="btn"
-              onClick={() => {
-                ask({
-                  title: `Disconnect ${mac.name}?`,
-                  about: "Agents use it no more. The line below connects it again.",
-                  verb: "Disconnect",
-                  do: () => backend.act({ do: "set", key: "mac.remove", value: true }),
-                });
-              }}
-            >
-              Disconnect
-            </button>
-          </Row>
-          <Row
-            title="Agents may use it"
-            about="They build and try iPhone apps in the Simulator, in a copy of the repo"
-          >
-            <Switch
-              label="Agents may use it"
-              on={mac.agents}
-              set={(agents) => {
-                set(
-                  "mac.agents",
-                  agents,
-                  { mac: { ...mac, agents } },
-                  `Agents may ${agents ? "" : "not "}use your Mac`,
-                );
-              }}
-            />
-          </Row>
-        </Card>
-      )}
-      {list.length === 0 ? null : (
-        <Card title="Computers that can ssh devbox">
-          {list.map(({ item: c, is }) => (
-            <Row
-              key={c.id}
-              of={is}
-              title={c.name}
-              icon={ICON.key}
-              about={c.seen === 0 ? "Not used yet" : `Used ${span(now - c.seen)} ago`}
-            >
-              <button
-                type="button"
-                class="btn"
-                onClick={() => {
-                  ask({
-                    title: `Remove ${c.name}?`,
-                    about: "ssh devbox lets it in no more, and it needs a new line to connect.",
-                    verb: "Remove it",
-                    do: () => backend.act({ do: "set", key: "computer.remove", value: c.id }),
-                  });
-                }}
-              >
-                Remove
-              </button>
-            </Row>
-          ))}
-        </Card>
-      )}
-      <Connect />
-    </>
-  );
-}
-
 /** A repository's own light: current, behind, or with something of the user's that is not on GitHub. */
 const light = (r: All["repos"][number]): string =>
   r.kept === true ? "need" : r.state.startsWith("All current") ? "run" : "sleep";
@@ -872,51 +772,6 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
         </button>
       </div>
     </>
-  );
-}
-
-/** One line that lets a new computer in, once, for ten minutes. */
-function Connect(): JSX.Element {
-  const { backend } = useUi();
-  const [line, know] = useState<string>();
-  useEffect(() => {
-    let on = true;
-    const ask = (): void => {
-      backend.act({ do: "set", key: "connect", value: true }).then(
-        ({ id }) => {
-          if (on) know(id);
-        },
-        () => {
-          if (on) know("");
-        },
-      );
-    };
-    ask();
-    const id = setInterval(ask, 9 * 60_000);
-    return () => {
-      on = false;
-      clearInterval(id);
-    };
-  }, []);
-  return (
-    <Card title="Connect a computer">
-      <div class="srow one9">
-        <div>
-          <b>Paste this in its terminal</b>
-          <small>
-            It lets <code>ssh devbox</code> in and, on a Mac, connects it for agents. Works once,
-            for 10 minutes.
-          </small>
-          {line === undefined ? (
-            <Wait label="Making the line" />
-          ) : line === "" ? (
-            <p class="none9">devbox did not answer</p>
-          ) : (
-            <Copy text={line} label="Copy the line" class="long9" />
-          )}
-        </div>
-      </div>
-    </Card>
   );
 }
 

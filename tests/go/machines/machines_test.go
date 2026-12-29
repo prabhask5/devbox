@@ -340,7 +340,6 @@ const (
 	wait  = "Keep waiting"
 	here  = "Run it on devbox"
 	skip  = "Skip it, let CI run it"
-	mine  = "I'll connect my Mac"
 )
 
 func impatient(t *testing.T) {
@@ -474,30 +473,17 @@ func TestWithNoMinutesLeftItAsksAtOnceAndOnce(t *testing.T) {
 	}
 }
 
-func TestWithNoMacFreeTheUsersOwnDoes(t *testing.T) {
+func TestNoMacFreeIsAskedAboutWithoutOfferingDevbox(t *testing.T) {
 	impatient(t)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, port, _ := net.SplitHostPort(l.Addr().String())
-	_ = l.Close()
-	was := box.Mac
-	box.Mac = port
-	defer func() { box.Mac = was }()
-	w := start(t, map[string]string{"standards": standards, "mac": `echo "on my Mac: $*"`})
+	w := start(t, map[string]string{"standards": standards})
 	w.put("ci-waits")
 	done := w.later("run", "--on", "mac", "--", "xcodebuild test")
-	q := w.asked(wait, skip, mine)
+	q := w.asked(wait, skip)
 	if text := q.Questions[0].Text; !strings.HasPrefix(text, "No GitHub Mac is free yet.") {
 		t.Errorf("it asked %q", text)
 	}
-	w.answer(q, mine)
-	if l, err = net.Listen("tcp", "127.0.0.1:"+port); err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	if got := <-done; got.out != "on my Mac: run bash -c xcodebuild test\n" || got.code != 0 {
-		t.Errorf("once it is connected: %+v", got)
+	w.answer(q, skip)
+	if got := <-done; got.out != "" || got.code != 3 {
+		t.Errorf("skipped: %+v", got)
 	}
 }

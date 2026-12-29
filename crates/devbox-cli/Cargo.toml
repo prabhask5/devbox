@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
-keywords = ["incus", "devbox", "vm", "ssh", "agents"]
+keywords = ["incus", "devbox", "vm", "agents"]
 categories = ["command-line-utilities", "development-tools"]
 
 [lints]

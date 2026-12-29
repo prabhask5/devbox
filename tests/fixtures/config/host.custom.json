@@ -3,12 +3,10 @@
   "firewall": {},
   "gateway": {
     "listen": "127.0.0.1:9000",
-    "ssh_listen": "",
     "sync_wait": "250ms"
   },
   "hosts": {
-    "code": "c.devbox.test",
-    "ssh": "devbox.devbox.test"
+    "code": "c.devbox.test"
   },
   "instance": "dev-2",
   "monitor": {},

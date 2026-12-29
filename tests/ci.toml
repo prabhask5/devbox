@@ -80,11 +80,6 @@ run = "tests/agents/live/android.sh"
 devices = "android"
 nightly = "only"
 
-[suite.mac]
-run = "tests/mac/bridge.sh"
-devices = "mac"
-nightly = "only"
-
 [hygiene]
 # These find and list such words in the user's repositories, hold what an outside program said, or
 # are what checked sources build, minified.

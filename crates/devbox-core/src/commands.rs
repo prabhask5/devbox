@@ -15,7 +15,6 @@ use std::io::Write;
 use std::time::Duration;
 
 use crate::setup::passcode::{self, LinkState};
-use crate::setup::ssh::SshOptions;
 use crate::setup::update::{UpdateOptions, UpdateOutcome};
 use crate::setup::{
     self, Confirm, DownOptions, Paths, Plan, SecretString, StatusOptions, UpOptions, UpReport, Yes,
@@ -171,7 +170,7 @@ impl Write for Typed<'_> {
 /// the same help and the same live title as `devbox` gives it, from here alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostCommand {
-    /// Its name: `up`, `ssh`.
+    /// Its name: `up`, `status`.
     pub name: &'static str,
     /// Its help, one line.
     pub about: &'static str,
@@ -196,7 +195,6 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
             "--domain",
             "--dev-host",
             "--code-host",
-            "--ssh-host",
             "--instance",
             "--cpu",
             "--memory",
@@ -214,14 +212,12 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
             "--kuma-updates-url",
             "--traefik-network",
             "--github-token-from",
-            "--ssh-keys",
             "--binaries",
             "--release",
             "--no-install",
             "--metrics-key",
             "--no-metrics",
             "--cleanup",
-            "--ssh-port",
             "--http-port",
             "--dry-run",
             "--yes",
@@ -259,9 +255,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         about: "Run every check and print the fix for each failure",
         activity: Some((
             "Checking everything devbox depends on",
-            Some(
-                "Incus, the devbox's VM, the gateway, routing, the firewall and the SSH port, one by one",
-            ),
+            Some("Incus, the devbox's VM, the gateway, routing and the firewall, one by one"),
         )),
         flags: &["--json", "--fix"],
     },
@@ -270,12 +264,6 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         about: "Give the link where you choose the passcode of DevRex, first or forgotten; once, for 10 minutes",
         activity: None,
         flags: &["--json"],
-    },
-    HostCommand {
-        name: "ssh",
-        about: "The computers that may `ssh devbox`, and how SSH stands",
-        activity: None,
-        flags: &[],
     },
     HostCommand {
         name: "archive",
@@ -323,7 +311,7 @@ pub(crate) fn step_story(title: &str) -> (&'static str, u64) {
     match title {
         "Preflight" => ("Checking that this server has what devbox needs", 3),
         "Release" => ("Downloading devbox's release and installing it on this server", 30),
-        "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
+        "Gateway user and key" => ("Making the gateway's own user and its key for the devbox", 3),
         "Incus instance" => (
             "Creating or adjusting the devbox's VM in Incus; a new one downloads its Ubuntu image first, which takes a few minutes",
             90,
@@ -338,9 +326,9 @@ pub(crate) fn step_story(title: &str) -> (&'static str, u64) {
             ("Installing and starting the gateway service, then checking that it answers", 15)
         }
         "Routing" => ("Pointing Traefik at the gateway for DevRex's address and the editor's", 3),
-        "Firewall" => ("Opening the gateway's SSH port, and nothing else", 3),
+        "Firewall" => ("Letting Traefik reach the gateway, and nothing else", 3),
         "From the internet" => ("Checking that the devbox can be reached from outside", 10),
-        "Devbox 1" => ("Taking away what devbox 1 left and nothing uses", 2),
+        "Earlier devbox" => ("Taking away what an earlier devbox left and nothing uses", 2),
         "Monitors" => ("Setting up the Uptime Kuma monitors", 5),
         "Verify" => ("Checking end to end that DevRex answers", 20),
         _ => ("", 10),
@@ -583,7 +571,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
             ask::Question {
                 name: "domain",
                 title: "The domain",
-                what: "With the domain example.com, DevRex is at dev.example.com, the editor at code.example.com and SSH at devbox.example.com.",
+                what: "With the domain example.com, DevRex is at dev.example.com and the editor at code.example.com.",
                 found: "a domain of yours whose DNS you can change, such as example.com.",
                 value: found.domain.as_deref(),
                 skipped: None,
@@ -813,14 +801,7 @@ fn up_here(
     let planned = setup::up(system, &options, &mut Yes);
     looking.end(planned.is_ok(), "");
     let planned = planned.map_err(|error| Failed::new(error.to_string()))?;
-    // devbox's owner gets the router as numbered steps; an embedder gets the plan's lines, which
-    // it reads (moi puts its own step in place of the router's line).
-    let text = if front.program == "devbox" {
-        render::up_steps(&planned)
-    } else {
-        render::human(&planned)
-    };
-    let shown = extras.plan(&planned, text).map_err(Failed::new)?;
+    let shown = extras.plan(&planned, render::human(&planned)).map_err(Failed::new)?;
     let _ = write!(out, "{}", ui::current().highlight(&shown.text));
     if flags.dry_run {
         return Ok(Done::NOTHING);
@@ -2070,165 +2051,4 @@ fn fix_them(
         }
     }
     (changed, executed)
-}
-
-/// What `ssh keys` is asked to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Keys<'a> {
-    /// The keys let in.
-    List,
-    /// A public key line, a file that holds one, or `-` for standard input; and the computer's
-    /// name.
-    Add {
-        /// The key, its file, or `-`.
-        key: &'a str,
-        /// The name it is let in under.
-        name: Option<&'a str>,
-    },
-    /// A name or a fingerprint.
-    Remove(&'a str),
-}
-
-/// The change a key's report says: let in, renamed, or taken away.
-fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) {
-    let program = front.program;
-    for key in &report.keys {
-        let what = format!("SSH key {} ({})", key.name, key.fingerprint);
-        let again = |name: &str| {
-            let quoted = setup::quoted;
-            format!("`{program} ssh keys add {} --name {}`", quoted(&key.key), quoted(name))
-        };
-        let change = match report.change.as_str() {
-            "added" => talk::Change::new(talk::Place::Server, what, why)
-                .before("not let in")
-                .after("let in")
-                .undo(format!("`{program} ssh keys remove {}`", key.fingerprint)),
-            // Its undo names it again as it was, with the same key.
-            "renamed" => {
-                let was = report.was.as_deref().unwrap_or("key");
-                talk::Change::new(
-                    talk::Place::Server,
-                    format!("SSH key {} renamed", key.fingerprint),
-                    why,
-                )
-                .before(was)
-                .after(key.name.as_str())
-                .undo(again(was))
-            }
-            "there" => continue,
-            // The public key is kept with the change, so that its undo lets exactly it in again.
-            _ => talk::Change::new(talk::Place::Server, what, why)
-                .before("let in")
-                .after("taken away")
-                .undo(again(&key.name)),
-        };
-        talk::changed(front.terminal, change);
-    }
-}
-
-/// `ssh keys [add|remove]`: the computers that may log in through the gateway's SSH server, let in
-/// here or in DevRex's settings.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn ssh_keys(
-    front: &Front<'_>,
-    keys: Keys<'_>,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    typed(front, out, |out| {
-        use setup::ssh;
-        let options = SshOptions { paths: paths(front) };
-        let system = front.system;
-        let failed = |error: setup::SetupError| Failed::of("ssh", error);
-        let why = |verb: &str, name: &str| {
-            format!("you {verb} it with `{} ssh keys {name}`", front.program)
-        };
-        let change = match keys {
-            Keys::List => {
-                let report = ssh::keys(system, &options).map_err(failed)?;
-                let _ = write!(out, "{}", shown(&report, json));
-                return Ok(Done::NOTHING);
-            }
-            Keys::Add { key, name } => {
-                let change = ssh::add_key(system, &options, key, name).map_err(failed)?;
-                key_changes(front, &change, &why("added", "add"));
-                change
-            }
-            Keys::Remove(which) => {
-                let change = ssh::remove_key(system, &options, which).map_err(failed)?;
-                key_changes(front, &change, &why("removed", "remove"));
-                change
-            }
-        };
-        let _ = write!(out, "{}", shown(&change, json));
-        Ok(Done::CHANGED)
-    })
-}
-
-/// `ssh unban <address>`: lifts the gateway's SSH ban of an address.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn ssh_unban(
-    front: &Front<'_>,
-    address: &str,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    typed(front, out, |out| ssh_unban_here(front, address, json, out))
-}
-
-fn ssh_unban_here(
-    front: &Front<'_>,
-    address: &str,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    let options = SshOptions { paths: paths(front) };
-    let lifting = ui::current()
-        .task("Lifting the ban")
-        .explain("The gateway reads the request within two seconds; then it is asked whether the ban is gone");
-    let report = setup::ssh::unban(front.system, &options, address);
-    lifting.end(report.as_ref().is_ok_and(|report| report.lifted), "");
-    let report = report.map_err(|e| Failed::of("ssh", e))?;
-    if report.was.is_some() {
-        talk::changed(
-            front.terminal,
-            talk::Change::new(
-                talk::Place::Server,
-                format!("the gateway's ban of {address}"),
-                format!("you lifted it with `{} ssh unban`", front.program),
-            )
-            .before("banned")
-            .after("let try again")
-            .undo("none needed: the gateway bans it again if it misbehaves again"),
-        );
-    }
-    let text = if json {
-        render::json(&report)
-    } else {
-        ui::current().highlight(&setup::ssh::render_unban(&report, front.program))
-    };
-    let _ = write!(out, "{text}");
-    Ok(Done { code: 0, changed: report.was.is_some() })
-}
-
-/// `ssh status`.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn ssh_status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
-    typed(front, out, |out| ssh_status_here(front, json, out))
-}
-
-fn ssh_status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
-    let options = SshOptions { paths: paths(front) };
-    let report = setup::ssh::status(front.system, &options).map_err(|e| Failed::of("ssh", e))?;
-    let _ = write!(out, "{}", shown(&report, json));
-    Ok(Done::NOTHING)
 }

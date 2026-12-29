@@ -87,7 +87,7 @@ fn every_help(system: &FakeSystem) -> Vec<(Vec<String>, String)> {
 fn help_is_asked_for_with_the_flag_alone() {
     let (server, _, _) = places();
     let every = every_help(&server);
-    assert!(every.iter().any(|(path, _)| path.join(" ") == "ssh keys add"), "nothing nested");
+    assert!(every.iter().any(|(path, _)| path.join(" ") == "archive clean"), "nothing nested");
     for (path, help) in &every {
         let words: Vec<&str> = path.iter().map(String::as_str).collect();
         let typed = format!("devbox {}", path.join(" "));
@@ -136,7 +136,7 @@ fn a_command_typed_in_the_other_place_says_where_it_runs() {
                 assert_eq!(
                     err,
                     format!(
-                        "devbox: `devbox {name}` runs in the devbox, not on the server: `ssh devbox`, then type it there\n"
+                        "devbox: `devbox {name}` runs in the devbox, not on the server: open a terminal in DevRex and type it there\n"
                     )
                 );
             } else {

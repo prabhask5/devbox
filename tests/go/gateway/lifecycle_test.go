@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/prabhask5/devbox/internal/gateway"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
@@ -35,7 +33,7 @@ import (
 var (
 	lifeStates = []string{gateway.LifeAwake, gateway.LifeCountdown, gateway.LifeWarning, gateway.LifeMaintenance, gateway.LifeLastLook, gateway.LifeSaving, gateway.LifeAsleep, gateway.LifeWaking}
 	lifeEvents = []string{
-		"a click or a key on the page", "a manual `ssh devbox`", "Rex reconnecting", "typing in an open terminal",
+		"a click or a key on the page", "typing in an open terminal",
 		"an agent starting or working", "a program starting", "`devbox sleep` in the devbox", "`devbox sleep --yes` on the server",
 		"`devbox sleep --if-idle` on the server", "`devbox up` or `update`", "a server reboot", "the pool full", "the save failing",
 	}
@@ -118,12 +116,10 @@ type lifeRun struct {
 	once     map[string]*sync.Once
 	looking  atomic.Bool // the maintenance ended: `busy` is held while the last look lasts
 	asked    atomic.Bool // a held `busy` arrived
-	terminal io.Writer   // an open terminal of the VM, when the state has one
 	clock    func()      // lets a held wake go on
 	stopped  bool        // the gateway was restarted: nothing of the old one goes on
 	owner    requestOption
 	seen     map[string]struct{} // every line a surface has said since the start
-	screens  []*syncBuffer       // the screens of the event's own clients, which go on being drawn
 	// What Incus had been asked when the terminals were told of the save: nothing, if they heard
 	// it before they dropped.
 	stopsWhenTold atomic.Int32
@@ -311,22 +307,7 @@ func reach(t *testing.T, state, event string) *lifeRun {
 	}
 	h.awake()
 	h.pool("seen", func(p gateway.Pool) bool { return p.FreeBytes == int(60*gib) })
-	// A terminal of the VM, open before anything: typing in it is the user's.
-	session, err := h.mustSSH(h.pair()).NewSession()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
-	var screen syncBuffer
-	session.Stdout = &screen
-	r.terminal, _ = session.StdinPipe()
-	if err := session.RequestPty("xterm-256color", 40, 120, ssh.TerminalModes{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := session.Shell(); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "the open terminal's shell", func() bool { return strings.Contains(screen.String(), "Welcome to the fake VM") })
+	eventually(t, "the gateway to follow devrexd", h.listening.Load)
 	if state == gateway.LifeAwake || state == gateway.LifeCountdown {
 		r.reached(state)
 		return r
@@ -383,53 +364,6 @@ func (r *lifeRun) click() string {
 	return h.press("wake").body
 }
 
-// session opens a session on a new connection, with a terminal or without, presses Enter when
-// it is told to, and returns what it was shown.
-func (r *lifeRun) session(pty bool) string {
-	client := r.h.mustSSH(r.h.pair())
-	session, err := client.NewSession()
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	r.t.Cleanup(func() { _ = session.Close() })
-	screen := &syncBuffer{}
-	r.screens = append(r.screens, screen)
-	session.Stdout = screen
-	stdin, _ := session.StdinPipe()
-	if pty {
-		if err := session.RequestPty("xterm-256color", 40, 120, ssh.TerminalModes{}); err != nil {
-			r.t.Fatal(err)
-		}
-		err = session.Shell()
-	} else {
-		err = session.Start("rex server status")
-	}
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	deadline := time.Now().Add(1500 * time.Millisecond)
-	if !pty {
-		deadline = time.Now().Add(400 * time.Millisecond)
-	}
-	pressed := false
-	for time.Now().Before(deadline) {
-		shown := screen.String()
-		if pty && !pressed && strings.Contains(shown, "Press Enter") {
-			_, _ = io.WriteString(stdin, "\r")
-			pressed = true
-			deadline = time.Now().Add(600 * time.Millisecond)
-		}
-		if strings.Contains(shown, "Welcome to the fake VM") {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !pty && screen.String() == "" {
-		return "no byte"
-	}
-	return screen.String()
-}
-
 func (r *lifeRun) sleepOnHost(ifIdle bool) {
 	at := r.h.now().UnixMilli()
 	request := fmt.Sprintf(`{"v":1,"at":%d,"force":%t,"if_idle":%t,"by":"devbox sleep (a test)"}`, at, !ifIdle, ifIdle)
@@ -454,12 +388,8 @@ func (r *lifeRun) event(event string) string {
 	switch event {
 	case "a click or a key on the page":
 		return r.click()
-	case "a manual `ssh devbox`":
-		return r.session(true)
-	case "Rex reconnecting":
-		return r.session(false)
 	case "typing in an open terminal":
-		_, _ = io.WriteString(r.terminal, "x")
+		h.types()
 	case "an agent starting or working":
 		agent := readContract(r.t, "busy.busy.json")
 		r.busy.Store(&agent)
@@ -551,9 +481,6 @@ func (r *lifeRun) read(client string) {
 			r.seen[line] = struct{}{}
 		}
 	}
-	for _, screen := range r.screens {
-		client += "\n" + screen.String()
-	}
 	for _, line := range strings.Split(client+"\n"+r.told.String(), "\n") {
 		add(strings.ReplaceAll(line, `\"`, `"`))
 	}
@@ -596,7 +523,7 @@ func TestTheSleepsLifecycleIsItsTableInTheArchitecture(t *testing.T) {
 					// The key is on its way through the gateway: a look answered before it
 					// arrived would find nobody there, and the save would begin.
 					eventually(t, "the key to reach the gateway", func() bool {
-						return hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "typing in a terminal of the devbox")
+						return hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "typing in \"Fix the login\"")
 					})
 				}
 				r.release("look") // the look's answer, with the event in it
@@ -604,7 +531,7 @@ func TestTheSleepsLifecycleIsItsTableInTheArchitecture(t *testing.T) {
 			if cell.state == gateway.LifeAwake && cell.event == "typing in an open terminal" {
 				// A program is at work, and each look at it is the newest cause of the countdown a few
 				// milliseconds later: `devbox status` may never be seen to name the key. The journal does.
-				const key = "idle countdown restarted: typing in a terminal of the devbox"
+				const key = "idle countdown restarted: typing in"
 				eventually(t, "the journal to name the key", func() bool { return strings.Contains(r.h.logs.String(), key) })
 				r.seen[key] = struct{}{}
 			}
@@ -625,14 +552,14 @@ func TestTheSleepsLifecycleIsItsTableInTheArchitecture(t *testing.T) {
 
 // warned starts a gateway whose VM is awake and idle, with the warning on, a terminal's worth of
 // `devbox nudge --tell` recorded, and brings it to the warning.
-func warned(t *testing.T) (*harness, *atomic.Pointer[string], *syncBuffer, io.Writer) {
+func warned(t *testing.T) (*harness, *atomic.Pointer[string], *syncBuffer) {
 	t.Helper()
 	return warnedWith(t, `{"told":2,"v":1}`+"\n", nil)
 }
 
 // warnedWith is [warned] with what `devbox nudge --tell` answers (nothing, as a devbox from
 // before it counted), and, with poke, a `devbox nudge --wait` that answers when it is sent to.
-func warnedWith(t *testing.T, tellSays string, poke chan struct{}) (*harness, *atomic.Pointer[string], *syncBuffer, io.Writer) {
+func warnedWith(t *testing.T, tellSays string, poke chan struct{}) (*harness, *atomic.Pointer[string], *syncBuffer) {
 	t.Helper()
 	h := start(t, withFakeClock(), withTimings(func(timings *gateway.Timings) { timings.Warn = time.Minute }))
 	var busy atomic.Pointer[string]
@@ -668,25 +595,9 @@ func warnedWith(t *testing.T, tellSays string, poke chan struct{}) (*harness, *a
 		return 0
 	})
 	h.awake()
-	// A terminal of the VM, open since before the warning.
-	session, err := h.mustSSH(h.pair()).NewSession()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
-	var screen syncBuffer
-	session.Stdout = &screen
-	terminal, _ := session.StdinPipe()
-	if err := session.RequestPty("xterm-256color", 40, 120, ssh.TerminalModes{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := session.Shell(); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "the terminal's shell", func() bool { return strings.Contains(screen.String(), "Welcome to the fake VM") })
 	h.clock.Advance(14*time.Minute + 15*time.Second)
 	eventually(t, "the warning", func() bool { return h.status().Warning != nil })
-	return h, &busy, told, terminal
+	return h, &busy, told
 }
 
 // 60 s before an idle sleep every terminal and the page are told, with the
@@ -694,32 +605,32 @@ func warnedWith(t *testing.T, tellSays string, poke chan struct{}) (*harness, *a
 // click on the page and an agent that begins each cancel it, and every surface says so.
 func TestAWarningIsCancelledByAKeyAClickAndAnAgent(t *testing.T) {
 	const warning = "devbox goes to sleep in 60s (idle 15m): press any key to keep it awake"
-	for name, act := range map[string]func(t *testing.T, h *harness, busy *atomic.Pointer[string], terminal io.Writer) string{
-		"a key in a terminal": func(_ *testing.T, _ *harness, _ *atomic.Pointer[string], terminal io.Writer) string {
-			_, _ = io.WriteString(terminal, "x")
-			return "typing in a terminal of the devbox (laptop)"
+	for name, act := range map[string]func(t *testing.T, h *harness, busy *atomic.Pointer[string]) string{
+		"a key in a terminal": func(_ *testing.T, h *harness, _ *atomic.Pointer[string]) string {
+			h.types()
+			return `typing in "Fix the login"`
 		},
-		"a click on the page": func(t *testing.T, h *harness, _ *atomic.Pointer[string], _ io.Writer) string {
+		"a click on the page": func(t *testing.T, h *harness, _ *atomic.Pointer[string]) string {
 			if resp := h.press("stay"); resp.code/100 != 2 {
 				t.Fatalf("the bar's answer: HTTP %d %s", resp.code, resp.body)
 			}
 			return "You, on Mac"
 		},
-		"an agent that begins": func(t *testing.T, _ *harness, busy *atomic.Pointer[string], _ io.Writer) string {
+		"an agent that begins": func(t *testing.T, _ *harness, busy *atomic.Pointer[string]) string {
 			busy.Store(busyNow(t))
 			return "in the devbox: claude"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, busy, told, terminal := warned(t)
+			h, busy, told := warned(t)
 			status := h.status()
 			if status.Lifecycle != gateway.LifeWarning || status.Warning.Text != warning || status.Warning.Reason != "idle 15m" ||
 				status.Warning.SleepsAt-status.Warning.Began != 60_000 {
 				t.Fatalf("the warning: lifecycle %q, %+v", status.Lifecycle, status.Warning)
 			}
 			eventually(t, "the terminals to be told", func() bool { return strings.Contains(told.String(), warning) })
-			why := act(t, h, busy, terminal)
+			why := act(t, h, busy)
 			eventually(t, "it to be kept awake", func() bool { return h.status().Warning == nil && h.status().KeptAwake != nil })
 			kept := h.status().KeptAwake
 			if !strings.Contains(kept.Why, why) || !strings.HasPrefix(kept.Text, "devbox was kept awake: ") {
@@ -753,7 +664,7 @@ func TestAWarningSaysHowManyTerminalsItReached(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, _, told, _ := warnedWith(t, c.tellSays, nil)
+			h, _, told := warnedWith(t, c.tellSays, nil)
 			eventually(t, "the history to say whom the warning reached", func() bool {
 				return hasDecision(h.decisions(), gateway.DecisionWarned, c.want)
 			})
@@ -783,7 +694,7 @@ func TestAKeyInATerminalTheGatewayDoesNotRelayKeepsItAwakeAtOnce(t *testing.T) {
 		t.Run(of, func(t *testing.T) {
 			t.Parallel()
 			poke := make(chan struct{}, 1)
-			h, busy, told, _ := warnedWith(t, `{"told":1,"v":1}`+"\n", poke)
+			h, busy, told := warnedWith(t, `{"told":1,"v":1}`+"\n", poke)
 			typed := strings.Replace(readContract(t, "busy.typed.json"), `"of":"rex"`, `"of":"`+of+`"`, 1)
 			busy.Store(&typed)
 			poke <- struct{}{} // the VM's `nudge --wait` saw the key
@@ -825,13 +736,13 @@ func TestTheOwnersOwnSleepIsNotWarned(t *testing.T) {
 // awake while the maintenance still runs, which nothing interrupts, and the VM is never stopped.
 func TestMaintenanceIsCalledOffByTypingAtOnce(t *testing.T) {
 	r := reach(t, gateway.LifeMaintenance, "")
-	_, _ = io.WriteString(r.terminal, "x")
+	r.h.types()
 	r.reached(gateway.LifeCountdown) // while the maintenance is held
 	status := r.h.status()
-	if status.Phase != gateway.PhaseIdle || status.Sleeping != nil || status.KeptAwake == nil || !strings.Contains(status.KeptAwake.Why, "typing in a terminal of the devbox") {
+	if status.Phase != gateway.PhaseIdle || status.Sleeping != nil || status.KeptAwake == nil || !strings.Contains(status.KeptAwake.Why, "typing in \"Fix the login\"") {
 		t.Errorf("after the key: phase %s, sleeping %+v, kept awake %+v", status.Phase, status.Sleeping, status.KeptAwake)
 	}
-	if !hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "sleep called off: you came back: typing in a terminal of the devbox") {
+	if !hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "sleep called off: you came back: typing in \"Fix the login\"") {
 		t.Errorf("the history: %+v", r.h.decisions())
 	}
 	eventually(t, "the terminals to hear it", func() bool { return strings.Contains(r.told.String(), "devbox was kept awake: you came back: typing") })
@@ -869,7 +780,7 @@ func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T
 	r := reach(t, gateway.LifeSaving, "")
 	// The terminals hear it before they drop: the gateway asks Incus to stop only after it said so.
 	eventually(t, "the terminals to be told of the save", func() bool {
-		return strings.Contains(r.told.String(), "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; ssh devbox or DevRex wakes it")
+		return strings.Contains(r.told.String(), "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; DevRex wakes it")
 	})
 	if asked := r.stopsWhenTold.Load(); asked != 1 {
 		t.Errorf("Incus had been asked %d things when the terminals were told", asked-1)
@@ -933,7 +844,7 @@ func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.
 	if !hasDecision(decisions, gateway.DecisionFrozen, frozen) || gateway.DecisionFrozen != "frozen" {
 		t.Errorf("the history has no %q %q: %+v", gateway.DecisionFrozen, frozen, decisions)
 	}
-	if want := "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; ssh devbox or DevRex wakes it; " + frozen + "\n"; told.String() != want {
+	if want := "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; DevRex wakes it; " + frozen + "\n"; told.String() != want {
 		t.Errorf("the shells were told\n%q, want\n%q", told.String(), want)
 	}
 	status, _ := json.Marshal(h.status())

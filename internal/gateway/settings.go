@@ -30,9 +30,9 @@ const (
 type settings struct {
 	host *config.Gateway
 
-	idle, minUp, syncWait, wakeTimeout time.Duration
-	code                               *url.URL // where the VM serves code-server
-	ssh                                string   // host:port of sshd in the VM
+	idle, minUp, syncWait time.Duration
+	code                  *url.URL // where the VM serves code-server
+	ssh                   string   // host:port of sshd in the VM
 }
 
 // loaded is the outcome of reading the config directory: settings to run with, a problem for
@@ -71,7 +71,6 @@ func loadSettings(fsys sys.FS, dir string) (*settings, string) {
 	s.idle, _ = config.Duration(host.Sleep.Idle)
 	s.minUp, _ = config.Duration(host.Sleep.MinUp)
 	s.syncWait, _ = config.Duration(host.Wake.SyncWait)
-	s.wakeTimeout, _ = config.Duration(host.SSH.WakeTimeout)
 	s.code = &url.URL{Scheme: "http", Host: net.JoinHostPort(host.VM.Address.String(), strconv.Itoa(host.VM.CodePort))}
 	s.ssh = net.JoinHostPort(host.VM.Address.String(), strconv.Itoa(host.VM.SSHPort))
 	return s, ""

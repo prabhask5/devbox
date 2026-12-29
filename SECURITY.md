@@ -1,6 +1,6 @@
 # Security
 
-devbox puts an SSH port and an editor on the internet, so a vulnerability in it matters. [docs/security.md](docs/security.md) describes what is exposed and how each surface is protected.
+devbox puts an app with terminals and an editor on the internet, so a vulnerability in it matters. [docs/security.md](docs/security.md) describes what is exposed and how each surface is protected.
 
 ## Reporting a vulnerability
 

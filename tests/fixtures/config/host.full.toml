@@ -14,7 +14,6 @@ mode = "stateful"                   # stateful | shutdown | off
 activity_bytes_per_min = 4096
 [gateway]
 listen = ":8080"
-ssh_listen = ":2222"                # "" disables SSH proxying
 sync_wait = "90s"
 [routing]
 provider = "traefik-file"           # traefik-file | none

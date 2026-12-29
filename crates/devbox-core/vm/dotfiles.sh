@@ -22,7 +22,7 @@ as_user() {
   sudo -u "$DEVBOX_USER" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
 # Links a command of ~/.local/bin into /usr/local/bin, so that it is found from every shell: only a
-# login shell has ~/.local/bin on its PATH, and `ssh devbox '<command>'`, scripts and agents often
+# login shell has ~/.local/bin on its PATH, and commands over SSH, scripts and agents often
 # run without one. A name the system has, or somebody else put there, is left alone.
 pin() { # pin <name>
   local link=${DEVBOX_ROOT:-}/usr/local/bin/$1

@@ -14,10 +14,6 @@ idle = "5m"
 min_up = "10m"
 mode = "stateful"
 
-[ssh]
-listen = ":2222"
-wake_timeout = "180s"
-
 [vm]
 address = "10.77.0.10"
 code_port = 8080

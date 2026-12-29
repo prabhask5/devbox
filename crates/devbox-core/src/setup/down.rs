@@ -1,7 +1,7 @@
 //! `devbox down`: removes what `up` makes on the host, and puts nothing back. It works from
 //! `devbox.toml` and the places devbox always uses, so it needs no record of what an `up` did.
 //! What a later `up` needs to bring devbox back as it was stays: the gateway's keys, the passkeys
-//! and the computers let in. The VM stays unless the user asks for it to be deleted.
+//! and DevRex's sign-ins. The VM stays unless the user asks for it to be deleted.
 //!
 //! Spec: ARCHITECTURE.md § Setup (What `down` removes).
 
@@ -176,8 +176,6 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         (paths.gateway_config(), ""),
         (paths.devrex(), ""),
         (paths.passcode(), ": the last link of `devbox passcode`"),
-        (paths.ssh_host_file(), ""),
-        (paths.ssh_unban(), ": the SSH bans lifted by hand"),
         (paths.resize(), ": the size asked for at the devbox's next sleep"),
     ] {
         pass.remove(&path, what)?;
@@ -193,9 +191,8 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
     if !pass.done.is_empty() {
         pass.keep(
             &paths.state.join("gateway"),
-            "the gateway's SSH keys, which your computers pin, your passcode and passkeys, and what DevRex keeps",
+            "the gateway's key for the devbox, your passcode and passkeys, and what DevRex keeps",
         );
-        pass.keep(&paths.authorized_keys(), "the keys that are let in over SSH");
         pass.keep(&paths.github_token(), "the GitHub token you gave");
         pass.keep(
             &crate::kept::file(paths),

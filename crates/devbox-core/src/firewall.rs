@@ -1,5 +1,5 @@
-//! What devbox's gateway needs the host's firewall to let in — its SSH port from anywhere, and
-//! its HTTP port from Traefik's network — and the managers that put that in force, each in its
+//! What devbox's gateway needs the host's firewall to let in — its HTTP port from
+//! Traefik's network — and the managers that put that in force, each in its
 //! own format.
 //!
 //! A [`Manager`] is what `up` and `down` talk to. The built-in ones run `ufw`, load an nftables

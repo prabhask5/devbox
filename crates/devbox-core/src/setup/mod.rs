@@ -30,7 +30,6 @@ pub mod passcode;
 pub use passcode as passkey;
 mod resize;
 pub mod sleep;
-pub mod ssh;
 mod steps;
 mod traefik;
 pub mod update;
@@ -129,30 +128,10 @@ impl Paths {
         self.etc.join("gateway.toml")
     }
 
-    /// Where the gateway keeps its own SSH keys and when each of yours was last used.
+    /// Where the gateway keeps the SSH key it logs in to the devbox with.
     #[must_use]
     pub fn gateway_ssh(&self) -> PathBuf {
         self.state.join("gateway/ssh")
-    }
-
-    /// The keys the gateway's SSH server lets in: written by `devbox ssh keys`, read by the
-    /// gateway.
-    #[must_use]
-    pub fn authorized_keys(&self) -> PathBuf {
-        self.etc.join("authorized_keys")
-    }
-
-    /// The SSH host's public name, for the gateway's SSH server: in what a refused client is
-    /// told, and resolved to the house's own address, which is never banned. Written by `devbox up`.
-    #[must_use]
-    pub(crate) fn ssh_host_file(&self) -> PathBuf {
-        self.etc.join("ssh-host.json")
-    }
-
-    /// The addresses whose SSH ban is lifted: written by `devbox ssh unban`, read by the gateway.
-    #[must_use]
-    pub fn ssh_unban(&self) -> PathBuf {
-        self.etc.join("ssh-unban.json")
     }
 
     /// The GitHub token `devbox up` asked for, when neither the environment nor `gh` had one.
@@ -202,8 +181,6 @@ pub struct UpOptions {
     /// `UpExtras::applied`). Without it, a server of devbox 1 stops here until DevRex's address leads
     /// to the gateway.
     pub routes_follow: bool,
-    /// The SSH host, when it is not `devbox.<domain>`.
-    pub ssh_host: Option<String>,
     /// The Incus instance.
     pub instance: Option<String>,
     /// Set aside an instance with that name which devbox did not make (stopped and renamed
@@ -251,15 +228,11 @@ pub struct UpOptions {
     pub new_github_token: Option<SecretString>,
     /// Do not install a release when the gateway is not installed: stop and say so instead.
     pub no_install: bool,
-    /// The port the gateway's SSH server listens on, when it is not 2222.
-    pub ssh_port: Option<u16>,
     /// The port the gateway's HTTP listener takes, when it is not 8080.
     pub http_port: Option<u16>,
     /// Leave a VM that sleeps asleep when all it lacks is the host's new release: the gateway
     /// brings that in at its next wake. `devbox update` asks for this.
     pub keep_asleep: bool,
-    /// A file of SSH public keys for a new VM's user; else the invoking user's `authorized_keys`.
-    pub ssh_keys: Option<PathBuf>,
     /// A directory with `devbox` built for the VM, instead of a release.
     pub binaries: Option<PathBuf>,
     /// The release to install, instead of the newest final one: on the host when it has none,
@@ -425,7 +398,7 @@ fn undo_of(
         ("~", "Gateway") => {
             "none: the gateway's unit and the files it owns are what it runs with".to_owned()
         }
-        ("-", "Devbox 1") => "none: devbox has no use for it".to_owned(),
+        ("-", "Earlier devbox") => "none: devbox has no use for it".to_owned(),
         ("-", "Metrics") => {
             "none: the metrics agent comes back when a hub's key is given again".to_owned()
         }
@@ -493,9 +466,7 @@ fn flags_back(before: &str, program: &str) -> Option<String> {
             "domain" => format!("--domain {}", word(text)),
             "instance" => format!("--instance {}", word(text)),
             "hosts.code" => format!("--code-host {}", word(text)),
-            "hosts.ssh" => format!("--ssh-host {}", word(text)),
             "sleep.idle" => format!("--idle {}", word(text)),
-            "gateway.ssh_listen" | "ssh.listen" => format!("--ssh-port {port}"),
             "gateway.listen" | "http.listen" => format!("--http-port {port}"),
             "provision.cpu" => format!("--cpu {text}"),
             "provision.memory" => format!("--memory {}", word(text)),
@@ -553,15 +524,15 @@ fn arrow(line: &str) -> Option<(String, String)> {
 /// Why `up` makes the changes of a step, in the user's words.
 fn step_why(title: &str) -> String {
     match title {
-        "Gateway user and keys" => "the gateway runs as a user of its own, with its own keys",
+        "Gateway user and key" => "the gateway runs as a user of its own, with its own key",
         "Incus instance" => "this instance is the devbox's VM, set up as `devbox up` was asked",
         "Provision the devbox" => "the devbox gets the programs it needs",
         "Dotfiles" => "your dotfiles bring your shell, editor and agent setup",
         "Server config" => "the gateway and the next `devbox up` read these settings",
-        "Gateway" => "the gateway is how the editor, SSH and wakes reach the devbox",
+        "Gateway" => "the gateway is how DevRex, the editor and wakes reach the devbox",
         "Routing" => "your domain's addresses for DevRex and the editor lead to the gateway",
         "Firewall" => "the gateway's ports must be reachable and nothing else",
-        "Devbox 1" => "devbox 2 signs you in with a passcode or a passkey and pushes by itself",
+        "Earlier devbox" => "nothing of this devbox reads it",
         "Release" => "the devbox runs the release of devbox the server has",
         "Monitors" => "your monitors are told how devbox is",
         "Verify" => "devbox checks it works from outside",
@@ -618,8 +589,6 @@ pub(crate) enum Action {
     /// Let the gateway's SSH key (read when this is done: an earlier step may have made it) into
     /// the VM, from the bridge only, and read the VM's host key.
     Trust { from: String },
-    /// Let the user's own keys in through the gateway's SSH server, once.
-    Seed(Vec<String>),
     /// Have the firewall manager put the rule in force.
     Firewall(Rule),
     /// Set aside an instance devbox did not make: stopped, its fixed address freed when it is
@@ -652,7 +621,7 @@ pub(crate) enum Action {
     Cleanup { on: bool, stamp: String },
     /// Install the metrics agent in the VM for this key (`Some`), or remove it (`None`).
     Metrics(Option<String>),
-    /// Take devbox 1's block out of this `authorized_keys` of a user of the server.
+    /// Take an earlier devbox's block out of this `authorized_keys` of a user of the server.
     Unblock(PathBuf),
     /// Delete files of devbox's own.
     Remove(Vec<PathBuf>),
@@ -676,10 +645,6 @@ pub struct Step {
     /// The line that says each action, in the same order: what the change it makes is called.
     #[serde(skip)]
     pub(crate) said: Vec<String>,
-    /// What the user does elsewhere for this step, as numbered steps: shown in place of its
-    /// lines that say the same ([`crate::render::up_steps`]).
-    #[serde(skip)]
-    pub(crate) owner: Option<crate::talk::Steps>,
     /// Before and after of the change a line said, when the step knows them better than the line.
     #[serde(skip)]
     pub(crate) detail: Vec<(String, String, String)>,
@@ -696,7 +661,6 @@ impl Step {
             lines: Vec::new(),
             actions: Vec::new(),
             said: Vec::new(),
-            owner: None,
             detail: Vec::new(),
             reasons: Vec::new(),
         }
@@ -758,7 +722,6 @@ impl Step {
 pub(crate) struct Desired {
     pub instance: String,
     pub code_host: String,
-    pub ssh_host: String,
     /// Where DevRex is.
     pub devrex: passcode::DevRex,
     pub address: String,
@@ -869,8 +832,6 @@ pub struct UpReport {
     pub dev_host: String,
     /// The editor's host.
     pub code_host: String,
-    /// The SSH host.
-    pub ssh_host: String,
     /// Why the last step, the check through the public path, failed: everything before it is
     /// done, so an embedder still does its own part before reporting this.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -909,6 +870,41 @@ pub(crate) fn read(system: &dyn System, path: &Path) -> Option<String> {
 pub(crate) fn run(system: &dyn System, program: &str, args: &[&str]) -> Option<String> {
     let output = system.run(&Command::new(program, args.iter().copied())).ok()?;
     output.success().then(|| output.text())
+}
+
+/// The group the gateway runs in, which may read the key file: its id, when it exists.
+fn gateway_group(system: &dyn System) -> Option<u32> {
+    let output = system.run(&Command::new("getent", ["group", "devbox-gateway"])).ok()?;
+    if !output.success() {
+        return None;
+    }
+    output.text().split(':').nth(2)?.trim().parse().ok()
+}
+
+/// Writes a file of the config directory that the gateway reads and must not write: root's,
+/// readable by the gateway's group.
+pub(crate) fn write_for_gateway(
+    system: &dyn System,
+    path: &Path,
+    text: &str,
+) -> Result<(), SetupError> {
+    let path = path.to_path_buf();
+    // Whoever owned it keeps it; a new one is root's, readable by the gateway's group. Nobody
+    // else may write it: the gateway lets nobody in from a file others could change.
+    let owner = system
+        .metadata(&path)
+        .map(|meta| (meta.uid, meta.gid))
+        .ok()
+        .or_else(|| gateway_group(system).map(|gid| (0, gid)));
+    system
+        .write(&path, text.as_bytes(), 0o640)
+        .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
+    if let Some((uid, gid)) = owner {
+        system
+            .set_owner(&path, uid, gid)
+            .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
+    }
+    Ok(())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -973,7 +969,6 @@ pub fn up(
         outcome: Outcome::Planned,
         dev_host: plan.desired.devrex.host.clone(),
         code_host: plan.desired.code_host.clone(),
-        ssh_host: plan.desired.ssh_host.clone(),
         unverified: None,
         plan,
     };
@@ -1061,7 +1056,6 @@ fn apply(
                     ))
                 }),
                 Action::Trust { from } => vm::trust(system, paths, &incus, &plan.desired, from),
-                Action::Seed(lines) => vm::seed(system, paths, lines),
                 Action::Firewall(rule) => plan
                     .desired
                     .firewall
@@ -1229,15 +1223,12 @@ pub(crate) fn docker_network(system: &dyn System, name: &str) -> Option<Network>
     })
 }
 
-/// What the firewall must let in for the gateway of `config`: its SSH port from anywhere, and
-/// its HTTP port from Traefik's network when it listens on that network's address.
+/// What the firewall must let in for the gateway of `config`: its HTTP port from Traefik's network,
+/// when it listens on that network's address.
 pub(crate) fn firewall_rule(config: &Value, network: Option<&Network>) -> Rule {
     let port =
         |listen: &str| listen.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok());
     let mut allow = Vec::new();
-    if let Some(ssh) = config["gateway"]["ssh_listen"].as_str().and_then(port) {
-        allow.push(firewall::Allow::anywhere(ssh));
-    }
     if let (Some(network), Some(listen)) = (network, config["gateway"]["listen"].as_str())
         && let Some((address, _)) = listen.rsplit_once(':')
         && address == network.gateway

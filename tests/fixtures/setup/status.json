@@ -31,18 +31,11 @@
     },
     "phase": "idle",
     "problems": [],
-    "ssh": {
-      "banned": 1,
-      "bans": 2,
-      "failures": 14,
-      "yoursBans": 0
-    },
     "version": "3f9c2d1"
   },
   "hosts": {
     "code": "code.example.com",
-    "dev": "dev.example.com",
-    "ssh": "devbox.example.com"
+    "dev": "dev.example.com"
   },
   "now": 1790000000,
   "passkey": true,

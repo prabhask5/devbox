@@ -64,7 +64,7 @@ const maintenanceHolds = time.Hour
 
 // stopsText is what the shells in the VM are told with it: what becomes of their terminal, which
 // closes, or, in an app that connects again by itself, stands still with what it showed last.
-const stopsText = ": its terminals stop then; ssh devbox or DevRex wakes it"
+const stopsText = ": its terminals stop then; DevRex wakes it"
 
 // frozenText is what the sleep does to agents (each "claude on pts/3") that were at work when
 // their memory began to be saved: they are frozen with the VM, and go on.
@@ -74,11 +74,6 @@ func frozenText(agents []string) string {
 		was, goes = " were", "go"
 	}
 	return strings.Join(agents, ", ") + was + " at work: frozen with the devbox, " + goes + " on after the wake"
-}
-
-// wakeAfterText is what a click, a key or a login during the save is told at once.
-func wakeAfterText(left time.Duration) string {
-	return "waking as soon as the save ends (about " + spoken(max(left, time.Second)) + ")"
 }
 
 // awakeAgainText is what the shells in the VM are told after a wake from saved memory: the
@@ -255,26 +250,6 @@ func (g *Gateway) restartCountdown(why string) {
 	now := g.now()
 	g.lastActivity.Store(now.UnixMilli())
 	g.noteActivity(now, ActivityKept, "kept awake: "+why)
-}
-
-// personAtTerminal is a terminal opened on the VM (a session with a pty, which Rex's own
-// connections never have) while a warning is said or a sleep has not begun its save: someone
-// is there, who was not shown the warning. Logging in counts at no other time.
-func (g *Gateway) personAtTerminal(who string) {
-	if g.warning.Load() == nil && g.sleepBegan.Load() == 0 {
-		return
-	}
-	detail := "a terminal opened (" + who + ")"
-	g.markActivity(ActivitySSHVM, detail)
-	if g.sleepByOwner.Load() {
-		g.operations.Add(1)
-		go func() {
-			defer g.operations.Done()
-			g.mu.Lock()
-			defer g.mu.Unlock()
-			g.callOff("you came back: " + detail)
-		}()
-	}
 }
 
 // ownerActive is the user's activity (kind and detail as markActivity has them) against the

@@ -28,7 +28,7 @@ import (
 const databaseFile = "gateway.db"
 
 // startAPI opens the database and makes the API. Without it the gateway goes on serving the
-// editor and SSH.
+// editor.
 func (g *Gateway) startAPI() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -37,7 +37,7 @@ func (g *Gateway) startAPI() {
 		g.log.Error("DevRex is off: its database cannot be opened", "error", err)
 		return
 	}
-	made, err := api.New(ctx, api.Options{DB: db, Clock: g.clock, Log: g.log, Devbox: (*devbox)(g), SSH: (*computers)(g), Version: g.opt.Version, Timings: g.t.API, Web: g.opt.Web,
+	made, err := api.New(ctx, api.Options{DB: db, Clock: g.clock, Log: g.log, Devbox: (*devbox)(g), Version: g.opt.Version, Timings: g.t.API, Web: g.opt.Web,
 		Health: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { g.serveHealth(w) })})
 	if err != nil {
 		g.log.Error("DevRex is off: its database cannot be read", "error", err)
@@ -464,8 +464,8 @@ func (d *devbox) Dial(ctx context.Context) (net.Conn, error) {
 	if v := g.view.Load(); !v.running {
 		return nil, errAsleep
 	}
-	sshd := g.sshd.Load()
-	if sshd == nil {
+	link := g.link.Load()
+	if link == nil {
 		return nil, errNoVMSSH
 	}
 	socket := g.brought.at()
@@ -477,7 +477,7 @@ func (d *devbox) Dial(ctx context.Context) (net.Conn, error) {
 		l.mu.Lock()
 		client := l.client
 		if client == nil {
-			conn, channels, requests, err := sshd.dialVM(ctx)
+			conn, channels, requests, err := link.dial(ctx)
 			if err != nil {
 				l.mu.Unlock()
 				return nil, err

@@ -1,4 +1,4 @@
-// Command devbox-gateway is the front door for the editor and SSH:
+// Command devbox-gateway is the front door of a devbox:
 // it proxies to the VM, wakes it, shows the boot screen and puts it to sleep when idle.
 package main
 
@@ -48,7 +48,6 @@ func run(args []string) int {
 	stateDir := flags.String("state-dir", "/var/lib/devbox/gateway", "directory for wake history and other state")
 	incusSocket := flags.String("incus-socket", "/var/lib/incus/unix.socket", "the Incus unix socket")
 	listen := flags.String("listen", "", "HTTP listen address (default: http.listen from the config, or 127.0.0.1:8080)")
-	sshListen := flags.String("ssh-listen", "", `SSH proxy listen address (default: ssh.listen from the config, or :2222); "off" turns it off`)
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "usage: devbox-gateway [healthcheck] [flags]\n\nWithout a command it serves; healthcheck asks a running gateway whether it answers.")
 		flags.PrintDefaults()
@@ -60,20 +59,17 @@ func run(args []string) int {
 		return exitUsage
 	}
 
-	// The listen addresses are read once: changing them takes a restart of the service, which
+	// The listen address is read once: changing it takes a restart of the service, which
 	// `devbox up` does. Without a usable config the gateway still starts, on the defaults, and
 	// says it is not set up.
-	httpAddr, sshAddr := "127.0.0.1:8080", ":2222"
+	httpAddr := "127.0.0.1:8080"
 	if data, err := os.ReadFile(filepath.Join(*configDir, "gateway.toml")); err == nil {
 		if host, _, err := config.GatewayFile("gateway.toml", data); err == nil {
-			httpAddr, sshAddr = host.HTTP.Listen, host.SSH.Listen
+			httpAddr = host.HTTP.Listen
 		}
 	}
 	if *listen != "" {
 		httpAddr = *listen
-	}
-	if *sshListen != "" {
-		sshAddr = *sshListen
 	}
 	if check {
 		return healthcheck(httpAddr)
@@ -93,14 +89,7 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "devbox-gateway:", err)
 		return 1
 	}
-	if sshAddr != "" && sshAddr != "off" {
-		if options.SSH, err = listener.Listen(ctx, "tcp", sshAddr); err != nil {
-			fmt.Fprintln(os.Stderr, "devbox-gateway:", err)
-			return 1
-		}
-	}
-
-	log.Info("devbox-gateway started", "version", options.Version, "http", options.HTTP.Addr().String(), "ssh", sshAddr)
+	log.Info("devbox-gateway started", "version", options.Version, "http", options.HTTP.Addr().String())
 	if err := gateway.New(options).Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "devbox-gateway:", err)
 		return 1
