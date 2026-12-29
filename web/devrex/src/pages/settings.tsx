@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { useNow, usePart, useUi } from "../context.ts";
+import { usePart, useUi } from "../context.ts";
 import { useLock } from "../lock.ts";
 import { usePresence } from "../motion.ts";
 import { AGENT, gib, plural, span, wholeGib } from "../text.ts";
