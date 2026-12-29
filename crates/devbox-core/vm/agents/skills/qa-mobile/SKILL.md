@@ -9,6 +9,7 @@ description: Run and look at a mobile app while you build it — Android in an e
 |---|---|
 | A web app or PWA on phones | no device needed: `qa-web`, with `--webkit` for iPhones and `playwright-cli open --device="iPhone 15"` to use it. Only what the browser does not have (the installed app, push, the share sheet) needs a simulator |
 | Android app | the emulator, on a machine of GitHub's; here when there is none |
+| A web app on a real iPhone's Safari, or an iPhone app of the shared kit | the user's own Mac, where they connected one: the skills `try-on-iphone` and `iphone-app` (`standards machine run mymac -- iphone …`) |
 | iOS app | the Simulator on one of GitHub's Macs, which `mac` gets by itself |
 
 Pictures go to `.qa/`. Read them: they are how you see it.
@@ -30,6 +31,8 @@ In a session of DevRex's all of it is on a machine of GitHub's, and `$android ru
 `$android remove` when the repository will not need it again soon: here, it gives 3 GB of disk back.
 
 ## iOS
+
+**The user's own Mac comes first**, when `standards machine start mymac` says there is one: an iPhone is there in seconds, and nothing counts minutes. What may be done on it is a fixed list (open, tap, type, picture, record, build and test an app of the shared kit), which `standards machine run mymac -- iphone` says. What is not on it, such as `xcodebuild` in words of your own, goes to GitHub's.
 
 A repository whose iPhone app is described for the shared kit: the skill `iphone-app` (`standards iphone open --picture .qa/home.png` builds it on one of GitHub's Macs, opens it and takes the picture). Any other app:
 

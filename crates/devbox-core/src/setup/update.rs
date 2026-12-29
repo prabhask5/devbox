@@ -20,8 +20,12 @@ use crate::system::{Command, System};
 pub const REPOSITORY: &str = "prabhask5/devbox";
 
 /// The workflow that builds and signs the releases: the shared pipeline's, which devbox's own calls. `gh`
-/// takes the caller for the signer unless it is told, and then refuses every release.
-const SIGNER: &str = "prabhask5/standards/.github/workflows/standards.yml";
+/// takes the caller for the signer unless it is told, and then refuses every release. The pipeline is in
+/// the user's own copy of standards; before there was one it was in standards itself.
+const SIGNERS: [&str; 2] = [
+    "prabhask5/my-standards/.github/workflows/standards.yml",
+    "prabhask5/standards/.github/workflows/standards.yml",
+];
 
 /// How many releases are kept: the one in use and the one before, to go back to.
 const KEEP: usize = 2;
@@ -387,20 +391,22 @@ fn download(
             .write(&path, &data, 0o755)
             .map_err(|err| SetupError(format!("could not write {}: {err}", path.display())))?;
         if attest {
-            let verify = Command::new(
-                "gh",
-                [
-                    "attestation".to_owned(),
-                    "verify".to_owned(),
-                    path.display().to_string(),
-                    "--repo".to_owned(),
-                    REPOSITORY.to_owned(),
-                    "--signer-workflow".to_owned(),
-                    SIGNER.to_owned(),
-                ],
-            )
-            .timeout(Duration::from_secs(120));
-            let verified = system.run(&verify).is_ok_and(|output| output.success());
+            let verified = SIGNERS.iter().any(|signer| {
+                let verify = Command::new(
+                    "gh",
+                    [
+                        "attestation".to_owned(),
+                        "verify".to_owned(),
+                        path.display().to_string(),
+                        "--repo".to_owned(),
+                        REPOSITORY.to_owned(),
+                        "--signer-workflow".to_owned(),
+                        (*signer).to_owned(),
+                    ],
+                )
+                .timeout(Duration::from_secs(120));
+                system.run(&verify).is_ok_and(|output| output.success())
+            });
             if !verified {
                 let _ = system
                     .run(&Command::new("rm", ["-rf".to_owned(), release.display().to_string()]));
