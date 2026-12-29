@@ -34,6 +34,7 @@ import (
 	"github.com/prabhask5/devbox/internal/sys"
 	"github.com/prabhask5/devbox/tests/fakes/authenticator"
 	"github.com/prabhask5/devbox/tests/fakes/push"
+	"github.com/prabhask5/devbox/tests/go/described"
 )
 
 const (
@@ -233,6 +234,12 @@ func (b *browser) raw(method, path string, body any) (int, []byte, http.Header) 
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
+	// What the sessions answer here is this suite's own devrexd's.
+	if resp.StatusCode == http.StatusOK && resp.Header.Get("Content-Type") == "application/json" && !strings.HasPrefix(path, "sessions") {
+		if err := described.Check(method, path, data); err != nil {
+			b.w.t.Error(err)
+		}
+	}
 	return resp.StatusCode, data, resp.Header
 }
 
@@ -504,7 +511,7 @@ func TestThePowerIsAPersonsAndSaysWhose(t *testing.T) {
 func TestSomebodySignedOutIsNotToldWhatRuns(t *testing.T) {
 	w := start(t)
 	w.box.mu.Lock()
-	w.box.power = devapi.Power{State: "waking", Wake: &devapi.Wake{Repos: []devapi.RepoSync{{Name: "secret-plans"}}, Error: "disk secret", Detail: "x"}}
+	w.box.power = devapi.Power{State: "waking", Wake: &devapi.Wake{Took: []int64{}, Each: []int64{}, Repos: []devapi.RepoSync{{Name: "secret-plans"}}, Error: "disk secret", Detail: "x"}}
 	w.box.mu.Unlock()
 	_, data, _ := w.browser(ios).raw("GET", "power", nil)
 	if bytes.Contains(data, []byte("secret")) {

@@ -269,6 +269,8 @@ const (
 	DeviceOnly = "a device"  // never a token: who may come in, and what lets them
 )
 
+const notForTokens = "A token can't do that. Do it in DevRex, in Settings."
+
 // Routes are the gateway's own, for the API's description.
 func (a *API) Routes() []Route { return a.all }
 
@@ -292,7 +294,7 @@ func (a *API) routes() {
 				return
 			}
 			if who == DeviceOnly && v.isProgram() {
-				devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, "A token can't do that. Do it in DevRex, in Settings.")
+				devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, notForTokens)
 				return
 			}
 			a.seen(w, r, v)

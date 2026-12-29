@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,6 +32,7 @@ import (
 	"github.com/prabhask5/devbox/tests/fakes/claude"
 	"github.com/prabhask5/devbox/tests/fakes/model"
 	"github.com/prabhask5/devbox/tests/fakes/rex"
+	"github.com/prabhask5/devbox/tests/go/described"
 )
 
 var real = os.Getenv("DEVREX_REAL") != ""
@@ -266,6 +268,9 @@ func (h *harness) until(what string, most time.Duration, f func() bool) {
 	h.t.Fatalf("timed out waiting for: %s", what)
 }
 
+// inside is what only devbox's own programs ask for.
+var inside = regexp.MustCompile(`^(artifact|schedule|gateway|ready|mac)\b`)
+
 func (h *harness) call(method, path string, v, into any) error {
 	h.t.Helper()
 	var in io.Reader = http.NoBody
@@ -282,6 +287,11 @@ func (h *harness) call(method, path string, v, into any) error {
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s %s: %s %s", method, path, resp.Status, data)
+	}
+	if !inside.MatchString(path) {
+		if err := described.Check(method, path, data); err != nil {
+			h.t.Error(err)
+		}
 	}
 	if into != nil {
 		return json.Unmarshal(data, into)

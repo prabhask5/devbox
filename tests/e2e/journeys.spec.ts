@@ -82,7 +82,7 @@ function sentences(): string[] {
       // Nothing of these is shown.
       if (
         ts.isCallExpression(n) &&
-        /^console\.|\b(closest|querySelector|matchMedia)$/.test(n.expression.getText())
+        /^console\.|\b(closest|querySelector(All)?|matchMedia)$/.test(n.expression.getText())
       )
         return;
       if (ts.isImportDeclaration(n) || ts.isLiteralTypeNode(n)) return;

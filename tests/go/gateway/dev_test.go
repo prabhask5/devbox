@@ -35,9 +35,9 @@ func TestWithoutADevFileEveryPageSaysWhatToRun(t *testing.T) {
 
 func TestDevRexAnswersAtItsOwnHostOnly(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	for _, path := range []string{"/", "/sessions", "/demo", "/demo/sessions/list"} {
+	for path, title := range map[string]string{"/": "DevRex", "/sessions": "DevRex", "/demo": "DevRex demo", "/demo/sessions/list": "DevRex demo"} {
 		resp := h.get(devHost, path, page)
-		if resp.code != 200 || !strings.Contains(resp.body, "<title>DevRex</title>") {
+		if resp.code != 200 || !strings.Contains(resp.body, "<title>"+title+"</title>") {
 			t.Errorf("%s: %d %.80s", path, resp.code, resp.body)
 		}
 	}

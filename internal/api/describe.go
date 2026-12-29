@@ -74,13 +74,14 @@ type (
 		Waiting int            `json:"waiting,omitempty"`
 	}
 	artifactNote struct {
-		ID     string `json:"id"`
-		Block  string `json:"block"`
-		Words  string `json:"words,omitempty"`
-		Text   string `json:"text"`
-		State  string `json:"state,omitempty" one:"draft sent done"`
-		Answer string `json:"answer,omitempty"`
-		Reply  string `json:"reply,omitempty"`
+		ID      string `json:"id"`
+		Block   string `json:"block"`
+		Words   string `json:"words,omitempty"`
+		Text    string `json:"text"`
+		State   string `json:"state,omitempty" one:"draft sent done"`
+		Answer  string `json:"answer,omitempty"`
+		Reply   string `json:"reply,omitempty"`
+		Session string `json:"session,omitempty"`
 	}
 	artifactWhole struct {
 		artifactInfo
@@ -92,6 +93,7 @@ type (
 			By   string `json:"by"`
 			Note string `json:"note"`
 			At   int64  `json:"at"`
+			Blob string `json:"blob"`
 		} `json:"versions"`
 		Sessions []struct {
 			ID    string `json:"id"`
@@ -191,6 +193,10 @@ type (
 		State   string `json:"state" one:"in out"`
 		BuiltIn string `json:"builtIn,omitempty"`
 	}
+	changesNow struct {
+		Files  []devapi.FileDiff `json:"files"`
+		Pushed bool              `json:"pushed"` // all of it is on GitHub
+	}
 	idOf struct {
 		ID string `json:"id"`
 	}
@@ -230,6 +236,7 @@ const inSession = "Used by devbox's own commands inside a session."
 type operation struct {
 	about   string
 	in, out any
+	or      any    // what it answers with instead, where `about` says when
 	query   string // names of its parameters, with what each is: "after: the last number seen"
 	kind    string // what it answers with when that is not JSON
 }
@@ -243,7 +250,7 @@ var described = map[string]operation{
 	"POST auth/passcode": {about: "Signs in with the passcode.", in: struct {
 		Passcode string `json:"passcode"`
 	}{}, out: devapi.Me{}},
-	"PUT auth/passcode": {about: "Chooses the passcode, 6 to 12 digits; `was` is the one there is.", in: givenPasscode{}, out: nothing{}},
+	"PUT auth/passcode": {about: "Chooses the passcode, 6 to 12 digits; `was` is the one there is.", in: givenPasscode{}, out: devapi.Me{}},
 	"POST auth/passcode/check": {about: "Whether a passcode is the right one.", in: struct {
 		Passcode string `json:"passcode"`
 	}{}, out: nothing{}},
@@ -317,7 +324,7 @@ var described = map[string]operation{
 	"POST sessions/{id}/stop":                    {about: "Stops what its agent does now.", out: nothing{}},
 	"POST sessions/{id}/model":                   {about: "Changes its model or its effort.", in: chosenModel{}, out: nothing{}},
 	"POST sessions/{id}/resume":                  {about: "Goes on with a session whose program ended, or one of `history`.", out: idOf{}},
-	"GET sessions/{id}/changes":                  {about: "What it changed, file by file.", out: []devapi.FileDiff{}},
+	"GET sessions/{id}/changes":                  {about: "What it changed, file by file, and whether all of it is on GitHub.", out: changesNow{}},
 	"GET sessions/{id}/subagents/{sub}":          {about: "The conversation of an agent its agent started.", out: []devapi.Item{}},
 	"GET sessions/{id}/screens":                  {about: "The pictures of screens it took.", out: devapi.Shots{}},
 	"POST sessions/{id}/screens":                 {about: "Has its agent take them again.", out: nothing{}},
@@ -337,7 +344,7 @@ var described = map[string]operation{
 	"POST uploads":                               {about: "Keeps a picture to send with a message; the body is the file.", out: idOf{}, query: "name: the file's name"},
 	"GET uploads/{id}":                           {about: "One of them.", kind: "image/png"},
 	"GET find":                                   {about: "Files, folders and artifacts by a part of their name.", out: []devapi.Found{}, query: "q: what to look for; session: whose files"},
-	"GET history":                                {about: "The closed sessions; with `q` only the ids of those that say it.", out: []devapi.Ended{}, query: "q: words"},
+	"GET history":                                {about: "The closed sessions; with `q` only the ids of those that say it.", out: []devapi.Ended{}, or: []string{}, query: "q: words"},
 
 	"GET load":                {about: "What devbox uses, and what keeps it awake.", out: loadNow{}},
 	"POST awake/stop-rest":    {about: "Ends everything that is left over.", out: nothing{}},
@@ -429,7 +436,11 @@ var description = sync.OnceValue(func() map[string]any {
 			}
 			good["content"] = map[string]any{op.kind: content}
 		case op.out != nil:
-			good["content"] = map[string]any{"application/json": map[string]any{"schema": shapes.of(reflect.TypeOf(op.out))}}
+			is := shapes.of(reflect.TypeOf(op.out))
+			if op.or != nil {
+				is = map[string]any{"anyOf": []any{is, shapes.of(reflect.TypeOf(op.or))}}
+			}
+			good["content"] = map[string]any{"application/json": map[string]any{"schema": is}}
 		}
 		one["responses"] = map[string]any{status: good, "default": map[string]any{"$ref": "#/components/responses/Problem"}}
 		at := devapi.Version + "/" + strings.ReplaceAll(path, "...}", "}")
@@ -468,12 +479,15 @@ var description = sync.OnceValue(func() map[string]any {
 	}
 })
 
+// Description is what of it is the same everywhere.
+func Description() map[string]any { return copied(description()) }
+
 // describe is the description, with who may ask for each route and the version that runs.
 func (a *API) describe() map[string]any {
 	who := map[string][]map[string][]string{
 		Anyone: {{}}, SignedIn: {{"token": {}}, {"device": {}}}, DeviceOnly: {{"device": {}}},
 	}
-	all := copied(description())
+	all := Description()
 	info := copied(all["info"].(map[string]any)) //nolint:forcetypeassert // made above
 	info["version"] = a.o.Version
 	all["info"] = info
@@ -578,6 +592,9 @@ func (s shapes) fields(t reflect.Type, props map[string]any, need *[]string) {
 			continue
 		}
 		is := s.of(f.Type)
+		if f.Type.Kind() == reflect.Pointer && rest != "omitempty" {
+			is = map[string]any{"anyOf": []any{is, map[string]any{"type": "null"}}}
+		}
 		if one := f.Tag.Get("one"); one != "" {
 			is["enum"] = strings.Fields(one)
 		}

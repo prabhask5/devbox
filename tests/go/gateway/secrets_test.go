@@ -41,7 +41,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	}
 	ask("a stranger, asleep")
 	user := h.signIn()
-	if resp := h.do("PUT", devHost, "/api/v1/auth/passcode", `{"was":"`+owner+`","passcode":"`+code+`"}`, user.dev, jsonBody); resp.code != 200 {
+	if resp := h.do("PUT", devHost, "/api/v1/auth/passcode", `{"was":"246810","passcode":"`+code+`"}`, user.dev, jsonBody); resp.code != 200 {
 		t.Fatalf("the passcode: %d %s", resp.code, resp.body)
 	}
 	h.press("wake")

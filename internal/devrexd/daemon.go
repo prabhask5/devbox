@@ -126,6 +126,9 @@ func New(ctx context.Context, o Options) (*Daemon, error) {
 		return nil, err
 	}
 	d.routes(d.handle)
+	d.handle("/", func(http.ResponseWriter, *http.Request) error {
+		return problem{http.StatusNotFound, devapi.CodeGone, "There is nothing at this address."}
+	})
 	return d, nil
 }
 

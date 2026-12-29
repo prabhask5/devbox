@@ -129,7 +129,11 @@ func (a *API) checkPasscode(w http.ResponseWriter, r *http.Request, _ *visitor) 
 // the one there is.
 func (a *API) setPasscode(w http.ResponseWriter, r *http.Request) {
 	link, v := a.linkIn(r), a.visitor(r)
-	if link == "" && (v == nil || v.isProgram()) {
+	if link == "" && v != nil && v.isProgram() {
+		devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, notForTokens)
+		return
+	}
+	if link == "" && v == nil {
 		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, "The link is over. Run `devbox passcode` on your server for a new one.")
 		return
 	}
@@ -161,7 +165,7 @@ func (a *API) setPasscode(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Say("settings", nil)
 	if link == "" {
-		devapi.Write(w, http.StatusOK, struct{}{})
+		devapi.Write(w, http.StatusOK, devapi.Me{Version: a.o.Version})
 		return
 	}
 	clearCookie(w, cookieLink)

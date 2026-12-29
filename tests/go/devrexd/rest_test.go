@@ -138,6 +138,15 @@ func TestAPageComesToABusyTerminal(t *testing.T) {
 	}
 }
 
+func TestWhatIsNotThereIsSaidAsEverythingElse(t *testing.T) {
+	h := start(t)
+	for _, at := range [][2]string{{"GET", "sessions/x/nowhere"}, {"PATCH", "sessions"}, {"PUT", "agents"}} {
+		if err := h.call(at[0], at[1], map[string]string{}, nil); err == nil || !strings.Contains(err.Error(), "There is nothing at this address.") {
+			t.Errorf("%s %s: %v", at[0], at[1], err)
+		}
+	}
+}
+
 func TestTwoSessionsDoNotNoticeEachOther(t *testing.T) {
 	h := start(t)
 	a := h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "write a.txt one\nsay done"})

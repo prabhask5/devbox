@@ -61,7 +61,7 @@ func TestATokenDoesWhatTheAppDoes(t *testing.T) {
 	} {
 		a.want(403, method, path, map[string]string{})
 	}
-	a.want(401, "PUT", "auth/passcode", passcode("777777"))
+	a.want(403, "PUT", "auth/passcode", passcode("777777"))
 	// The list has its beginning and its name, and never the rest.
 	w.clock.Advance(2 * time.Minute)
 	a.want(200, "GET", "devices", nil)
