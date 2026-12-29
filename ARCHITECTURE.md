@@ -52,21 +52,21 @@ editor ── code.<D> ── HTTPS ─▶                  DevRex and its API �
                                                 │ SSH into the devbox (gateway key)
                                                 ▼
                                      ┌────────────── devbox ───────────────────────┐
-                                     │ devrexd: sessions, chats, docs, machines      │
+                                     │ devrexd: sessions, chats, files, machines     │
                                      │ Rex server: the terminals, agents in them     │
                                      │ code-server                                   │
                                      │ devbox: sync · context · busy · wake ·        │
                                      │   maintain · clean                            │
                                      └───────────────────────────────────────────────┘
                                      devbox on the server: up · down · status · doctor ·
-                                     passkey · ssh keys · update  (moi embeds the library)
+                                     passcode · ssh keys · update  (moi embeds the library)
 ```
 
 | Program | Runs on | Language | Job |
 |---|---|---|---|
 | `devbox-gateway` | server, systemd service | Go + DevRex, embedded (Preact) | The only way into the devbox from outside: DevRex and its API, the editor, SSH |
-| `devrexd` | devbox, the user's service | the same binary | DevRex's sessions, chats, docs; heavy work on machines |
-| `devbox` | server and devbox | Rust | Server: `up`, `down`, `status`, `doctor`, `passkey`, `ssh`, `update`, `sleep`, `archive`. Devbox: `sync`, `context`, `busy`, `awake`, `wake`, `maintain`, `clean`, `sleep`, `archive` |
+| `devrexd` | devbox, the user's service | the same binary | DevRex's sessions, chats, artifacts; heavy work on machines |
+| `devbox` | server and devbox | Rust | Server: `up`, `down`, `status`, `doctor`, `passcode`, `ssh`, `update`, `sleep`, `archive`. Devbox: `sync`, `context`, `busy`, `awake`, `wake`, `maintain`, `clean`, `sleep`, `archive` |
 
 There is no deploy pipeline: `devbox up` installs the gateway and the command, and the gateway brings devrexd into the devbox. devrexd is the only long-running devbox process there. **Why two languages:** the network service is Go (a production reverse proxy and SSH in the standard library and `x/crypto`, small static binaries); everything that sets a machine up is Rust, so that moi can embed it as a library.
 
@@ -86,7 +86,7 @@ All OS access goes through an interface with a real and a fake implementation (G
 | Container | `tests/container/` | The gateway in front of the real sshd and the real Rex client and server, across wakes |
 | Agents | `tests/agents/` | `qa` and the skills; `live/` with the real browsers and the Android emulator |
 | Web | `tests/web/` | DevRex's logic and rendering |
-| End to end | `tests/e2e/` | DevRex in Chromium and WebKit: every moment of its demo, and the app on the real gateway and the real devrexd |
+| End to end | `tests/e2e/` | DevRex in Chromium and WebKit: every journey of its demo, and the app on the real gateway and the real devrexd |
 | Budgets | `budgets.toml`, `tests/perf/` | Latency, memory and size, measured in CI |
 | Fuzz | nightly | What the gateway parses from outside: headers, cookies, config, SSH before login |
 
@@ -98,7 +98,7 @@ What no test in the repository stands in for:
 
 - **A real server end to end.** Every part is tested against fakes, the container suite and recorded servers (`tests/fixtures/hosts/`); a devbox on real Incus behind a real router is not part of CI. Setting an instance aside (the rename, giving up its address) and the `user.devbox` mark are written from Incus's API definition and have run only against the fake.
 - **The storage pool on a real host.** The measure was checked against a real btrfs (§ Outside programs) but not against a pool that Incus made: what `resources` answers is from Incus's source, the fake's pool answers follow its API definition, and the 256 MiB of metadata room is chosen, not measured. Not tried on a server: that the gateway, in its unit's sandbox and as its own user, sees the pool's mount in `/proc/self/mountinfo` and may ask the directory above the pool's file for its free space (if not, a btrfs pool is `at-most` and the disk under the file is not counted); the per-instance disk use `doctor` lists (`GET /1.0/instances?recursion=2`, `state.disk.root.usage`); `incus storage set <pool> size=…` to grow a pool's file, which `doctor` names from Incus's documentation; LVM thin pools that run out of metadata, which `resources` does not show.
-- **DevRex in a real devbox.** devrexd, the agents and Rex ran together as real programs in a container's place of a VM, and the app against them; not seen: a passkey of a real phone, a notification on a real phone's lock screen, a session's network in the VM's kernel after days of use, a runner of GitHub's that calls a real server.
+- **DevRex in a real devbox.** devrexd, the agents and Rex ran together as real programs in a container's place of a VM, and the app against them; not seen: a notification on a real phone's lock screen, a session's network in the VM's kernel after days of use, a runner of GitHub's that calls a real server.
 - **The metrics agent in a real devbox.** Its scripts ran with the real agent in a container with systemd, and everything around them against the fakes. Not seen: that the agent answers after a wake from saved memory without a restart, that a hub's connection every minute leaves the devbox asleep on time, the arm64 binary, and a first `up` on a devbox beside a hand-installed agent.
 - **Restore speed.** Where Incus keeps the state file during a stateful stop, and whether QEMU's restore options can cut the ~10 s, are unknown; the ETA covers the wait.
 - **One devbox per server and one user.** Instance names are configurable everywhere so that more can come; nothing else is built for it.

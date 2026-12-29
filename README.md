@@ -2,7 +2,7 @@
 
 Your own development machine on your own server: it sleeps when you are away, wakes when you arrive, and your coding agents keep running and reach your phone.
 
-devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) into a devbox: a personal, always-reachable development machine. DevRex, its app, has your agents, terminals and docs in the browser and on your phone; there is VS Code in the browser, `ssh devbox` from any computer, and nothing running while you are not there.
+devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) into a devbox: a personal, always-reachable development machine. DevRex, its app, has your agents, terminals and artifacts in the browser and on your phone; there is VS Code in the browser, `ssh devbox` from any computer, and nothing running while you are not there.
 
 **Who it is for:** one person with a Linux server at home or rented, who wants their editor, their repositories and their coding agents on it, reachable from a laptop and a phone, without keeping a machine running all day. It is for one user and one devbox per server.
 
@@ -16,7 +16,7 @@ devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) i
 - **A devbox that sleeps when idle and wakes when you arrive.** After 5 quiet minutes the devbox is stopped with its memory saved. **Power up** in DevRex, or Enter in `ssh devbox`, wakes it in about ten seconds, and everything is where it was; an app or a client that reconnects by itself waits and does not wake it. An agent at work, a running command or your typing keeps it awake; an agent waiting for your answer, an open tab or an open app with nothing running, does not. `devbox sleep` puts it to sleep now, and `devbox status --why` says why it slept or woke.
 - **[DevRex](docs/devrex.md), your devbox as an app**, at `dev.<your-domain>`, in any browser and installed on your phone. Start Claude Code, Codex or OpenCode on a repository, follow it in a chat or in its real terminal, answer when it asks, look at pictures of what it built, write plans together, start work on a schedule. A notification says when an agent needs you.
 - **Agents that work alone and finish the job.** Each session has its own copy of the repository, its own `localhost`, its own Docker. `git` and `gh` are signed in, browsers, an Android emulator and an iPhone Simulator are there to try things in, and builds and test suites run on machines of GitHub's, so the devbox stays small and quick. They check their own work and show you pictures.
-- **VS Code in the browser** at `code.<your-domain>` ([code-server](https://github.com/coder/code-server)), with the same sign-in: a passkey.
+- **VS Code in the browser** at `code.<your-domain>` ([code-server](https://github.com/coder/code-server)), with the same sign-in.
 - **`ssh devbox` from any computer** with plain OpenSSH: no client to install.
 - **Sessions that leave nothing behind.** What a session made (its copy, temporary files, containers, volumes, images) is removed once it is closed; caches stay under limits; what grows anywhere else is listed and never deleted. In your own checkouts, uncommitted and unpushed work is never touched.
 - **`qa` and the skills agents test with**, and instructions that tell them what this machine has, before your own.
@@ -29,7 +29,7 @@ devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) i
 ## How it fits together
 
 ```
-DevRex  ── dev.<domain> ─── HTTPS ─▶ Traefik ─▶ devbox-gateway ──┬─▶ devrexd: sessions, docs  ┐
+DevRex  ── dev.<domain> ─── HTTPS ─▶ Traefik ─▶ devbox-gateway ──┬─▶ devrexd: sessions, files ┐
 editor  ── code.<domain> ── HTTPS ─▶            (on the server)  ├─▶ code-server              │ the devbox
 `ssh devbox` ─ devbox.<domain> ─ SSH ─▶          wake · sleep    └─▶ sshd                     ┘ (sleeps when idle)
 ```
@@ -42,7 +42,7 @@ editor  ── code.<domain> ── HTTPS ─▶            (on the server)  ├
 - A Linux server with systemd and Incus 6.0 or newer, with hardware virtualization (KVM). By default the devbox's VM has 3 CPUs, 5 GiB of memory and 60 GiB of disk.
 - [Traefik](https://traefik.io) with HTTPS, and DNS records for `dev.<domain>` and `code.<domain>` that lead to it.
 - A router that forwards one TCP port (22 by default) to the server, and a DNS-only record `devbox.<domain>` for it, kept current if your IP changes.
-- A browser with passkeys (every current one), and for the phone Safari on an iPhone or Chrome on Android.
+- A current browser, and for the phone Safari on an iPhone or Chrome on Android.
 
 ## Install
 
@@ -57,7 +57,7 @@ The script checks the release against its checksums and installs `devbox` and th
 ## The first run
 
 1. **`devbox up`** asks for your domain, the user in the devbox, your dotfiles repository and the devbox's size (each can be given as an option instead: `--domain example.com --dotfiles git@github.com:you/dotfiles`), shows its plan, asks once more, then creates the devbox and installs everything. With no GitHub token on the server, or one that is not enough for pull requests, it asks for one. What only you can do (the router's port forward, the DNS record) it prints with every value.
-2. **The passkey**: `up` ends with a link and its QR code. Open it on your computer or your phone, and DevRex is yours (`devbox passkey` gives another link at any time).
+2. **The passcode**: `up` ends with a link and its QR code. Open it on your computer or your phone and choose a passcode, and DevRex is yours (`devbox passcode` gives another link at any time).
 3. **On your phone**, add `dev.<your-domain>` to the Home Screen and turn notifications on ([DevRex](docs/devrex.md#on-your-phone)). *Settings, Your Mac* lets a computer in for `ssh devbox`.
 4. **`devbox status`** and **`devbox doctor`** say how it stands and what is missing.
 
@@ -73,7 +73,7 @@ On a terminal, devbox shows what it is doing as it does it: a spinner, a progres
 |---|---|
 | `devbox up`, `devbox down` | set everything up; remove what devbox made (the devbox is kept unless you say otherwise) |
 | `devbox status`, `devbox doctor` | how it stands (`--why`: why it slept or woke); what is wrong, and the command that fixes it |
-| `devbox passkey` | the link that makes a passkey, which signs you in to DevRex |
+| `devbox passcode` | the link to choose the passcode that opens DevRex |
 | `devbox ssh` | the computers that may `ssh devbox`, and the bans |
 | `devbox update` | install the newest release now, or a named one |
 | `devbox sleep` | put the devbox to sleep now, its memory saved |

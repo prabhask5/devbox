@@ -50,7 +50,7 @@ A fake is only worth something if it answers like the real thing, so each is hel
 
 Playwright starts `go run ./tests/e2e/harness`: a fake Incus, the real gateway behind a TLS front that plays Traefik, and a fake code-server and sshd, all in one process. The editor is `https://127.0.0.1:27101`, and a control API on `:27100` resets the stack and injects faults (`POST /reset`, `POST /set?…`, `GET /incus`); `e2e/stack.ts` wraps it.
 
-DevRex is at `https://127.0.0.1:27102` in the same stack. `demo.spec.ts` plays every moment of its demo (ARCHITECTURE.md § DevRex, *Demo mode*). `devrex.spec.ts` uses the app as a person does, on the real gateway and the real devrexd: `POST /reset?devrex=1` puts one in the devbox, `POST /session` gives the cookie of somebody who signed in, and `POST /link` the link of `devbox passkey`.
+DevRex is at `https://127.0.0.1:27102` in the same stack. `journeys.spec.ts` plays every journey of its demo and looks for what none of them shows, `demo.spec.ts` uses the demo's bar (ARCHITECTURE.md § DevRex, *Demo mode*); `node lengths.mjs https://127.0.0.1:27102 <journey>` measures a journey that changed. `devrex.spec.ts` uses the app as a person does, on the real gateway and the real devrexd: `POST /reset?devrex=1` puts one in the devbox, `POST /session` gives the cookie of somebody who signed in, and `POST /link` the link of `devbox passcode`.
 
 Every scenario runs in two projects: WebKit with an iPhone profile, and desktop Chromium.
 

@@ -39,7 +39,7 @@ Only three things keep it awake: **an agent at work**, **a program running in a 
 
 **Activity** is any of:
 
-- what you do in DevRex: typing in a chat, a terminal or a doc, and pressing something while a sleep is near;
+- what you do in DevRex: typing in a chat, a terminal or an artifact, and pressing something while a sleep is near;
 - what you do in the editor: page loads you make, and what you send over its socket above `sleep.activity_bytes_per_min` (4096) a minute. Only messages of more than 32 bytes count toward it: the editor's own keep-alives and acknowledgements (13 bytes each, however many) never do, and neither does a tab opening its socket again. Without a sign-in nothing counts;
 - an SSH terminal (`ssh devbox`) with your input;
 - typing in a terminal of the devbox. At a shell's prompt one key counts. In a terminal with a program in front (an agent, an editor, a pager), and in the editor's own terminals, the second key counts: a single input there may be the terminal answering its program by itself (that its window lost the focus, say), which is never typing;

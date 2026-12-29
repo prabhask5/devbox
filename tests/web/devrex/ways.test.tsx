@@ -89,7 +89,11 @@ test("a message stays as long for whoever wants less motion", async () => {
 test("messages come one at a time, and one with something to do waits until it is done", async () => {
   await show(<Slips />);
   await act(() => {
-    say({ text: "A new version is there.", closes: true, button: { label: "Reload", do: vi.fn() } });
+    say({
+      text: "A new version is there.",
+      closes: true,
+      button: { label: "Reload", do: vi.fn() },
+    });
     say({ text: "Saved", ms: 4000 });
   });
   expect(host.querySelectorAll(".slip")).toHaveLength(1);

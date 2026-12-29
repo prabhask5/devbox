@@ -12,9 +12,22 @@ function quiet(page: Page): string[] {
   return said;
 }
 
-const phone = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 760;
+const size = (page: Page): number => page.viewportSize()?.height ?? 0;
+const phone = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 900;
+/** What tests/fakes/owner chose. */
+const PASSCODE = "246810";
+
+/** Types a passcode on the keys that are on the page. */
+async function keys(page: Page, code: string): Promise<void> {
+  const pad = page.locator(".keypad").last();
+  for (const digit of code) await pad.getByRole("button", { name: digit, exact: true }).click();
+}
 
 async function signedIn(page: Page, awake = true): Promise<void> {
+  // How it opens is seen in the demo.
+  await page.addInitScript(() => {
+    sessionStorage.setItem("devrex-opened", "1");
+  });
   const value = await devrex(page.request, awake);
   await page
     .context()
@@ -83,30 +96,33 @@ test("a terminal takes what is typed", async ({ page }) => {
   await expect(page.locator(".sl [data-key]").first()).toContainText("typed-42");
 });
 
-test("a doc an agent writes opens beside its session, and what is typed in it is kept", async ({
+test("an artifact an agent writes opens beside its session, and what is typed in it is kept", async ({
   page,
 }) => {
   const said = quiet(page);
   await signedIn(page);
   await page.goto(DEV);
   const plan = "printf '# Passkey plan\\n\\nWhy we do it.\\n\\n- [ ] First step\\n'";
-  await start(page, `run ${plan} | devbox doc new "Passkey plan"\nsay Written`);
+  await start(page, `run ${plan} | devbox artifact new "Passkey plan"\nsay Written`);
   await expect(page.getByText("Written", { exact: true })).toBeVisible();
   await page.goto(`${DEV}/artifacts`);
   await page.getByRole("button", { name: "Passkey plan", exact: true }).click();
-  const part = page.locator("[data-doc] [data-b]", { hasText: "Why we do it." });
+  const part = page.locator("[data-artifact] [data-b]", { hasText: "Why we do it." });
   await expect(part).toBeVisible();
-  await page.locator("[data-doc] input[type=checkbox], [data-doc] [role=checkbox]").first().click();
+  await page
+    .locator("[data-artifact] input[type=checkbox], [data-artifact] [role=checkbox]")
+    .first()
+    .click();
   if (!phone(page)) {
     await part.click();
     await page.keyboard.type(" It is simple.");
     await page.keyboard.press("Escape");
-    await expect(page.locator("[data-doc]")).toContainText("Why we do it. It is simple.");
+    await expect(page.locator("[data-artifact]")).toContainText("Why we do it. It is simple.");
   }
   await page.reload();
-  await expect(page.locator("[data-doc]")).toContainText("Passkey plan");
-  if (!phone(page)) await expect(page.locator("[data-doc]")).toContainText("It is simple.");
-  await expect(page.locator("[data-doc] .ok")).toHaveCount(1);
+  await expect(page.locator("[data-artifact]")).toContainText("Passkey plan");
+  if (!phone(page)) await expect(page.locator("[data-artifact]")).toContainText("It is simple.");
+  await expect(page.locator("[data-artifact] .ok")).toHaveCount(1);
   expect(said).toEqual([]);
 });
 
@@ -160,7 +176,10 @@ test("the app opens without a line, once it was open", async ({ page, context, b
   await expect(page.getByText(/offline/i)).toHaveCount(0, { timeout: 15_000 });
 });
 
-test("the first passkey is made from the server's link", async ({ page, browserName }) => {
+test("the first passcode is chosen through the server's link, a passkey is offered once, and both open it", async ({
+  page,
+  browserName,
+}) => {
   test.skip(browserName !== "chromium", "only Chromium has a stand-in for the system's passkeys");
   const said = quiet(page);
   await devrex(page.request, false);
@@ -179,23 +198,35 @@ test("the first passkey is made from the server's link", async ({ page, browserN
   });
   const at = "https://dev.example.com";
   await page.goto(at + there);
-  await page.getByRole("button", { name: "Create a passkey" }).click();
-  await expect(page.getByRole("heading", { name: "Set a PIN" })).toBeVisible();
-  await page.keyboard.type("123456");
-  await page.getByRole("button", { name: "Set the PIN" }).click();
+  await expect(page.getByRole("heading", { name: "Choose a passcode" })).toBeVisible();
+  await page.getByRole("button", { name: "Longer" }).click();
+  await page.keyboard.type("4829150");
+  await expect(page.getByRole("heading", { name: "Once more" })).toBeVisible();
+  await page.keyboard.type("4829151");
+  await expect(page.getByText("Those were two different ones.")).toBeVisible();
+  await page.keyboard.type("4829150");
+  await expect(page.getByRole("heading", { name: "Once more" })).toBeVisible();
+  await page.keyboard.type("4829150");
+  await page.getByRole("button", { name: "Add a passkey" }).click();
   await expect(page.getByRole("heading", { name: "Pair your iPhone" })).toBeVisible();
   await expect(page.getByRole("img", { name: "A code for your iPhone's camera" })).toBeVisible();
   await page.getByRole("button", { name: "Later" }).click();
   await page.getByRole("button", { name: "Power up" }).click();
-  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible({
-    timeout: 30_000,
-  });
-  // Signed out, the passkey opens it again.
-  await page.goto(`${at}/settings/devices`);
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await page.getByRole("button", { name: "Sign out" }).last().click();
-  await page.getByRole("button", { name: /passkey/ }).click();
-  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  const calm = page.getByRole("heading", { name: "Nothing needs you" });
+  await expect(calm).toBeVisible({ timeout: 30_000 });
+  const out = async (): Promise<void> => {
+    await page.goto(`${at}/settings/devices`);
+    await page.getByRole("button", { name: "Sign out here" }).click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).last().click();
+    await expect(page.locator(".keypad")).toBeVisible();
+  };
+  await out();
+  await page.getByRole("button", { name: "Use a passkey" }).click();
+  await expect(page.locator(".keypad")).toHaveCount(0);
+  await out();
+  // It knows how many digits there are: the last one sends them.
+  await page.keyboard.type("4829150");
+  await expect(page.locator(".keypad")).toHaveCount(0);
   expect(said).toEqual([]);
 });
 
@@ -243,27 +274,135 @@ test("the keyboard goes anywhere, at once", async ({ page }) => {
   expect(said).toEqual([]);
 });
 
-test("a PIN opens it where a passkey does not", async ({ page }) => {
+test("the passcode is changed with the one there is, and opens it; wrong ones wait", async ({
+  page,
+}) => {
   const said = quiet(page);
   await signedIn(page);
+  await page.goto(`${DEV}/settings/passcode`);
+  await page.getByRole("button", { name: /^Change it/ }).click();
+  await keys(page, "111111");
+  await expect(page.getByText("Not that one.")).toBeVisible();
+  await keys(page, PASSCODE);
+  await expect(page.getByRole("heading", { name: "Choose a passcode" })).toBeVisible();
+  await keys(page, "482915");
+  await expect(page.getByRole("heading", { name: "Once more" })).toBeVisible();
+  await keys(page, "482915");
+  await expect(page.getByText("The new passcode works now")).toBeVisible();
   await page.goto(`${DEV}/settings/devices`);
-  await page
-    .locator(".row, .rw, li, div")
-    .filter({ hasText: /^PIN/ })
-    .getByRole("button", { name: /^(Set|Change)$/ })
-    .last()
-    .click();
-  await page.keyboard.type("482915");
-  await page.getByRole("button", { name: /(Set|Change) it/ }).click();
-  await expect(page.getByText("The new PIN works now")).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).first().click();
-  await page.getByRole("button", { name: "Sign out" }).last().click();
-  await page.getByRole("button", { name: "Use a PIN" }).click();
-  await page.getByLabel("Six digits").fill("111111");
-  await expect(page.getByText("That is not the PIN.")).toBeVisible();
-  await page.getByLabel("Six digits").fill("482915");
-  await expect(page.getByLabel("Six digits")).toHaveCount(0, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Sign out here" }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).last().click();
+  for (let i = 0; i < 4; i++) {
+    await keys(page, PASSCODE);
+    await expect(page.getByText("Not that one.")).toBeVisible();
+    await expect(page.locator(".dots9 .on")).toHaveCount(0);
+  }
+  await keys(page, "482915");
+  await expect(page.locator(".keypad")).toHaveCount(0, { timeout: 15_000 });
   await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  expect(said).toEqual([]);
+});
+
+test("after five wrong passcodes none is looked at for half a minute, also in a new page", async ({
+  page,
+}) => {
+  await devrex(page.request, false);
+  // Somebody has been here: there is a passcode, and nobody is in.
+  await page.goto(DEV);
+  for (let i = 0; i < 5; i++) {
+    await keys(page, "111111");
+    await expect(page.locator(".dots9 .on")).toHaveCount(0);
+  }
+  await expect(page.getByText(/Again in 0:[23]\d/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Again in 0:[12]\d/)).toBeVisible();
+  await expect(
+    page.locator(".keypad").getByRole("button", { name: "1", exact: true }),
+  ).toBeDisabled();
+});
+
+test("the lock asks for the passcode, and opens with no line to the server", async ({
+  page,
+  context,
+}) => {
+  const said = quiet(page);
+  await signedIn(page);
+  await page.goto(`${DEV}/settings`);
+  await page.getByRole("switch", { name: "Lock" }).click();
+  await keys(page, PASSCODE);
+  await expect(page.getByText("The lock is on")).toBeVisible();
+  // Six minutes later.
+  await page.evaluate(() => {
+    const had = JSON.parse(localStorage.getItem("devrex-lock") ?? "{}") as { left: number };
+    localStorage.setItem("devrex-lock", JSON.stringify({ ...had, left: Date.now() - 6 * 60_000 }));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator(".keypad")).toBeVisible();
+  await expect(page.getByRole("switch")).toHaveCount(0);
+  await context.setOffline(true);
+  await keys(page, "111111");
+  await expect(page.getByText("Not that one.")).toBeVisible();
+  await keys(page, PASSCODE);
+  await expect(page.getByRole("switch", { name: "Lock" })).toBeVisible({ timeout: 15_000 });
+  await context.setOffline(false);
+  expect(said).toEqual([]);
+});
+
+test("a token opens the API until it is stopped, and is shown once", async ({ page }) => {
+  const said = quiet(page);
+  await signedIn(page);
+  await page.goto(`${DEV}/settings/tokens`);
+  await page.getByLabel("What is the new one for?").fill("A script");
+  await page.getByRole("button", { name: "Make a token" }).click();
+  const shown = page.getByRole("button", { name: "Copy the token" });
+  const token = ((await shown.textContent()) ?? "").trim();
+  expect(token).toMatch(/^dr_\w{30,}$/);
+  const ask = async (): Promise<number> => {
+    // Without the page's cookie.
+    const r = await fetch(`${DEV}/api/v1/sessions`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return r.status;
+  };
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"; // the harness's certificate is its own
+  expect(await ask()).toBe(200);
+  await page.reload();
+  await expect(page.getByText("A script")).toBeVisible();
+  await expect(page.getByText(token)).toHaveCount(0);
+  await page.getByRole("button", { name: "Stop it" }).click();
+  await page.getByRole("button", { name: "Stop it" }).last().click();
+  await expect(page.getByText("A script")).toHaveCount(0);
+  expect(await ask()).toBe(401);
+  expect(said).toEqual([]);
+});
+
+test("a setting that is changed on one device is on the other at once", async ({
+  page,
+  context,
+}) => {
+  test.skip(phone(page), "one layout is enough");
+  await signedIn(page);
+  const other = await context.newPage();
+  await other.goto(`${DEV}/settings/notifications`);
+  await page.goto(`${DEV}/settings/notifications`);
+  const quietHours = (p: Page): ReturnType<Page["getByRole"]> =>
+    p.getByRole("switch", { name: "Quiet hours" });
+  await expect(quietHours(other)).toBeVisible();
+  const was = (await quietHours(other).getAttribute("aria-checked")) ?? "";
+  await quietHours(page).click();
+  await expect(quietHours(other)).toHaveAttribute(
+    "aria-checked",
+    was === "true" ? "false" : "true",
+  );
+});
+
+test("an address that leads nowhere says so, and to where there is something", async ({ page }) => {
+  const said = quiet(page);
+  await signedIn(page);
+  await page.goto(`${DEV}/nowhere`);
+  await expect(page.getByRole("heading", { name: "No such page" })).toBeVisible();
+  await page.getByRole("button", { name: "To the first page" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
   expect(said).toEqual([]);
 });
 
@@ -297,32 +436,22 @@ test("a phone's keyboard covers nothing that is pressed", async ({ page }) => {
     }).toPass({ timeout: 5000 });
   };
   await signedIn(page);
-  await page.goto(`${DEV}/settings/devices`);
-  await page
-    .getByRole("button", { name: /^(Set|Change)$/ })
-    .last()
-    .click();
+  await page.goto(`${DEV}/settings/tokens`);
+  await page.getByLabel("What is the new one for?").focus();
   await seen(384);
-  await inside(/(Set|Change) it/, 384);
-  // Pressed too early, it goes to the digits, which opens a keyboard that is not there.
-  await page.getByLabel("Six digits").blur();
-  await page.getByRole("button", { name: /(Set|Change) it/ }).click();
-  await expect(page.getByLabel("Six digits")).toBeFocused();
-  await page.getByLabel("Six digits").fill("482915");
-  await page.getByRole("button", { name: /(Set|Change) it/ }).click();
-  await expect(page.getByText("The new PIN works now")).toBeVisible();
-  await seen(page.viewportSize()?.height ?? 0);
+  await inside("Make a token", 384);
+  await seen(size(page));
   await page.goto(`${DEV}/sessions`);
   await page.getByRole("button", { name: "New session" }).last().click();
   // Some browsers move the page up by a part as well.
   await seen(384, 60);
   await inside("Start", 384, 60);
-  await page.goto(`${DEV}/settings/devices`);
-  await page.getByRole("button", { name: "Sign out" }).first().click();
-  await page.getByRole("button", { name: "Sign out" }).last().click();
-  await page.getByRole("button", { name: "Use a PIN" }).click();
+  await seen(size(page));
+  await page.keyboard.press("Escape");
+  await start(page, "say Here");
+  await page.getByPlaceholder("Message Claude Code").focus();
   await seen(384);
-  await inside("Back", 384);
+  await inside("Send", 384);
   expect(said).toEqual([]);
 });
 

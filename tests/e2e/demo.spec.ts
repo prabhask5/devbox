@@ -139,9 +139,7 @@ test("with less motion the bar changes at once, and the journey plays", async ({
   await page.waitForTimeout(150);
   await expect(bar(page).locator("rect")).toHaveAttribute("width", "48.00");
   const { step } = await now(page);
-  await expect
-    .poll(async () => (await now(page)).step, { timeout: 20_000 })
-    .toBeGreaterThan(step);
+  await expect.poll(async () => (await now(page)).step, { timeout: 20_000 }).toBeGreaterThan(step);
 });
 
 test("a touch on the page holds everything, in the middle of a movement too, and another goes on", async ({
@@ -158,8 +156,7 @@ test("a touch on the page holds everything, in the middle of a movement too, and
       ...document
         .getAnimations()
         .flatMap((a) =>
-          a.effect instanceof KeyframeEffect &&
-          a.effect.target?.closest(".demo-layer") === null
+          a.effect instanceof KeyframeEffect && a.effect.target?.closest(".demo-layer") === null
             ? [Number(a.currentTime)]
             : [],
         ),

@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { BrowserContextOptions, Page } from "@playwright/test";
 import ts from "typescript";
 import { DEV } from "./stack.ts";
 import type { Player } from "./player.ts";
@@ -80,16 +80,25 @@ function sentences(): string[] {
   for (const f of SOURCES.filter((x) => /\/(pages|ui)\/.*\.tsx?$|\/(App\.tsx|text\.ts)$/.test(x))) {
     const see = (n: ts.Node): void => {
       // Nothing of these is shown.
-      if (ts.isCallExpression(n) && /^console\.|\b(closest|querySelector|matchMedia)$/.test(n.expression.getText())) return;
+      if (
+        ts.isCallExpression(n) &&
+        /^console\.|\b(closest|querySelector|matchMedia)$/.test(n.expression.getText())
+      )
+        return;
       if (ts.isImportDeclaration(n) || ts.isLiteralTypeNode(n)) return;
-      if (ts.isJsxAttribute(n) && /^(class|style|d|viewBox|src|href)$/.test(n.name.getText())) return;
+      if (ts.isJsxAttribute(n) && /^(class|style|d|viewBox|src|href)$/.test(n.name.getText()))
+        return;
       let words = "";
       if (ts.isJsxText(n))
         words = n.text
           .split("\n")
           .map((l) => l.trim())
           .join(" ");
-      else if (ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddleOrTemplateTail(n))
+      else if (
+        ts.isStringLiteralLike(n) ||
+        ts.isTemplateHead(n) ||
+        ts.isTemplateMiddleOrTemplateTail(n)
+      )
         words = n.text;
       words = words.trim();
       // Three words or more, and not the names of classes, a selector or a drawing.
@@ -102,7 +111,15 @@ function sentences(): string[] {
         out.add(words);
       ts.forEachChild(n, see);
     };
-    see(ts.createSourceFile(basename(f), readFileSync(f, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+    see(
+      ts.createSourceFile(
+        basename(f),
+        readFileSync(f, "utf8"),
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX,
+      ),
+    );
   }
   return [...out].filter((s) => !(s in NOT_SHOWN));
 }
@@ -208,7 +225,9 @@ async function plays(page: Page, i: number, name: string): Promise<string[]> {
   }
 }
 
-const listed = async (page: Page): Promise<{ id: string; name: string; parts: number; steps: number }[]> => {
+const listed = async (
+  page: Page,
+): Promise<{ id: string; name: string; parts: number; steps: number }[]> => {
   await page.goto(`${DEV}/demo`);
   await page.waitForFunction(() => "journeys" in window);
   return page.evaluate(() =>
@@ -221,8 +240,13 @@ const listed = async (page: Page): Promise<{ id: string; name: string; parts: nu
   );
 };
 
-test("a journey has four to eight parts, and the line is cut by how long they really take", async ({ page }) => {
-  const lengths = JSON.parse(read("demo/lengths.json")) as Record<"phone" | "computer", Record<string, number[]>>;
+test("a journey has four to eight parts, and the line is cut by how long they really take", async ({
+  page,
+}) => {
+  const lengths = JSON.parse(read("demo/lengths.json")) as Record<
+    "phone" | "computer",
+    Record<string, number[]>
+  >;
   for (const j of await listed(page)) {
     expect(j.parts, `the parts of ${j.id}`).toBeGreaterThanOrEqual(4);
     expect(j.parts, `the parts of ${j.id}`).toBeLessThanOrEqual(8);
@@ -234,7 +258,10 @@ test("a journey has four to eight parts, and the line is cut by how long they re
   }
 });
 
-test("the journeys play to their ends, and show everything the app has", async ({ browser, page }, info) => {
+test("the journeys play to their ends, and show everything the app has", async ({
+  browser,
+  page,
+}, info) => {
   test.setTimeout(1_200_000);
   // Everything moves on the phone; on the computer it is played as for somebody who wants less of that.
   const less = info.project.name === "chromium";
@@ -245,7 +272,7 @@ test("the journeys play to their ends, and show everything the app has", async (
   const lane = async (): Promise<void> => {
     for (let it = journeys.shift(); it !== undefined; it = journeys.shift()) {
       const context = await browser.newContext({
-        ...info.project.use,
+        ...(info.project.use as BrowserContextOptions),
         ...(less ? { reducedMotion: "reduce" as const } : {}),
       });
       const own = await context.newPage();
