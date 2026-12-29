@@ -26,7 +26,7 @@ export function startWorker(go: (path: string) => void, fresh: () => void): void
 const mine = (): string[] =>
   [...document.querySelectorAll<HTMLElement>("script[src], link[rel=stylesheet]")]
     .map((e) => new URL(e.getAttribute("src") ?? e.getAttribute("href") ?? "", location.href))
-    .filter((u) => u.origin === location.origin && u.pathname.startsWith("/assets/"))
+    .filter((u) => u.origin === location.origin && u.pathname.split("/")[1] === "assets")
     .map((u) => u.pathname);
 
 let looking = false;

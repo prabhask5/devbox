@@ -1387,7 +1387,7 @@ export class World implements Backend {
             phase,
             part: p,
             took: took.slice(0, phase),
-            usual: took.reduce((a, t) => a + t, 0),
+            usual: took.reduce((a, t) => a + t, 0) * 0.85,
             each: took,
             repos: plan.map((r) => {
               const v =

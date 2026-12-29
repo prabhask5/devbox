@@ -165,6 +165,7 @@ export class Devbox implements Backend {
     const link = /^\/link\/([\w-]+)$/.exec(location.pathname)?.[1];
     if (link !== undefined) {
       history.replaceState({}, "", "/");
+      dispatchEvent(new PopStateEvent("popstate")); // the page behind it is the first one
       try {
         const me = (await this.http.call("POST", `auth/link/${link}`)) as Me;
         flag.set(false);
@@ -344,6 +345,7 @@ export class Devbox implements Backend {
 
   /** Everything on the page is read again: after a start, and when too much was missed. */
   private everything(): void {
+    void this.fetch("power");
     if (this.gate) return;
     void this.fetch("power/log");
     void this.fetch("sessions");

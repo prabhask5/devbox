@@ -101,13 +101,26 @@ function useWake(wake: Wake): { began: number; part: number } {
     at.current = { phase: wake.phase, part: wake.part, t: now, began: now };
   else if (at.current.part !== wake.part) at.current = { ...at.current, part: wake.part, t: now };
   const each = Math.max(500, wake.each?.[wake.phase] ?? wake.usual / 5);
-  // It nears the end of its part and never reaches it by itself.
-  const gone = (now - at.current.t) / each;
+  // As steady as time, and past what it usually takes ever slower: it never ends a phase by itself.
+  const t = (now - at.current.t) / each;
+  const gone = t < 1 ? 0.92 * t : 0.92 + 0.07 * (1 - Math.exp(1 - t));
   const left = 1 - wake.part;
   return {
     began: at.current.began,
-    part: wake.phase >= 5 ? 0 : wake.part + left * 0.97 * (1 - Math.exp(-1.5 * gone)),
+    part: wake.phase >= 5 ? 0 : wake.part + left * gone,
   };
+}
+
+/** How far the whole wake is. Each phase counts by the time it usually takes, and a short one for a
+ * little: most of a wake is its memory, and the ring goes on all through it. */
+function farOf(wake: Wake, part: number): number {
+  const whole = PHASES.map((_, i) => wake.each?.[i] ?? wake.usual / 5);
+  const all = whole.reduce((a, t) => a + t, 0);
+  const share = whole.map((t) => Math.max(t, all * 0.06));
+  const sum = share.reduce((a, t) => a + t, 0);
+  return (
+    share.reduce((a, t, i) => a + (i < wake.phase ? t : i === wake.phase ? t * part : 0), 0) / sum
+  );
 }
 
 /** Power-up, by the real wake: a fin for each phase, and a belt of the repositories as they sync. */
@@ -130,7 +143,7 @@ export function PowerUp({
   if (runs) counted.current[wake.phase] = here;
   const tookOf = (i: number): number => wake.took[i] ?? counted.current[i] ?? 0;
   const ready = wake.phase >= 5;
-  const to = Math.min(1, (wake.phase + part) / 5);
+  const to = farOf(wake, part);
   const done = useGlide(to, wake.error === undefined ? Math.max(0, to - 0.06) : to);
   const all = PHASES.slice(0, Math.min(5, wake.phase + 1)).reduce(
     (a, _, i) => a + (i < wake.phase ? tookOf(i) : here),
@@ -140,7 +153,7 @@ export function PowerUp({
     return (
       <Stage
         segments={5}
-        done={Math.min(1, (wake.phase + wake.part) / 5)}
+        done={farOf(wake, wake.part)}
         look="bad"
         clip="fault"
         title="It did not wake"
@@ -186,7 +199,11 @@ export function PowerUp({
     >
       <p class="clock9" aria-hidden="true">
         <b>{secs(all)}</b>
-        {ready ? "" : ` of about ${String(usual)} s`}
+        {ready
+          ? ""
+          : all > wake.usual * 1.1
+            ? ", longer than usual"
+            : ` of about ${String(usual)} s`}
       </p>
       <div class="phs">
         {PHASES.map((p, i) => {
@@ -217,10 +234,7 @@ function Repos({ list, synced }: { list: RepoSync[]; synced: number }): JSX.Elem
   return (
     <div class="rps">
       <p>
-        <b>
-          {synced} of {list.length}
-        </b>{" "}
-        {plural(list.length, "repo")}
+        <b>{synced}</b> {plural(synced, "repo")}
       </p>
       <div>
         <ul

@@ -3,6 +3,7 @@ package site_test
 import (
 	"compress/gzip"
 	"encoding/json"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ var script = regexp.MustCompile(`src="(/assets/[^"]+\.js)"`)
 func TestThePageLoadsItsOwnFilesAndNothingElse(t *testing.T) {
 	index := ask("GET", "/sessions/any")
 	policy := index.Header().Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-src 'self'", "frame-ancestors 'self'"} {
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"} {
 		if !strings.Contains(policy, want) {
 			t.Errorf("the policy lacks %q: %s", want, policy)
 		}
@@ -134,6 +135,16 @@ func TestAllOfTheDemoIsUnderDemo(t *testing.T) {
 	if manifest := ask("GET", "/demo/manifest.webmanifest").Body.String(); strings.Contains(manifest, `: "/"`) || !strings.Contains(manifest, `"start_url": "/demo/"`) || !strings.Contains(manifest, `"/demo/icon-512.png"`) {
 		t.Errorf("%s", manifest)
 	}
+	// On a Home Screen the demo is an app of its own.
+	if page := ask("GET", "/demo").Body.String(); !strings.Contains(page, "<title>DevRex demo</title>") || !strings.Contains(page, `name="apple-mobile-web-app-title" content="DevRex demo"`) {
+		t.Errorf("the demo has the app's name: %s", page)
+	}
+	if manifest := ask("GET", "/demo/manifest.webmanifest").Body.String(); !strings.Contains(manifest, `"name": "DevRex demo"`) {
+		t.Errorf("%s", manifest)
+	}
+	if w := ask("GET", "/demo/sw.js"); w.Code != 200 || w.Header().Get("Service-Worker-Allowed") != "/demo" {
+		t.Errorf("the demo cannot be kept: %d %v", w.Code, w.Header())
+	}
 	// The scripts and styles name their files beside themselves, never from the root.
 	files, err := os.ReadDir("../../../internal/site/app.gen/assets")
 	if err != nil {
@@ -156,5 +167,21 @@ func TestAllOfTheDemoIsUnderDemo(t *testing.T) {
 	}
 	if page := ask("GET", "/demolition").Body.String(); strings.Contains(page, "/demo/assets/") {
 		t.Error("another page's files are the demo's")
+	}
+}
+
+// An iPhone shows a picture between the tap on the icon and the page, and only one of its own size.
+func TestTheLaunchPictureHasTheSizeAskedFor(t *testing.T) {
+	for _, base := range []string{"", "/demo"} {
+		w := ask("GET", base+"/launch/1206x2622.png")
+		is, err := png.DecodeConfig(w.Body)
+		if err != nil || w.Header().Get("Content-Type") != "image/png" || is.Width != 1206 || is.Height != 2622 {
+			t.Errorf("%s: %d %v %+v", base, w.Code, err, is)
+		}
+	}
+	for _, size := range []string{"0x0", "9000x9000", "x", "1206"} {
+		if w := ask("GET", "/launch/"+size+".png"); w.Code != 404 {
+			t.Errorf("%s: %d", size, w.Code)
+		}
 	}
 }

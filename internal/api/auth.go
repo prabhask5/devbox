@@ -193,7 +193,7 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, how string, key []b
 	httpx.SetCookie(w, cookieIn, secret, signedInFor)
 	a.Say("device", map[string]string{"id": id, "what": "added", "name": name})
 	if fresh {
-		a.Notify(Notice{Kind: NoticeSystem, Title: "New sign-in", Body: name + " signed in to DevRex. If that was not you, sign it out in Settings.", Path: "/settings", Tag: "device-" + id})
+		a.Notify(Notice{Kind: NoticeSystem, Title: "New sign-in", Body: name + " signed in to DevRex. If that was not you, sign it out in Settings.", Path: "/settings/devices", Tag: "device-" + id, knows: id})
 	}
 	return nil
 }

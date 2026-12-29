@@ -80,7 +80,7 @@ test("it opens for anybody, with its journeys, and lasts in this tab until Exit"
   await other.close();
   outside = []; // on the way there
   await slip(page).getByRole("button", { name: "Exit" }).click();
-  await expect(page).toHaveURL(`${DEV}/sessions`);
+  await expect(page).toHaveURL(`${DEV}/`);
   await expect(slip(page)).toHaveCount(0);
   outside = []; // that was the app
   wrong = []; // which nobody is signed in to

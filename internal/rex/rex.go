@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -480,6 +481,11 @@ func (c *Client) Front(ctx context.Context, t Terminal) (child, front *Program, 
 	err = c.block(ctx, t, "process", nil, &p)
 	if p.LastExit != nil {
 		exit = &p.LastExit.Code
+	}
+	for _, one := range []*Program{p.Child, p.Foreground} {
+		if one != nil {
+			one.Name = strings.TrimSuffix(one.Name, ".exe") // opencode's npm package names its Linux program so
+		}
 	}
 	return p.Child, p.Foreground, exit, err
 }

@@ -30,7 +30,7 @@ func TestNotificationsReachTheDevicesThatTakeThem(t *testing.T) {
 	p := w.browser(ios)
 	p.use(passkey)
 	eventually(t, "the news of the sign-in", func() bool { return len(w.services.Got(onMac)) == 1 })
-	if got := w.services.Got(onMac)[0]; !strings.HasPrefix(got, "New sign-in | iPhone signed in to DevRex.") || !strings.HasSuffix(got, " | /settings") {
+	if got := w.services.Got(onMac)[0]; !strings.HasPrefix(got, "New sign-in | iPhone signed in to DevRex.") || !strings.HasSuffix(got, " | /settings/devices") {
 		t.Errorf("a new sign-in: %s", got)
 	}
 	p.want(200, "PUT", "push", w.services.Device(onPhone, server))
@@ -107,7 +107,8 @@ func TestQuietHoursAndTogether(t *testing.T) {
 	if got := w.services.Got(onPhone)[1]; got != "3 notices from devbox | New sign-in\ndevbox is full\nthe update failed | /devbox" {
 		t.Errorf("after them: %s", got)
 	}
-	b.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "batch", "system": "off"}})
+	b.want(400, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "sometimes", "system": "off"}})
+	b.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "batched", "system": "off"}})
 	tell(api.NoticeSystem, "nothing", "/devbox")
 	tell(api.NoticeNeeds, "one", "/sessions/1")
 	w.clock.Advance(20 * time.Minute)

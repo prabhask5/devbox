@@ -462,20 +462,25 @@ export function Power({ editor }: { editor?: () => void }): JSX.Element | null {
   const { backend, phone } = useUi();
   const known = usePart((s) => s.seen > 0 || s.power.state !== "unknown");
   const [stay, keep] = useState(false);
-  const was = useRef(power.state);
+  const [was, saw] = useState(power.state);
   const wake = (): void => {
     void backend.act({ do: "wake" });
   };
-  // Ready stands for a moment, and then the app comes through it.
-  useEffect(() => {
-    const from = was.current;
-    was.current = power.state;
-    if (from !== "waking" || power.state !== "awake") return;
-    keep(true);
-    return later(1700 + 480, () => {
-      keep(false);
-    });
-  }, [power.state]);
+  // Ready stands for a moment, and then the app comes through it. Known while this is drawn: one
+  // frame without the screen would begin it anew.
+  if (was !== power.state) {
+    saw(power.state);
+    keep(was === "waking" && power.state === "awake");
+  }
+  useEffect(
+    () =>
+      stay
+        ? later(1700 + 480, () => {
+            keep(false);
+          })
+        : undefined,
+    [stay],
+  );
   const last = useRef(power.wake);
   if (power.wake !== undefined) last.current = power.wake;
   if (gate !== undefined) return <Gate at={gate} />;

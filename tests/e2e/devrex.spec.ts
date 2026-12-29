@@ -171,9 +171,15 @@ test("the app opens without a line, once it was open", async ({ page, context, b
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing needs you");
-  await expect(page.getByText(/offline/i).first()).toBeVisible();
+  await expect(page.locator(".app.off")).toBeVisible();
+  // What needs the server is gray, and says nothing that would be sent later.
+  await expect(page.getByRole("button", { name: "New session" }).first()).toHaveCSS(
+    "pointer-events",
+    "none",
+  );
   await context.setOffline(false);
-  await expect(page.getByText(/offline/i)).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByText("Back online.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".app.off")).toHaveCount(0);
 });
 
 test("the first passcode is chosen through the server's link, a passkey is offered once, and both open it", async ({
@@ -356,7 +362,7 @@ test("a token opens the API until it is stopped, and is shown once", async ({ pa
   await page.getByRole("button", { name: "Make a token" }).click();
   const shown = page.getByRole("button", { name: "Copy the token" });
   const token = ((await shown.textContent()) ?? "").trim();
-  expect(token).toMatch(/^dr_\w{30,}$/);
+  expect(token).toMatch(/^dr_[\w-]{30,}$/);
   const ask = async (): Promise<number> => {
     // Without the page's cookie.
     const r = await fetch(`${DEV}/api/v1/sessions`, {
@@ -367,11 +373,11 @@ test("a token opens the API until it is stopped, and is shown once", async ({ pa
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"; // the harness's certificate is its own
   expect(await ask()).toBe(200);
   await page.reload();
-  await expect(page.getByText("A script")).toBeVisible();
+  await expect(page.getByText("A script", { exact: true })).toBeVisible();
   await expect(page.getByText(token)).toHaveCount(0);
   await page.getByRole("button", { name: "Stop it" }).click();
   await page.getByRole("button", { name: "Stop it" }).last().click();
-  await expect(page.getByText("A script")).toHaveCount(0);
+  await expect(page.getByText("A script", { exact: true })).toHaveCount(0);
   expect(await ask()).toBe(401);
   expect(said).toEqual([]);
 });

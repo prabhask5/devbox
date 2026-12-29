@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 
 	"github.com/prabhask5/devbox/internal/devapi"
 )
@@ -90,6 +91,13 @@ func (a *API) setSettings(w http.ResponseWriter, r *http.Request, _ *visitor) {
 	devapi.Write(w, http.StatusOK, struct{}{})
 }
 
+// words are the ones a setting can be, where it is one of a few.
+var words = map[string]*regexp.Regexp{
+	"notify": regexp.MustCompile(`^(now|batched|off)$`),
+	"start":  regexp.MustCompile(`^(last|cc|cx|oc)$`),
+	"look":   regexp.MustCompile(`^(system|night|day)$`),
+}
+
 // fits says whether a value is of the same kind as the setting's own: an object with the same
 // fields, a list of words, a word.
 func fits(key string, value json.RawMessage) bool {
@@ -110,7 +118,7 @@ func fits(key string, value json.RawMessage) bool {
 					return false
 				}
 			default:
-				if s, ok := m[k].(string); !ok || len(s) > 200 {
+				if s, ok := m[k].(string); !ok || len(s) > 200 || !known(key, s) {
 					return false
 				}
 			}
@@ -129,6 +137,11 @@ func fits(key string, value json.RawMessage) bool {
 		return true
 	default:
 		s, ok := given.(string)
-		return ok && len(s) <= 40
+		return ok && known(key, s)
 	}
+}
+
+func known(key, word string) bool {
+	re := words[key]
+	return re == nil || re.MatchString(word)
 }

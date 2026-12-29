@@ -106,7 +106,11 @@ func TestAPlainTerminal(t *testing.T) {
 		defer h.mu.Unlock()
 		return slices.ContainsFunc(h.events, func(e devapi.Event) bool { return e.Kind == "typed" })
 	})
-	again.types("\x03exit\r")
+	// opencode's npm package names its Linux program so; nobody has to read it.
+	again.types("\x03cd " + t.TempDir() + " && cp $(command -v sleep) nap.exe && ./nap.exe 30\r")
+	h.until("a program's name", 10e9, func() bool { return h.session(id).Status == "Running nap" })
+	again.types("\x03")
+	again.types("exit\r")
 	select {
 	case <-again.ended:
 	case <-time.After(10 * time.Second):
