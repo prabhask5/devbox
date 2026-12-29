@@ -354,11 +354,12 @@ func (c *chat) again(items []devapi.Item) {
 	c.moved()
 }
 
-// sends notes a message that goes to the agent now.
+// sends notes a message that goes to the agent now: its transcript has it under an id of its own, and
+// it is still one message (took).
 func (c *chat) sends(id, text string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sent = append(c.sent, sent{id, squeeze(text)})
+	c.sent = append(c.sent, sent{id, squeeze(plainly(text))})
 	if len(c.sent) > 50 {
 		c.sent = c.sent[1:]
 	}

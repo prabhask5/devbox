@@ -22,7 +22,10 @@ import (
 // a session and without a sign-in. They are asked when devrexd starts, after a sign-in, and twice a
 // day; what they said is kept.
 
-const modelsFresh = 12 * time.Hour
+const (
+	modelsFresh = 12 * time.Hour
+	askAgain    = 5 * time.Second
+)
 
 // models are an agent's, as it said last.
 func (d *Daemon) models(kind string) []devapi.Model {
@@ -53,21 +56,24 @@ func (d *Daemon) offered(kind string, models []devapi.Model) {
 // askModels has every agent say what it has, one after the other, when that was long ago.
 func (d *Daemon) askModels(ctx context.Context) {
 	for {
+		again := time.Hour
 		for _, kind := range []string{devapi.Claude, devapi.Codex, devapi.OpenCode} {
 			var at int64
 			d.fact("models-at-"+kind, &at)
 			if d.now()-at < modelsFresh.Milliseconds() && len(d.models(kind)) > 0 {
 				continue
 			}
-			d.askModelsOf(ctx, kind)
+			if errors.Is(d.askModelsOf(ctx, kind), context.Canceled) {
+				again = askAgain // a session began, which goes before the question
+			}
 		}
-		if pause(ctx, time.Hour) != nil {
+		if pause(ctx, again) != nil {
 			return
 		}
 	}
 }
 
-func (d *Daemon) askModelsOf(ctx context.Context, kind string) {
+func (d *Daemon) askModelsOf(ctx context.Context, kind string) error {
 	ctx, done := context.WithTimeout(ctx, time.Minute)
 	defer done()
 	d.asking.Lock() // each is a program of some hundred megabytes: one at a time
@@ -79,10 +85,10 @@ func (d *Daemon) askModelsOf(ctx context.Context, kind string) {
 		if ctx.Err() == nil {
 			d.log.Info("an agent did not say which models it has", "agent", agentName(kind), "error", err)
 		}
-		return
+		return err
 	}
 	d.offered(kind, models)
-	_ = d.setFact("models-at-"+kind, d.now())
+	return d.setFact("models-at-"+kind, d.now())
 }
 
 // readUntil reads what a program prints until found says that it is what was waited for.
@@ -103,6 +109,12 @@ func readUntil(ctx context.Context, t *Talk, found func(line []byte) (bool, erro
 
 // claudeModels asks Claude Code as its own SDK does: it answers before it reaches any model.
 func (d *Daemon) claudeModels(ctx context.Context) ([]devapi.Model, error) {
+	d.claudeFile.Lock()
+	defer d.claudeFile.Unlock()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	d.claudeAsked.Store(&stop)
+	defer d.claudeAsked.Store(nil)
 	t, err := d.o.Run.Talk(ctx, Command{Dir: d.o.Home, Args: []string{"claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"}})
 	if err != nil {
 		return nil, err

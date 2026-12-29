@@ -74,7 +74,7 @@ func (c *claude) start(_ context.Context, p *plan, first message, resume bool) e
 	if k.Repo != "" {
 		trusted = append(trusted, filepath.Join(c.s.d.o.Code, k.Repo))
 	}
-	if err := trustClaude(c.s.d.o.Home, trusted); err != nil {
+	if err := c.s.d.trustClaude(trusted); err != nil {
 		c.s.d.log.Warn("Claude Code may ask whether it trusts the session's folder", "error", err)
 	}
 	p.Args = []string{"claude", "--dangerously-skip-permissions", "--settings", file}
@@ -146,14 +146,16 @@ func moveScript(from, to string) error {
 	return os.WriteFile(to, data, 0o600)
 }
 
-var trusting sync.Mutex
-
 // trustClaude answers beforehand what Claude Code asks of a folder it has not seen: the
-// session's copy is of a repository of the user's.
-func trustClaude(home string, dirs []string) error {
-	trusting.Lock()
-	defer trusting.Unlock()
-	path := filepath.Join(home, ".claude.json")
+// session's copy is of a repository of the user's. A Claude Code that is only asked for its models
+// ends first: it writes the same file as it starts, and could put back what it read before.
+func (d *Daemon) trustClaude(dirs []string) error {
+	if stop := d.claudeAsked.Load(); stop != nil {
+		(*stop)()
+	}
+	d.claudeFile.Lock()
+	defer d.claudeFile.Unlock()
+	path := filepath.Join(d.o.Home, ".claude.json")
 	all := map[string]json.RawMessage{}
 	data, err := os.ReadFile(path)
 	if err == nil {

@@ -394,6 +394,10 @@ func TestADocFromAnAgent(t *testing.T) {
 		}
 		h.send(id, "m2", `run devbox artifact edit speed-plan --old 'Make it fast.' --new 'Make it 120 fps.' && devbox artifact resolve speed-plan c1 --note 'Said how fast'`+"\nsay Changed it")
 		h.until("the change", 60e9, func() bool { return said(h.chat(id), "say", "Changed it") })
+		// The agent's own record has the message by now, and it is still one.
+		if c := h.chat(id); strings.Count(c.String(), `"How fast?"`) != 1 {
+			t.Errorf("the comment in the chat, later:\n%s", c)
+		}
 		d = h.artifact("speed-plan")
 		if !strings.Contains(d.Markdown, "Make it 120 fps.") || d.Blocks[2]["id"] != goal || len(d.Versions) != 2 || d.Versions[1].Note != "Edited Goal" || d.Notes[0].State != "done" || d.Notes[0].Answer != "Said how fast" {
 			t.Errorf("after the change: %+v", d)

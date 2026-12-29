@@ -2,7 +2,10 @@ package devrexd_test
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,10 +22,24 @@ func (h *harness) agent(kind string) devapi.Agent {
 
 // Every agent's models are known before its first session, by their versions.
 func TestTheModelsOfEveryAgentAreKnownBeforeASession(t *testing.T) {
-	if real {
-		t.Skip("what the real ones offer is not the tests' to say")
-	}
 	h := start(t)
+	if real {
+		// What they offer is theirs to say, but not that it has a name, a version and how hard it thinks.
+		for _, kind := range []string{devapi.Claude, devapi.Codex} {
+			var got []devapi.Model
+			h.until("the models of "+kind, time.Minute, func() bool { got = h.agent(kind).Models; return len(got) > 0 })
+			t.Logf("%s: %+v", kind, got)
+			if !slices.ContainsFunc(got, func(m devapi.Model) bool { return len(m.Efforts) > 1 }) || !slices.ContainsFunc(got, func(m devapi.Model) bool { return m.Default }) {
+				t.Errorf("%s: %+v", kind, got)
+			}
+			for _, m := range got {
+				if m.ID == "" || !strings.ContainsAny(m.Name, "0123456789") {
+					t.Errorf("%s: %+v", kind, m)
+				}
+			}
+		}
+		return
+	}
 	want := map[string][]devapi.Model{
 		devapi.Claude: {
 			{ID: "opus", Name: "Opus 5.6", About: "For complex work and everyday tasks", Efforts: []string{"Low", "Medium", "High", "Extra high", "Max"}, Default: true},
@@ -63,6 +80,30 @@ func (h *harness) signs(kind, step string) devapi.SigningIn {
 func (h *harness) says(kind, text string) {
 	h.t.Helper()
 	h.must(http.MethodPut, "agents/"+kind+"/in", map[string]string{"text": text}, nil)
+}
+
+// A Claude Code that is asked for its models writes ~/.claude.json too, as it was when it began: what
+// a new session needs there must not be lost, or it asks for the colours of its terminal first.
+func TestAQuestionForModelsTakesNothingFromASession(t *testing.T) {
+	if real {
+		t.Skip("only a stand-in is slow when it is asked to be")
+	}
+	h := start(t)
+	h.until("the first answers", 10*time.Second, func() bool { return len(h.agent(devapi.Claude).Models) > 0 })
+	h.close()
+	h.write("slow-offers", "")
+	h.write(".claude.json", "{}")
+	h.o.Now = func() time.Time { return time.Now().Add(13 * time.Hour) } // it is asked again
+	h.open()
+	h.until("the question", 10*time.Second, func() bool {
+		data, _ := os.ReadFile(filepath.Join(h.home, "slow-offers"))
+		return string(data) == "asked"
+	})
+	h.stands(h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "say hi"}), devapi.Idle)
+	time.Sleep(800 * time.Millisecond)
+	if data, _ := os.ReadFile(filepath.Join(h.home, ".claude.json")); !strings.Contains(string(data), "hasCompletedOnboarding") {
+		t.Fatalf("~/.claude.json: %s", data)
+	}
 }
 
 func TestSigningInToAnAgentNeedsNoTerminal(t *testing.T) {

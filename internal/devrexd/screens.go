@@ -303,6 +303,7 @@ func (d *Daemon) sendSpots(w http.ResponseWriter, r *http.Request) error {
 		return wrong("No comment waits to be sent.")
 	}
 	m := message{id: newID(), text: onScreens + "\n" + b.String() + "\n<devbox>\nLook at each picture, change what the comment asks, and take them again with `qa shots`.\n</devbox>"}
+	s.chat.sends(m.id, m.text)
 	s.chat.put(devapi.Item{ID: m.id, K: "you", Text: plainly(m.text)})
 	if err := s.bot.send(r.Context(), m); err != nil {
 		return err
