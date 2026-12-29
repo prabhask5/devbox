@@ -96,7 +96,9 @@ They are told to check their own work and never to ask you to: a test first, the
 
 ## iPhone apps
 
-Apple's iOS Simulator runs only on a Mac, so a session gets one of GitHub's to itself, for as long as the month's free minutes last (a private repository's count ten times). In the session, `mac` builds there and uses the app as a person would:
+Apple's iOS Simulator runs only on a Mac. **Your own** can be one for your agents: connect it once in your standards dashboard, under *Settings → Your Mac* ([what may be done there, and what never](https://github.com/prabhask5/standards/blob/main/docs/mac.md)). A session then has an iPhone on it in seconds, for web apps and for apps of the shared kit, with `standards machine run mymac -- iphone …`. DevRex has no part in it: nothing on your Mac reaches the devbox, and it works the same for sessions elsewhere.
+
+Without it, and for whatever is not on that Mac's list, a session gets one of GitHub's to itself, for as long as the month's free minutes last (a private repository's count ten times). In the session, `mac` builds there and uses the app as a person would:
 
 | | |
 |---|---|

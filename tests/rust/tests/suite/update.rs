@@ -307,7 +307,10 @@ fn with_gh_signed_in_the_build_attestations_are_verified() {
         Some("auth") => printed("Logged in to github.com\n"),
         // As gh does: who signed is the workflow that ran, not the repository that called it.
         Some("attestation")
-            if *answer.lock().unwrap() && command.args.iter().any(|a| a == "--signer-workflow") =>
+            if *answer.lock().unwrap()
+                && command.args.last().is_some_and(|signer| {
+                    signer == "prabhask5/standards/.github/workflows/standards.yml"
+                }) =>
         {
             printed("Verification succeeded!\n")
         }
@@ -318,29 +321,27 @@ fn with_gh_signed_in_the_build_attestations_are_verified() {
     assert!(
         report.done.contains(&"its build attestations verify (gh attestation verify)".to_owned())
     );
-    let checks: Vec<Vec<String>> =
-        ran(&system, "gh").into_iter().filter(|args| args[0] == "attestation").collect();
+    // Each program against who signs now, then against who signed before there were copies of standards.
+    let asked = || -> Vec<String> {
+        ran(&system, "gh")
+            .into_iter()
+            .filter(|args| args[0] == "attestation")
+            .map(|args| args[2..].join(" "))
+            .collect()
+    };
+    let expected = |program: &str, signer: &str| {
+        format!(
+            "/usr/local/lib/devbox/releases/v1.2.0/{program} --repo prabhask5/devbox --signer-workflow {signer}/.github/workflows/standards.yml"
+        )
+    };
+    let (own, before) = ("prabhask5/my-standards", "prabhask5/standards");
     assert_eq!(
-        checks,
+        asked(),
         [
-            [
-                "attestation",
-                "verify",
-                "/usr/local/lib/devbox/releases/v1.2.0/devbox",
-                "--repo",
-                "prabhask5/devbox",
-                "--signer-workflow",
-                "prabhask5/standards/.github/workflows/standards.yml"
-            ],
-            [
-                "attestation",
-                "verify",
-                "/usr/local/lib/devbox/releases/v1.2.0/devbox-gateway",
-                "--repo",
-                "prabhask5/devbox",
-                "--signer-workflow",
-                "prabhask5/standards/.github/workflows/standards.yml"
-            ]
+            expected("devbox", own),
+            expected("devbox", before),
+            expected("devbox-gateway", own),
+            expected("devbox-gateway", before)
         ]
     );
 
