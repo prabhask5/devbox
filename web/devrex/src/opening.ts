@@ -178,9 +178,11 @@ export function plays(over: () => void = () => undefined): () => void {
     removeEventListener("keydown", end, true);
     removeEventListener("resize", fit);
     cv.remove();
+    delete document.documentElement.dataset.opening;
     over();
   };
   document.body.append(cv);
+  document.documentElement.dataset.opening = "";
   fit();
   cv.addEventListener("pointerdown", (e) => {
     e.preventDefault();

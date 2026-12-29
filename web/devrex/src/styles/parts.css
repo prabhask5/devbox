@@ -2035,13 +2035,29 @@ html[data-keys] .ph .slips {
   height: 90%;
   aspect-ratio: 380/356;
 }
+/* From an iPhone's launch picture on, all that is seen until it has played is its green. */
+@media (display-mode: standalone) {
+  html:not([data-night]),
+  html:not([data-night]) body {
+    background: #8fe8cf;
+  }
+}
+html[data-opening],
+html[data-opening] body {
+  background: #8fe8cf;
+}
+/* over the demo's own things too; only a journey that shows it keeps its bar */
 .opening9 {
   position: fixed;
-  z-index: 60;
+  z-index: 101;
   inset: 0;
   width: 100%;
   height: var(--screen, 100%);
   cursor: pointer;
+}
+
+body:has(.demo-bar) .opening9 {
+  z-index: 60;
 }
 
 /* ---- an artifact on a phone: it goes on to the bottom of the screen, under what floats there */
