@@ -112,7 +112,7 @@ func (d *Daemon) signIn(w http.ResponseWriter, r *http.Request) error {
 			s.shows(devapi.SigningIn{Step: devapi.SignFailed, Text: sentenced(err)})
 		default:
 			s.shows(devapi.SigningIn{Step: devapi.SignDone})
-			d.askModelsOf(d.ctx, kind)
+			_ = d.askModelsOf(d.ctx, kind)
 		}
 	})
 	return ok(w, s.now())

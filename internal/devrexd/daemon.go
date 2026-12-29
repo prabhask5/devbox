@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -81,11 +82,14 @@ type Daemon struct {
 	sessions map[string]*session
 	writing  sync.Mutex // devrexd.json
 	early    []rex.Event
-	asking   sync.Mutex          // of agents for their models
-	signs    map[string]*signing // the sign-ins to agents under way, by the agent
-	trees    sync.Map            // a repository's directory: *sync.Mutex, for its branches and copies
-	order    []string
-	wg       sync.WaitGroup
+	asking   sync.Mutex // of agents for their models
+	// claudeFile is held by whoever has ~/.claude.json written; claudeAsked ends the Claude Code that is asked for its models.
+	claudeFile  sync.Mutex
+	claudeAsked atomic.Pointer[context.CancelFunc]
+	signs       map[string]*signing // the sign-ins to agents under way, by the agent
+	trees       sync.Map            // a repository's directory: *sync.Mutex, for its branches and copies
+	order       []string
+	wg          sync.WaitGroup
 
 	docker    *dockers
 	asks      askers

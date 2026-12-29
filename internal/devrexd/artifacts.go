@@ -753,6 +753,7 @@ func (s *artifacts) sendComments(w http.ResponseWriter, r *http.Request) error {
 			return refused("A terminal takes no comments.")
 		}
 		m := message{id: newID(), text: text}
+		o.chat.sends(m.id, m.text)
 		o.chat.put(devapi.Item{ID: m.id, K: "you", Text: plainly(text)})
 		if err := o.bot.send(r.Context(), m); err != nil {
 			return err

@@ -134,6 +134,14 @@ func offers() int {
 	if !strings.Contains(line, `"subtype":"initialize"`) {
 		return 2
 	}
+	// The real one has its own file in its hands meanwhile, and writes what it read of it.
+	home, _ := os.UserHomeDir()
+	if _, err := os.Stat(filepath.Join(home, "slow-offers")); err == nil {
+		had, _ := os.ReadFile(filepath.Join(home, ".claude.json"))
+		_ = os.WriteFile(filepath.Join(home, "slow-offers"), []byte("asked"), 0o600)
+		time.Sleep(700 * time.Millisecond)
+		_ = os.WriteFile(filepath.Join(home, ".claude.json"), append(had, []byte("{}")[min(len(had), 2):]...), 0o600)
+	}
 	efforts := []string{"low", "medium", "high", "xhigh", "max"}
 	one := func(value, resolved, name, about string, efforts []string) map[string]any {
 		return map[string]any{"value": value, "resolvedModel": resolved, "displayName": name, "description": about, "supportedEffortLevels": efforts}
