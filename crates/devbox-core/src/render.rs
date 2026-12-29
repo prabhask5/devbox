@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use crate::setup::ssh::{SshKeyChange, SshKeysReport, SshStatusReport};
 use crate::setup::{DoctorReport, DownReport, Outcome, Plan, StatusReport, UpReport};
 
 /// What a command returns: data that can be shown to people or to programs.
@@ -62,15 +61,12 @@ fn counted(plan: &Plan) -> String {
 #[must_use]
 pub fn outcome(report: &UpReport) -> String {
     let mut reach = format!(
-        "Your devbox\n\n  DevRex   https://{}\n  Editor   https://{}\n  SSH      {}\n",
-        report.dev_host, report.code_host, report.ssh_host
+        "Your devbox\n\n  DevRex   https://{}\n  Editor   https://{}\n",
+        report.dev_host, report.code_host
     );
     if !report.plan.repo_sync {
         reach.push_str("  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
     }
-    reach.push_str(
-        "\n  A computer   in DevRex, Settings, Your Mac: one block to paste, and `ssh devbox` works there\n",
-    );
     match report.outcome {
         Outcome::Planned => String::new(),
         Outcome::Unchanged => format!("\n{reach}"),
@@ -111,31 +107,6 @@ pub fn retyped(text: &str, program: &str) -> String {
     }
     out.push_str(rest);
     out
-}
-
-/// `up`'s report as devbox shows it to its owner: what the user does elsewhere (the router) as
-/// numbered steps ([`crate::talk::Steps`]) in place of the plan's lines that say it. An embedder
-/// gets [`human`], whose lines it reads (moi puts its own step in place of the router's line).
-#[must_use]
-pub fn up_steps(report: &UpReport) -> String {
-    let mut out = String::new();
-    for step in &report.plan.steps {
-        let _ = writeln!(out, "{:>2}. {}", step.number, step.title);
-        let mut block = step.owner.as_ref();
-        for line in &step.lines {
-            let theirs = step.owner.is_some() && crate::router::is_router_line(line);
-            if !theirs {
-                let _ = writeln!(out, "    {line}");
-            } else if let Some(steps) = block.take() {
-                // the steps stand where the first of their lines stood
-                let text = steps.render(crate::talk::width().saturating_sub(4));
-                for line in text.trim_matches('\n').lines() {
-                    let _ = writeln!(out, "{}", format!("    {line}").trim_end());
-                }
-            }
-        }
-    }
-    format!("{}{out}{}{}", noticed(&report.notices), counted(&report.plan), outcome(report))
 }
 
 impl Report for UpReport {
@@ -179,30 +150,6 @@ impl Report for StatusReport {
 impl Report for DoctorReport {
     fn human(&self) -> String {
         crate::setup::render_doctor(&self.0)
-    }
-}
-
-impl Report for SshKeysReport {
-    fn human(&self) -> String {
-        crate::setup::ssh::render_keys(self)
-    }
-}
-
-impl Report for SshKeyChange {
-    fn human(&self) -> String {
-        crate::setup::ssh::render_change(self)
-    }
-}
-
-impl Report for SshStatusReport {
-    fn human(&self) -> String {
-        crate::setup::ssh::render_status(self)
-    }
-}
-
-impl Report for crate::setup::ssh::UnbanReport {
-    fn human(&self) -> String {
-        crate::setup::ssh::render_unban(self, "devbox")
     }
 }
 

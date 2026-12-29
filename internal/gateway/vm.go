@@ -74,8 +74,8 @@ func vmWake(now time.Time) string {
 	return vmDevbox + " wake --json --now " + strconv.FormatInt(now.Unix(), 10)
 }
 
-// errNoVMSSH is returned when the gateway has no SSH keys to log in to the VM with.
-var errNoVMSSH = errors.New("the gateway's SSH keys are not available")
+// errNoVMSSH is returned when the gateway has no SSH key to log in to the VM with.
+var errNoVMSSH = errors.New("the gateway's SSH key is not available")
 
 // vmError is a command in the VM that ran and failed.
 type vmError struct {
@@ -103,11 +103,11 @@ func (g *Gateway) runInVM(ctx context.Context, command string, line func([]byte)
 
 // runInVMWith is runInVM with stdin as the command's input.
 func (g *Gateway) runInVMWith(ctx context.Context, command string, stdin io.Reader, line func([]byte)) error {
-	sshd := g.sshd.Load()
-	if sshd == nil {
+	link := g.link.Load()
+	if link == nil {
 		return errNoVMSSH
 	}
-	conn, channels, requests, err := sshd.dialVM(ctx)
+	conn, channels, requests, err := link.dial(ctx)
 	if err != nil {
 		return err
 	}

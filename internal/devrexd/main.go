@@ -62,10 +62,8 @@ func Main(version string, args []string) int {
 		if len(args) == 3 {
 			return Check(args[1], args[2])
 		}
-	case "mac":
-		return macCLI()
 	}
-	fmt.Fprintln(os.Stderr, "usage: devrexd [session | hook | relay | mcp | doc | ask | show | schedule | machine | mac | check]")
+	fmt.Fprintln(os.Stderr, "usage: devrexd [session | hook | relay | mcp | doc | ask | show | schedule | machine | check]")
 	return 2
 }
 

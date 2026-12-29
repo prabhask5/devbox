@@ -241,7 +241,7 @@ export const CATALOG = [
     group: "A session",
     kind: "Live",
     title: "A machine of its own",
-    note: "What is too big for devbox runs on a machine from GitHub, or on your Mac. Each step says where it ran, and the side column shows the machine.",
+    note: "What is too big for devbox runs on a machine from GitHub, Linux or a Mac. Each step says where it ran, and the side column shows the machine.",
     timing: ["badge with each step"],
   },
   {
@@ -633,7 +633,7 @@ export const CATALOG = [
     group: "Settings",
     kind: "Transition",
     title: "Every section",
-    note: "Notifications, agents, connections, your Mac, repositories, devices, devbox, terminal keys and the demo.",
+    note: "Notifications, agents, connections, repositories, devices, devbox, terminal keys and the demo.",
     timing: ["cross-fade 300 ms"],
   },
   {

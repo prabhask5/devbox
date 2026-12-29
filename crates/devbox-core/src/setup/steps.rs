@@ -186,10 +186,7 @@ fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
             })
         })
     };
-    for (port, flag) in [
-        (port_of(c.options.ssh_port, "ssh_listen", 2222), "--ssh-port"),
-        (port_of(c.options.http_port, "listen", 8080), "--http-port"),
-    ] {
+    for (port, flag) in [(port_of(c.options.http_port, "listen", 8080), "--http-port")] {
         let Some(port) = port else { continue };
         problems.extend(taken(c, &[port]).into_iter().map(|taken| {
             format!("{taken}: the gateway listens there. Stop what listens, or give the gateway another port: `devbox up {flag} {}` (any free port works).", port + 1)
@@ -621,7 +618,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     };
     let Some(domain) = c.options.domain.clone().or_else(|| was(&["domain"])) else {
         return fail(
-            "which domain? Pass --domain example.com: DevRex will be at dev.example.com, the editor at code.example.com and SSH at devbox.example.com.",
+            "which domain? Pass --domain example.com: DevRex will be at dev.example.com and the editor at code.example.com.",
         );
     };
     let same_domain = was(&["domain"]).as_deref() == Some(domain.as_str());
@@ -664,15 +661,8 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     };
     settings["domain"] = json!(domain);
     settings["instance"] = json!(instance);
-    let ssh_host = c
-        .options
-        .ssh_host
-        .clone()
-        .or_else(|| was(&["hosts", "ssh"]).filter(|_| same_domain))
-        .unwrap_or_else(|| format!("devbox.{domain}"));
     settings["hosts"] = json!({
         "code": host_name(&c.options.code_host, "code"),
-        "ssh": ssh_host,
     });
     // Recorded when the VM was last asked for it; the gateway connects to no other.
     if let Some(key) = host.remembered["ssh"]["host_key"].as_str() {
@@ -680,9 +670,6 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     }
     settings["vm"]["address"] = json!(address);
     sleep_settings(c, &mut settings);
-    if let Some(port) = c.options.ssh_port {
-        settings["gateway"]["ssh_listen"] = json!(format!(":{port}"));
-    }
     if let Some(port) = c.options.http_port {
         settings["gateway"]["listen"] = json!(format!(":{port}"));
     }
@@ -703,7 +690,6 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
         instance,
         devrex: devrex(c, &domain, same_domain, &code_host)?,
         code_host,
-        ssh_host: resolved["hosts"]["ssh"].as_str().unwrap_or_default().to_owned(),
         address,
         ports: [port("code_port"), port("ssh_port")],
         user,
@@ -740,10 +726,11 @@ fn devrex(
         host,
         code: code_host.to_owned(),
         home: c.options.home.clone().or(was.map(|was| was.home)).unwrap_or_default(),
+        command: command(c).filter(|command| command != "devbox"),
     })
 }
 
-/// A server that ran devbox 1 has its editor and its computers on their addresses already: nothing
+/// A server that ran devbox 1 has its editor on its address already: nothing
 /// is changed there before DevRex's own address leads here too, so that the daily update, which
 /// asks nobody, leaves devbox 1 running until it does.
 fn reachable(c: &Context, host: &Host, desired: &Desired) -> Result<(), SetupError> {
@@ -808,36 +795,6 @@ fn check_space(c: &Context, pool: &str, state: &str) -> Result<(), SetupError> {
     Ok(())
 }
 
-/// The SSH public keys the new VM's user gets.
-fn ssh_keys(c: &Context) -> Result<Vec<String>, SetupError> {
-    let path = if let Some(path) = &c.options.ssh_keys {
-        path.clone()
-    } else {
-        let invoking = c.system.env("SUDO_USER").filter(|user| !user.is_empty() && user != "root");
-        let home = match invoking {
-            Some(user) => {
-                let lookup = format!("getent passwd {user} | cut -d: -f6");
-                run(c.system, "sh", &["-c", &lookup])
-                    .filter(|home| !home.is_empty())
-                    .unwrap_or_else(|| format!("/home/{user}"))
-            }
-            None => c.system.env("HOME").unwrap_or_else(|| "/root".to_owned()),
-        };
-        Path::new(&home).join(".ssh/authorized_keys")
-    };
-    let text = read(c.system, &path).unwrap_or_default();
-    let keys: Vec<String> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_owned)
-        .collect();
-    if keys.is_empty() && c.options.ssh_keys.is_some() {
-        return fail(format!("{} has no SSH public keys in it.", path.display()));
-    }
-    Ok(keys)
-}
-
 /// A new instance, as devbox wants it.
 fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<(), SetupError> {
     let name = &desired.instance;
@@ -877,11 +834,7 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
             "the image remote {remote} is not known to devbox: use images: and the image's alias, like images:ubuntu/26.04/cloud."
         ));
     }
-    let keys = ssh_keys(c)?;
-    let key_lines: Vec<String> = keys.iter().map(|key| format!("      - {key}")).collect();
-    let cloud_init = CLOUD_INIT
-        .replace("{{user}}", &desired.user)
-        .replace("{{ssh_keys}}", &key_lines.join("\n"));
+    let cloud_init = CLOUD_INIT.replace("{{user}}", &desired.user);
     let (mut root, mut nic) = (root.clone(), nic.clone());
     root.insert("size".to_owned(), disk.clone());
     root.insert("size.state".to_owned(), reserved);
@@ -902,10 +855,8 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
     });
     step.act(
         format!(
-            "+ create {name}: {image}, {cpu} CPU, {memory} memory, {disk} disk, {} on {bridge}, memory saved on sleep ({state} of disk), not started with the server, user {} with {} SSH key(s)",
-            desired.address,
-            desired.user,
-            keys.len()
+            "+ create {name}: {image}, {cpu} CPU, {memory} memory, {disk} disk, {} on {bridge}, memory saved on sleep ({state} of disk), not started with the server, user {}",
+            desired.address, desired.user,
         ),
         Action::Create(definition),
     );
@@ -1542,58 +1493,6 @@ pub(crate) fn key_of(line: &str) -> String {
     line.split_whitespace().take(2).collect::<Vec<_>>().join(" ")
 }
 
-/// The name a key of the user's own is let in under: its comment in the file it came from
-/// (`ada@laptop`), which is how its user knows it; without one, where it came from and the end of
-/// the key, so that two such keys have two names.
-fn seeded_name(line: &str) -> String {
-    let mut words = line.split_whitespace();
-    let blob = words.nth(1).unwrap_or_default();
-    let comment = words.collect::<Vec<_>>().join(" ");
-    // " paired " is how a line's date is found: a comment never carries it.
-    let comment = comment.replace(" paired ", " ");
-    if comment.is_empty() {
-        let end: String =
-            blob.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
-        return format!("from ~/.ssh/authorized_keys: …{end}");
-    }
-    comment
-}
-
-/// The user's own keys, let in through the gateway's SSH server the first time: the ones the
-/// VM's user gets (`--ssh-keys`, or the invoking user's). Later, keys are paired and removed
-/// with `devbox ssh keys`, and `up` does not bring a removed one back.
-fn seed(c: &Context, host: &Host, step: &mut Step) {
-    let path = c.paths.authorized_keys();
-    if host.remembered["ssh"]["seeded"] == json!(true) {
-        return;
-    }
-    let present = read(c.system, &path).unwrap_or_default();
-    let has = |key: &str| {
-        present
-            .lines()
-            .any(|line| line.split_whitespace().take(2).collect::<Vec<_>>().join(" ") == key)
-    };
-    let today = crate::time::date(super::now(c.system), 0);
-    let lines: Vec<String> = ssh_keys(c)
-        .unwrap_or_default()
-        .iter()
-        .map(|line| (key_of(line), seeded_name(line)))
-        .filter(|(key, _)| key.contains(' ') && !has(key))
-        .map(|(key, name)| format!("{key} {name} paired {today}"))
-        .collect();
-    if lines.is_empty() {
-        return;
-    }
-    step.act(
-        format!(
-            "+ let {} SSH key(s) of yours in through the gateway ({})",
-            lines.len(),
-            path.display()
-        ),
-        Action::Seed(lines),
-    );
-}
-
 /// Plans writing one file, when it is not already what it should be. Returns whether it is.
 fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, what: &str) -> bool {
     let existing = read(c.system, path);
@@ -1677,10 +1576,7 @@ pub(crate) fn differences(old: &str, new: &str) -> (String, String) {
 /// recorded before. The daily update and `devbox up` on a host moi set up keep it: the host is
 /// still the embedder's.
 fn command(c: &Context) -> Option<String> {
-    c.options.command.clone().or_else(|| {
-        let file: Value = serde_json::from_str(&read(c.system, &c.paths.ssh_host_file())?).ok()?;
-        file["command"].as_str().map(str::to_owned)
-    })
+    c.options.command.clone().or_else(|| files::command(c.system, c.paths))
 }
 
 /// The program that embeds devbox on this host (`moi`), from [`command`]; `None` for devbox.
@@ -1757,8 +1653,7 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupErr
     Ok(step)
 }
 
-/// The firewall lets in the gateway's SSH port from anywhere and its HTTP port from Traefik's
-/// network. The manager says whether that is so already; putting it in force is its work too.
+/// The firewall lets in the gateway's HTTP port from Traefik's network. The manager says whether that is so already; putting it in force is its work too.
 fn firewall(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupError> {
     let mut step = Step::new(10, "Firewall");
     let rule = desired.rule.clone();
@@ -1774,10 +1669,9 @@ fn firewall(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupEr
     Ok(step)
 }
 
-/// The gateway's own user, and its SSH keys: the VM is told to let the gateway's key in
-/// before the gateway first runs.
+/// The gateway's own user, and its SSH key: the VM is told to let the key in before the gateway first runs.
 fn gateway_user(c: &Context, host: &Host) -> Step {
-    let mut step = Step::new(2, "Gateway user and keys");
+    let mut step = Step::new(2, "Gateway user and key");
     if host.gateway.is_some() {
         step.say(format!("up to date: the user {GATEWAY_USER}"));
     } else {
@@ -1796,18 +1690,15 @@ fn gateway_user(c: &Context, host: &Host) -> Step {
             ])),
         );
     }
-    let dir = c.paths.gateway_ssh();
-    for (file, comment, what) in [
-        ("host_ed25519_key", "devbox-gateway host key", "host key, which your computers pin"),
-        ("upstream_ed25519_key", "devbox-gateway", "own key, which lets it log in to the devbox"),
-    ] {
-        let path = dir.join(file);
-        if !c.system.exists(&path) {
-            step.act(
-                format!("+ make the gateway's {what} ({})", path.display()),
-                Action::Keygen { path, comment: comment.to_owned() },
-            );
-        }
+    let path = c.paths.gateway_ssh().join("upstream_ed25519_key");
+    if !c.system.exists(&path) {
+        step.act(
+            format!(
+                "+ make the gateway's own key, which lets it log in to the devbox ({})",
+                path.display()
+            ),
+            Action::Keygen { path, comment: "devbox-gateway".to_owned() },
+        );
     }
     step
 }
@@ -1918,61 +1809,11 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
     step
 }
 
-/// What devbox cannot do itself: DNS, what stands in front of DevRex, and the router. `devbox
-/// doctor` checks each from outside.
+/// What devbox cannot do itself: DNS, and what stands in front of DevRex. `devbox doctor` checks
+/// each from outside.
 fn outside(c: &Context, desired: &Desired) -> Step {
-    let system = c.system;
     let mut step = Step::new(11, "From the internet");
     web(c, desired, &mut step);
-    let port = desired.config["gateway"]["ssh_listen"]
-        .as_str()
-        .and_then(|listen| listen.rsplit_once(':').map(|(_, port)| port.to_owned()));
-    let Some(port) = port else {
-        step.say("SSH is turned off on this server: nothing to forward. `devbox up --ssh-port 2222` turns it on");
-        return step;
-    };
-    let lan = super::inspect::lan_address(system);
-    let public = super::inspect::public_address(system);
-    // What was seen working is not left to anyone: once a connection from the
-    // internet reached the gateway, the router's part is done.
-    let reached = super::inspect::gateway_status(system, &desired.config)
-        .as_ref()
-        .and_then(crate::router::reached);
-    if let Some(at) = reached {
-        let zone = crate::zone::Zone::load(system);
-        let now = system
-            .now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
-        step.say(format!(
-            "ok, seen at {}: a connection from the internet reached the gateway's SSH, so the router forwards port 22 to it",
-            zone.near(at / 1000, now)
-        ));
-        step.say(match (embedder(c), command(c)) {
-            (Some(by), Some(command)) => format!(
-                "{by}'s: the DNS record of {}, which `{command} up` sets and {by} keeps current",
-                desired.ssh_host
-            ),
-            _ => format!("ok: {} leads here, as that connection shows", desired.ssh_host),
-        });
-        return step;
-    }
-    step.say(format!("left to you: {}", crate::router::reserve(lan.as_deref())));
-    step.say(format!("left to you: {}", crate::router::forward(lan.as_deref(), &port)));
-    // Under a program that embeds devbox (moi), the record is that program's to keep.
-    step.say(match (embedder(c), command(c)) {
-        (Some(by), Some(command)) => format!(
-            "{by}'s: the DNS record of {}, which `{command} up` sets and {by} keeps current",
-            desired.ssh_host
-        ),
-        _ => format!(
-            "left to you: {}",
-            super::inspect::record_words(&desired.ssh_host, public.as_deref())
-        ),
-    });
-    step.say(crate::router::shared_address(public.as_deref()));
-    step.owner = Some(crate::router::steps(lan.as_deref(), &port, public.as_deref()));
-    step.say("the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
     step
 }
 
@@ -2069,7 +1910,6 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let devrex = desired.devrex.text();
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     let gateway = files::gateway_config(&desired.config);
-    let ssh_host = files::ssh_host(&desired.config, command(c).as_deref());
     // The VM's host key is asked for while the plan is applied, and both files record it: they are
     // written then even when nothing else in them changes.
     let records_host_key =
@@ -2077,12 +1917,11 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     for (path, content, what) in [
         (c.paths.config(), &content, what.as_str()),
         (c.paths.gateway_config(), &gateway, "what the gateway reads of it"),
-        (c.paths.ssh_host_file(), &ssh_host, "the SSH host's name, for the gateway's SSH server"),
         (c.paths.devrex(), &devrex, "where DevRex and the editor are"),
     ] {
-        // The two JSON files hold no host key: they are written only when what they say changes,
-        // never in a run with nothing to change.
-        let holds_host_key = path != c.paths.ssh_host_file() && path != c.paths.devrex();
+        // The JSON file holds no host key: it is written only when what it says changes, never in a
+        // run with nothing to change.
+        let holds_host_key = path != c.paths.devrex();
         if records_host_key
             && holds_host_key
             && read(c.system, &path).as_deref() == Some(content.as_str())
@@ -2102,7 +1941,6 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
             write_if_changed(c, &mut config, &path, content, what);
         }
     }
-    seed(c, &host, &mut config);
     let earlier = earlier::step(c, &host.remembered);
     let service = gateway_service(c, &host, &desired, &gateway);
     let routing = routing(c, &host, &desired)?;
@@ -2141,20 +1979,4 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     }
     let first = host.existing.is_none();
     Ok(Plan { steps, desired, repo_sync, first })
-}
-
-#[cfg(test)]
-mod seeded_tests {
-    use super::seeded_name;
-
-    #[test]
-    fn a_key_let_in_at_setup_is_named_by_its_comment_or_by_where_it_came_from() {
-        assert_eq!(seeded_name("ssh-ed25519 FAKEkeyFAKEkeyFAKEkey ada@laptop"), "ada@laptop");
-        assert_eq!(seeded_name("ssh-ed25519 FAKEkey Ada's  MacBook Pro"), "Ada's MacBook Pro");
-        assert_eq!(
-            seeded_name("ssh-ed25519 FAKEkeyFAKEkeyFAKEkey"),
-            "from ~/.ssh/authorized_keys: …yFAKEkey"
-        );
-        assert_eq!(seeded_name("ssh-rsa FAKE one paired 2026-01-01"), "one 2026-01-01");
-    }
 }

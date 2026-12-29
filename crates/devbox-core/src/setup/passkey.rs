@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Paths, SetupError, existing_config, fail, inspect, read, secret, ssh};
+use super::{Paths, SetupError, existing_config, fail, inspect, read, secret};
 use crate::sha256;
 use crate::system::{Command, System};
 
@@ -32,6 +32,10 @@ pub struct DevRex {
     /// The same two under names of the house, on a server whose embedder gives it some.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub home: Vec<HomeAddress>,
+    /// How the user types devbox's commands under a program that embeds it (`moi devbox`), for the
+    /// runs nobody types; absent: `devbox`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 /// DevRex's address and the editor's under a name of the house (`dev.home`, `code.home`), where a
@@ -110,7 +114,7 @@ pub fn link(system: &dyn System, paths: &Paths) -> Result<PasskeyLink, SetupErro
     let key = secret(system)?;
     let until = (super::now(system) + HOLDS_SECS).saturating_mul(1000);
     let file = serde_json::json!({"v": 1, "hash": sha256::hex(key.as_bytes()), "until": until});
-    ssh::write_for_gateway(system, &paths.passkey(), &format!("{file}\n"))?;
+    super::write_for_gateway(system, &paths.passkey(), &format!("{file}\n"))?;
     Ok(PasskeyLink { v: 1, url: format!("https://{}/link/{key}", place.host), until, key })
 }
 

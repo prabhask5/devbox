@@ -25,7 +25,7 @@ const machineHelp = `usage:
                        output and exit code come back; what it changes there comes with
                        ` + "`standards machine get`" + `
   devbox machine start [--on github|mac] [-- <command…>]       has the machine there before it is needed;
-                       ends with 4 when the command is to run here, or on the user's own Mac
+                       ends with 4 when the command is to run here
   devbox machine where [--on …] -- <command…>                  says where a command goes, and why
 qa run and qa start use it.
 `
@@ -33,7 +33,7 @@ qa run and qa start use it.
 const (
 	// noMachine is the exit code when there is none to be had, as standards has it.
 	noMachine = 3
-	// notThere is `start`'s when the command is to run here, or on the user's own Mac.
+	// notThere is `start`'s when the command is to run here.
 	notThere = 4
 )
 
@@ -113,16 +113,13 @@ func machineCLI(args []string) int {
 		return runHere(want.Shell, id, at.Heavy)
 	}
 	fmt.Fprintf(os.Stderr, "qa: on %s: %s\n", at.On, at.Why)
-	switch got := hire(id, waitsFor{On: at.On, Shell: want.Shell, Forced: want.On != ""}); {
-	case got == hiredOne:
+	switch got := hire(id, waitsFor{On: at.On, Shell: want.Shell, Forced: want.On != ""}); got {
+	case hiredOne:
 		return runThere(at.On, want.Shell)
-	case got == hiredHere && at.On == onMac:
-		fmt.Fprintln(os.Stderr, "qa: on mac: your user's own is connected")
-		return complain(syscall.Exec("/usr/bin/env", []string{"env", "mac", "run", "bash", "-c", want.Shell}, os.Environ())) //nolint:gosec // what was asked for
-	case got == hiredHere:
+	case hiredHere:
 		fmt.Fprintln(os.Stderr, "qa: on devbox: your user said so")
 		return runHere(want.Shell, id, true)
-	case got == hiredNone:
+	case hiredNone:
 		return noMachine
 	default:
 		return 127 - int(got)
@@ -135,7 +132,7 @@ type hiring int
 const (
 	hiredOne hiring = iota
 	hiredNone
-	hiredHere // devbox, or for a Mac the user's own, is where it goes
+	hiredHere // devbox is where it goes
 )
 
 // hire has the checkout's machine there. In a session it is waited for until there is one, or until
@@ -228,10 +225,7 @@ func heldFor(session string, w waitsFor) waitEnd {
 
 // tell says what became of a wait, to the agent.
 func (e waitEnd) tell(w waitsFor) hiring {
-	switch e.Do {
-	case waitHere:
-		return hiredHere
-	case waitOwn:
+	if e.Do == waitHere {
 		return hiredHere
 	}
 	fmt.Fprintf(os.Stderr, "qa: not run: %s. Go on without it: CI runs what it runs. Say in the pull request that this was not run: %s\n", cmp.Or(e.Say, "nothing waits for a machine any more"), short(w.Shell, 200))

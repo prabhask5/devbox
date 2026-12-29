@@ -318,8 +318,6 @@ const settings = (): Settings => ({
     { id: "linear", name: "Linear", state: "in" },
     { id: "sentry", name: "Sentry", state: "out" },
   ],
-  mac: { name: "MacBook Pro", connected: true, about: "macOS 26, Xcode 26.6", agents: true },
-  computers: [{ id: "k1", name: "MacBook Pro", seen: START - 4 * M - 5 * S }],
   devices: [
     { id: "d1", name: "MacBook Pro", how: "Passkey", here: true, seen: START },
     { id: "d2", name: "iPhone", how: "Passkey, web app", here: false, seen: START - H },
@@ -929,10 +927,6 @@ export class World implements Backend {
         break;
       }
       case "set":
-        if (a.key === "connect")
-          return Promise.resolve({
-            id: "bash <(curl -fsS https://dev.example.com/api/v1/connect/FAKE4M2)",
-          });
         if (a.key === "sync")
           return new Promise((done) => {
             setTimeout(() => {

@@ -15,7 +15,7 @@ mod shape;
 
 use shape::{
     ABSPATH, BRANCH, DURATION, DURATION_OR_ZERO, Default as D, Field, HOSTNAME, IPV4, KIT_SOURCE,
-    Kind, LISTEN, LISTEN_OPTIONAL, NAME, NONEMPTY, PORT, Problem, RELPATH, TOOL, URL,
+    Kind, LISTEN, NAME, NONEMPTY, PORT, Problem, RELPATH, TOOL, URL,
 };
 
 /// The version of the host config and the dotfiles manifest this build reads.
@@ -100,9 +100,6 @@ pub struct Hosts {
     /// Editor hostname. Default: `code.<domain>`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
-    /// SSH hostname. Default: `devbox.<domain>`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ssh: Option<String>,
 }
 
 /// How the gateway reaches the VM.
@@ -153,8 +150,6 @@ pub enum SleepMode {
 pub struct Gateway {
     /// HTTP listen address.
     pub listen: String,
-    /// SSH listen address; empty turns SSH off.
-    pub ssh_listen: String,
     /// How long a wake waits for the repo sync before going on without it.
     pub sync_wait: String,
 }
@@ -234,8 +229,6 @@ pub struct GatewayConfig {
     pub vm: Vm,
     /// The HTTP listener, which Traefik reaches and the internet does not.
     pub http: GatewayHttp,
-    /// The SSH listener, which faces the internet.
-    pub ssh: GatewaySsh,
     /// When the VM is put to sleep.
     pub sleep: Sleep,
     /// How a wake goes.
@@ -249,18 +242,9 @@ pub struct GatewayConfig {
 pub struct GatewayHttp {
     /// Listen address.
     pub listen: String,
-    /// The editor's public host name, shown in an SSH terminal during a wake.
+    /// The editor's public host name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-}
-
-/// The gateway's SSH listener.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct GatewaySsh {
-    /// Listen address; empty turns SSH off.
-    pub listen: String,
-    /// How long a connection waits for a wake.
-    pub wake_timeout: String,
 }
 
 /// How a wake goes.
@@ -572,14 +556,7 @@ const HOST: Kind = Kind::Table(&[
     VERSION_FIELD,
     Field::or("instance", string(&NAME), D::Str("devbox")),
     Field::required("domain", string(&HOSTNAME)),
-    Field::or(
-        "hosts",
-        Kind::Table(&[
-            Field::optional("code", string(&HOSTNAME)),
-            Field::optional("ssh", string(&HOSTNAME)),
-        ]),
-        D::Table,
-    ),
+    Field::or("hosts", Kind::Table(&[Field::optional("code", string(&HOSTNAME))]), D::Table),
     Field::required(
         "vm",
         Kind::Table(&[
@@ -608,7 +585,6 @@ const HOST: Kind = Kind::Table(&[
         "gateway",
         Kind::Table(&[
             Field::or("listen", string(&LISTEN), D::Str("127.0.0.1:8080")),
-            Field::or("ssh_listen", string(&LISTEN_OPTIONAL), D::Str(":2222")),
             Field::or("sync_wait", string(&DURATION), D::Str("90s")),
         ]),
         D::Table,
@@ -666,14 +642,6 @@ const GATEWAY: Kind = Kind::Table(&[
         Kind::Table(&[
             Field::or("listen", string(&LISTEN), D::Str("127.0.0.1:8080")),
             Field::optional("host", string(&HOSTNAME)),
-        ]),
-        D::Table,
-    ),
-    Field::or(
-        "ssh",
-        Kind::Table(&[
-            Field::or("listen", string(&LISTEN_OPTIONAL), D::Str(":2222")),
-            Field::or("wake_timeout", string(&DURATION), D::Str("180s")),
         ]),
         D::Table,
     ),
@@ -847,15 +815,7 @@ pub fn host(name: &str, text: &str) -> Result<Parsed<HostConfig>, ConfigError> {
             }];
         }
         let Some(Value::Object(hosts)) = file.get_mut("hosts") else { return Vec::new() };
-        for (app, label) in [("code", "code"), ("ssh", "devbox")] {
-            hosts.entry(app).or_insert_with(|| Value::String(format!("{label}.{domain}")));
-        }
-        if hosts.get("ssh") == hosts.get("code") {
-            return vec![Problem {
-                path: "hosts.ssh".to_owned(),
-                message: "must differ from hosts.code".to_owned(),
-            }];
-        }
+        hosts.entry("code").or_insert_with(|| Value::String(format!("code.{domain}")));
         Vec::new()
     })
 }

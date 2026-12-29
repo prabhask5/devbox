@@ -32,7 +32,6 @@ func (d *Daemon) routes() {
 	h("POST /sessions/{id}/wait", d.waitFor)
 	h("POST /sessions/{id}/wait/says", d.waitSays)
 	h("POST /sessions/{id}/wait/here", d.runHereNow)
-	h("GET /mac", d.macLine)
 	h("GET /sessions/{id}/screens", d.shots)
 	h("POST /sessions/{id}/screens", d.takeShots)
 	h("POST /sessions/{id}/shots", d.addShots)

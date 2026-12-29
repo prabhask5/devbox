@@ -32,7 +32,7 @@ const (
 const (
 	onDevbox = "devbox"
 	onGitHub = "github"
-	onMac    = "mac" // a Mac of GitHub's; the user's own is `mac run`'s
+	onMac    = "mac" // a Mac of GitHub's
 )
 
 // spot is where a command goes, and why.

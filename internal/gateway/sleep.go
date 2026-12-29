@@ -524,8 +524,8 @@ func (g *Gateway) poll(ctx context.Context) {
 	}
 }
 
-// noticePresence remembers when somebody was last connected: a session of the VM over the
-// gateway's SSH, an editor's WebSocket, traffic of the editor in the last minute.
+// noticePresence remembers when somebody was last connected: an editor's
+// WebSocket, or traffic of the editor in the last minute.
 func (g *Gateway) noticePresence(now time.Time) {
 	g.connMu.Lock()
 	connected := len(g.conns) > 0

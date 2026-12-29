@@ -268,10 +268,6 @@ func newEnvironment() (*environment, error) {
 	if err := writeConfig(dir, env.upstream, env.vmSSH); err != nil {
 		return nil, err
 	}
-	sshListener, err := listen.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
 
 	gatewayListener, err := listen.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -293,7 +289,7 @@ func newEnvironment() (*environment, error) {
 	env.gateway = gateway.New(gateway.Options{
 		Devrexd:   socket,
 		ConfigDir: filepath.Join(dir, "etc"), StateDir: filepath.Join(dir, "state"), IncusSocket: env.incus.Socket(), Version: "perf",
-		HTTP: gatewayListener, SSH: sshListener, FS: sys.OS(), Clock: sys.SystemClock(), Timings: gateway.DefaultTimings(),
+		HTTP: gatewayListener, FS: sys.OS(), Clock: sys.SystemClock(), Timings: gateway.DefaultTimings(),
 		Log: slog.New(slog.DiscardHandler),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -445,7 +441,7 @@ func idle(binary string, watch time.Duration) (rssMiB, cpuPercent float64, err e
 	}
 
 	cmd := exec.CommandContext(context.Background(), binary, "--config-dir", filepath.Join(dir, "etc"), "--state-dir", filepath.Join(dir, "state"),
-		"--incus-socket", incus.Socket(), "--listen", "127.0.0.1:0", "--ssh-listen", "off")
+		"--incus-socket", incus.Socket(), "--listen", "127.0.0.1:0")
 	if err := cmd.Start(); err != nil {
 		return 0, 0, err
 	}

@@ -155,12 +155,11 @@ const SECTIONS = [
   "Notifications",
   "Agents",
   "Connections",
-  "Your Mac",
   "Repositories",
   "Devices",
   "Terminal keys",
 ];
-const SLUG: Record<string, string> = { "Your Mac": "mac", "Terminal keys": "keys" };
+const SLUG: Record<string, string> = { "Terminal keys": "keys" };
 
 export function Palette({ open, close }: { open: boolean; close: () => void }): JSX.Element | null {
   const { go, begin, backend } = useUi();

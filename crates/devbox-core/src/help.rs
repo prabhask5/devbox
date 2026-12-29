@@ -62,7 +62,7 @@ fn typed_help(error: &Error) -> bool {
     }
 }
 
-/// The command the line names, as it is typed: "devbox ssh keys".
+/// The command the line names, as it is typed: "devbox archive clean".
 fn path(command: &Command, args: &[OsString]) -> String {
     let mut typed = command.get_name().to_owned();
     let mut at = command;

@@ -45,19 +45,6 @@ func (g *Gateway) status() Status {
 	if ask := g.sleepAsked; ask != nil {
 		status.SleepAsked = &SleepAnswer{At: ask.at, State: ask.state, Why: ask.why}
 	}
-	if sshd := g.sshd.Load(); sshd != nil {
-		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse, sshd.trust.inRange)
-		stats.ReachedFromOutside = sshd.outsideAt.Load()
-		if a := g.apiNow(); a != nil {
-			for _, c := range a.Computers() {
-				stats.Computers = append(stats.Computers, KnownComputer{Name: c.Name, Fingerprint: c.Fingerprint, Out: c.Out})
-			}
-		}
-		if unsigned := sshd.unsignedKeys(); len(unsigned) > 0 {
-			stats.Unsigned = unsigned
-		}
-		status.SSH = &stats
-	}
 	if w := g.wake; w != nil {
 		// The wake keeps writing to its timings; hand out copies made under the lock.
 		timing := func(id WakePhaseID) *PhaseTiming {
@@ -139,8 +126,8 @@ func (g *Gateway) health() Health {
 		if g.pool.low {
 			add(g.pool.problem())
 		}
-		if sshd := g.sshd.Load(); sshd != nil {
-			for _, problem := range sshd.problems(now, g.t.WakeFailedFor) {
+		if link := g.link.Load(); link != nil {
+			for _, problem := range link.problems(now, g.t.WakeFailedFor) {
 				add(problem)
 			}
 		}
@@ -271,11 +258,6 @@ func (s Status) forAnyone() Status {
 		idle.LastActivity, idle.Agents, idle.Leftovers = nil, nil, nil
 		s.Idle = &idle
 	}
-	if s.SSH != nil {
-		ssh := *s.SSH
-		ssh.Unsigned, ssh.Computers = nil, nil // they name a device and its address
-		s.SSH = &ssh
-	}
 	// What became of a request stays, without why (it names what runs): a command on this host
 	// that the gateway does not take for this host's must still hear its answer, or
 	// it would wait for a refusal it never sees.
@@ -330,4 +312,15 @@ func ownAddress(ip net.IP) bool {
 	defer conn.Close() //nolint:errcheck // nothing was sent
 	local, ok := conn.LocalAddr().(*net.UDPAddr)
 	return ok && local.IP.Equal(ip)
+}
+
+// waited is a timeout as a person says it.
+func waited(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		if minutes := int(d / time.Minute); minutes > 1 {
+			return fmt.Sprintf("%d minutes", minutes)
+		}
+		return "a minute"
+	}
+	return d.String()
 }

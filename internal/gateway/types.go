@@ -60,10 +60,6 @@ const (
 	// StepDevrexd is devrexd answering, DevRex's own service in the VM.
 	StepDevrexd WakePhaseID = "devrexd"
 	StepSync    WakePhaseID = "sync"
-	// StepSSH is no step of the wake: how long the VM's SSH server took to answer once it
-	// started, as an SSH login saw it. Recorded so that the SSH screen's estimate is measured
-	// too: the SSH server of a restored VM can take far longer to answer than a fixed second.
-	StepSSH WakePhaseID = "ssh"
 )
 
 // PhaseTiming is when one step of a wake ran (Unix ms).
@@ -77,7 +73,6 @@ type PhaseTiming struct {
 type PhaseDurations struct {
 	Code  int `json:"code"`
 	Rex   int `json:"rex"`
-	SSH   int `json:"ssh,omitempty"`
 	Start int `json:"start"`
 	Sync  int `json:"sync"`
 }
@@ -135,7 +130,7 @@ func (s *SyncState) snapshot() *SyncState {
 
 // Wake is one wake, in progress or finished.
 type Wake struct {
-	Cause       string       `json:"cause,omitempty"` // what began it, for people: "an SSH login (laptop)", "You, on Mac"
+	Cause       string       `json:"cause,omitempty"` // what began it, for people: "You, on Mac"
 	Current     *WakePhaseID `json:"current,omitempty"`
 	Done        bool         `json:"done"`
 	Error       *string      `json:"error,omitempty"`
@@ -222,8 +217,7 @@ type Status struct {
 	Lifecycle  string         `json:"lifecycle,omitempty"`   // the state of ARCHITECTURE.md § Sleep and wake's table: awake, counting down, warning, …
 	Warning    *Warning       `json:"warning,omitempty"`     // the idle sleep's warning, while it is said
 	KeptAwake  *KeptAwake     `json:"keptAwake,omitempty"`   // the last warning or sleep before its save that activity ended
-	SSH        *SSHStats      `json:"ssh,omitempty"`
-	State      string         `json:"state,omitempty"` // asleep, stopped, waking or awake: the same word everywhere
+	State      string         `json:"state,omitempty"`       // asleep, stopped, waking or awake: the same word everywhere
 	Typical    Typical        `json:"typical"`
 	V          int            `json:"v"`
 	Version    string         `json:"version"`
@@ -255,34 +249,6 @@ type Pool struct {
 	SleepFits  bool   `json:"sleepFits"`  // false: the VM is not put to sleep
 	TotalBytes int    `json:"totalBytes"`
 	UsedBytes  int    `json:"usedBytes"`
-}
-
-// SSHStats is what the SSH server turned away: connections that did not log in and addresses
-// banned for it, in the last 24 hours, and the addresses banned now, each with when its ban ends
-// and why it came.
-type SSHStats struct {
-	Banned          int      `json:"banned"`
-	BannedAddresses []SSHBan `json:"bannedAddresses"`
-	Bans            int      `json:"bans"`
-	// YoursBans: of Bans, those of addresses that could be the user's; the rest are strangers'.
-	YoursBans int `json:"yoursBans"`
-	Failures  int `json:"failures"`
-	// When a connection last came from the internet, Unix ms; absent when none has since the
-	// gateway started. The proof that the router's forwarding works.
-	ReachedFromOutside int64 `json:"reachedFromOutside,omitempty"`
-	// Unsigned: each key a device offered and never signed with, the last time, newest first;
-	// absent when none has since the gateway started.
-	Unsigned []Unsigned `json:"unsigned,omitempty"`
-	// Computers are what DevRex's settings say of the computers that may log in, whose word is the
-	// last; only this server sees them.
-	Computers []KnownComputer `json:"computers,omitempty"`
-}
-
-// KnownComputer is a computer DevRex's settings know, let in there or put out (`out`).
-type KnownComputer struct {
-	Name        string `json:"name"`
-	Fingerprint string `json:"fingerprint"`
-	Out         bool   `json:"out,omitempty"`
 }
 
 // Health is /__devbox/health: "ok", or "problem" with one stable sentence per problem.

@@ -192,15 +192,15 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.log.Info("sleep: the devbox says again what runs", "after", g.now().Sub(b.failedAt).Round(time.Second).String())
 	}
 	b.last, b.err, b.failedAt = report, nil, time.Time{}
-	// A key in a terminal the gateway does not relay as a pty, during the warning: the user's
-	// own activity, at once, as a key in `ssh devbox` is.
+	// A key in a terminal the gateway does not relay (Rex's, the editor's), during the warning: the
+	// user's own activity, at once, as a key in DevRex is.
 	// Before the save of an idle sleep too (its maintenance, its last look): the sleep is called
-	// off, as a key in `ssh devbox` calls it off. Never the user's own sleep, which they typed.
+	// off, as a key in DevRex calls it off. Never the user's own sleep, which they typed.
 	beforeSave := g.sleeping != nil && g.sleeping.Step != "saving" && !g.sleepByOwner.Load()
 	if report.Typed != nil && (g.warning.Load() != nil || beforeSave) {
 		detail := report.Typed.String()
 		g.lastActivity.Store(g.now().UnixMilli())
-		g.noteActivity(g.now(), ActivitySSHVM, detail)
+		g.noteActivity(g.now(), ActivityTerminal, detail)
 		g.keepAwake(detail)
 		if beforeSave {
 			g.callOff("you came back: " + detail)
@@ -534,7 +534,7 @@ func (g *Gateway) heedLoop(ctx context.Context) {
 		g.mu.Lock()
 		awake, at := g.vm == VMRunning && (g.phase == PhaseIdle || g.phase == PhaseMaintaining), g.transitions
 		g.mu.Unlock()
-		if !awake || g.sshd.Load() == nil || at+1 == unknownAt {
+		if !awake || g.link.Load() == nil || at+1 == unknownAt {
 			pause(ctx, max(g.t.Probe, g.t.Poll))
 			continue
 		}

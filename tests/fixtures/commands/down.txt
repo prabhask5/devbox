@@ -4,17 +4,15 @@
   remove /etc/systemd/system/devbox-update.service
   remove /etc/systemd/system/devbox-update.timer
   remove /etc/dokploy/traefik/dynamic/devbox.yml: the route to the gateway
-  left to you: stop allowing tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
+  left to you: stop allowing tcp 172.18.0.1:8080 from 172.18.0.0/16
   take the gateway's SSH key out of devbox
   remove /etc/devbox/devbox.toml
   remove /etc/devbox/gateway.toml
   remove /etc/devbox/dev.json
-  remove /etc/devbox/ssh-host.json
   remove the user devbox-gateway
 and would keep:
   the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
-  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, your passkeys, and what DevRex keeps
-  /etc/devbox/authorized_keys: the keys that are let in over SSH
+  /var/lib/devbox/gateway: the gateway's key for the devbox, your passkeys, and what DevRex keeps
 
 The devbox's VM devbox, with everything on it
   Now:      your repositories, your agents' sessions and whatever else is in
@@ -43,14 +41,12 @@ Taken down:
   removed /etc/systemd/system/devbox-update.service
   removed /etc/systemd/system/devbox-update.timer
   removed /etc/dokploy/traefik/dynamic/devbox.yml: the route to the gateway
-  left to you: stop allowing tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
+  left to you: stop allowing tcp 172.18.0.1:8080 from 172.18.0.0/16
   took the gateway's SSH key out of devbox
   removed /etc/devbox/devbox.toml
   removed /etc/devbox/gateway.toml
   removed /etc/devbox/dev.json
-  removed /etc/devbox/ssh-host.json
   removed the user devbox-gateway
 Kept:
   the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
-  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, your passkeys, and what DevRex keeps
-  /etc/devbox/authorized_keys: the keys that are let in over SSH
+  /var/lib/devbox/gateway: the gateway's key for the devbox, your passkeys, and what DevRex keeps

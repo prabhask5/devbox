@@ -84,12 +84,12 @@ fn up_is_a_function_that_asks_through_confirm_and_returns_a_report() {
     let mut yes = Answer::new(true);
     let report = setup::up(&system, &fresh(), &mut yes).unwrap();
     assert_eq!((report.outcome, yes.asked), (Outcome::Applied, 1));
-    assert_eq!(yes.steps.first().map(String::as_str), Some(" 2. Gateway user and keys"));
+    assert_eq!(yes.steps.first().map(String::as_str), Some(" 2. Gateway user and key"));
     assert_eq!(yes.steps.last().map(String::as_str), Some("12. Verify"));
     assert!(system.text("/etc/devbox/devbox.toml").is_some());
     assert_eq!(
-        (report.code_host.as_str(), report.ssh_host.as_str()),
-        ("code.example.com", "devbox.example.com")
+        (report.dev_host.as_str(), report.code_host.as_str()),
+        ("dev.example.com", "code.example.com")
     );
     let said = render::human(&report);
     assert!(said.contains("\nDone.\n\nYour devbox\n"), "{said}");
@@ -199,16 +199,8 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
     let report = setup::up(&system, &options, &mut Yes).unwrap();
     assert!(report.notices.is_empty(), "moi is the one running it: nothing to tell it");
     let step = titled(report.plan.steps.as_slice(), "Firewall");
-    assert_eq!(
-        step.lines,
-        [
-            "+ recording: the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"
-        ]
-    );
-    assert_eq!(
-        *manager.calls.lock().unwrap(),
-        ["ensure tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"]
-    );
+    assert_eq!(step.lines, ["+ recording: the rule for tcp 172.18.0.1:8080 from 172.18.0.0/16"]);
+    assert_eq!(*manager.calls.lock().unwrap(), ["ensure tcp 172.18.0.1:8080 from 172.18.0.0/16"]);
     assert_eq!(system.text("/etc/moi/firewall/rules4.txt").unwrap(), rules);
     let touched = |program: &str| system.ran().iter().any(|command| command.program == program);
     assert!(!touched("moi") && !touched("ufw") && !touched("nft"));
@@ -218,9 +210,7 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
     assert_eq!(report.outcome, Outcome::Unchanged);
     assert_eq!(
         titled(report.plan.steps.as_slice(), "Firewall").lines,
-        [
-            "up to date: recording: the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"
-        ]
+        ["up to date: recording: the rule for tcp 172.18.0.1:8080 from 172.18.0.0/16"]
     );
     assert_eq!(manager.calls.lock().unwrap().len(), 1);
 
@@ -236,8 +226,10 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
         planned.dry_run && system.files() == before && manager.calls.lock().unwrap().len() == 1
     );
     assert!(
-        planned.done.contains(&"recording: take the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16 out of force".to_owned())
-            && planned.done.contains(&"remove /etc/devbox/devbox.toml".to_owned()),
+        planned.done.contains(
+            &"recording: take the rule for tcp 172.18.0.1:8080 from 172.18.0.0/16 out of force"
+                .to_owned()
+        ) && planned.done.contains(&"remove /etc/devbox/devbox.toml".to_owned()),
         "{:?}",
         planned.done
     );
@@ -252,7 +244,7 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
     assert!(report.done.contains(&"recording: taken out of force".to_owned()), "{:?}", report.done);
     assert_eq!(
         manager.calls.lock().unwrap().last().unwrap(),
-        "remove tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"
+        "remove tcp 172.18.0.1:8080 from 172.18.0.0/16"
     );
     assert_eq!(system.text("/etc/moi/firewall/rules4.txt").unwrap(), rules);
     assert!(!touched("moi") && system.text("/etc/devbox/devbox.toml").is_none());
@@ -294,7 +286,7 @@ fn on_a_host_that_moi_manages_devbox_says_so_once_and_asks_moi_for_the_rule() {
     assert!(out.contains("firewall: moi\n"), "{out}");
     assert_eq!(
         system.text("/etc/moi/fw/v4.rules").unwrap(),
-        "-A INPUT -p tcp -m tcp --dport 2222 -m comment --comment \"devbox: gateway\" -j ACCEPT\n-A INPUT -s 172.18.0.0/16 -d 172.18.0.1/32 -p tcp -m tcp --dport 8080 -m comment --comment \"devbox: gateway\" -j ACCEPT\n-A INPUT -i lo -j ACCEPT\n-A DOCKER-USER -j DROP\n"
+        "-A INPUT -s 172.18.0.0/16 -d 172.18.0.1/32 -p tcp -m tcp --dport 8080 -m comment --comment \"devbox: gateway\" -j ACCEPT\n-A INPUT -i lo -j ACCEPT\n-A DOCKER-USER -j DROP\n"
     );
     assert!(*applied.lock().unwrap());
 
@@ -337,7 +329,7 @@ fn what_the_cli_prints_is_what_the_renderers_return_byte_for_byte() {
 
     let dry = UpOptions { dry_run: true, ..UpOptions::default() };
     let plan = setup::up(&system, &dry, &mut Yes).unwrap();
-    assert_eq!(devbox(&system, &["up", "--dry-run"]).1, render::up_steps(&plan));
+    assert_eq!(devbox(&system, &["up", "--dry-run"]).1, render::human(&plan));
 }
 
 #[test]
@@ -358,7 +350,7 @@ fn the_firewall_manager_that_was_chosen_is_the_one_that_is_kept() {
     let doctor = render::human(&setup::doctor(&system, &StatusOptions::default()));
     assert!(
         doctor.contains(
-            "· The firewall lets in the gateway's SSH port, and Traefik to the gateway — no firewall manager is used here"
+            "· The firewall lets Traefik reach the gateway — no firewall manager is used here"
         ),
         "{doctor}"
     );
@@ -438,192 +430,10 @@ fn a_sleeping_vm_that_has_to_be_started_wakes_up_where_it_was() {
     });
 }
 
-fn golden(name: &str, actual: &str) {
-    let path = format!("tests/fixtures/setup/{name}");
-    if std::env::var_os("UPDATE_GOLDEN").is_some() {
-        std::fs::write(devbox_tests::repo(&path), actual).unwrap();
-    }
-    assert_eq!(actual, devbox_tests::read(&path), "{path}");
-}
-
 #[test]
-#[allow(clippy::too_many_lines)] // one list of keys, followed through every change to it
-fn the_users_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
-    let system = dokploy();
-    system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
-    let keys = "/etc/devbox/authorized_keys";
-    // The group the gateway runs in, which may read the file.
-    system.prints("getent", "devbox-gateway:x:997:\n");
-    setup::up(&system, &fresh(), &mut Yes).unwrap();
-    // The key the user logs in to the server with is the first one let in through the gateway,
-    // under the name it has there: the list says whose it is, not which command let it in.
-    assert_eq!(
-        system.text(keys).unwrap(),
-        "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop paired 2026-09-21\n"
-    );
-    assert_eq!(system.files()[keys].0, 0o640);
-    assert_eq!(system.owner(keys), Some((0, 997)), "root's, readable by the gateway");
-
-    let ssh = |args: &[&str]| {
-        let mut all = vec!["ssh"];
-        all.extend(args);
-        devbox(&system, &all)
-    };
-    // Paired from a laptop since (as the gateway writes it), and used.
-    system.put(keys, "ssh-ed25519 AAAAlaptopFAKEFAKEFAKE Ada's MacBook Pro paired 2026-09-22\nssh-rsa AAAAserverFAKEFAKE build server paired 2026-09-23\n");
-    system.set_owner_of(keys, (0, 997));
-    system.put(
-        "/var/lib/devbox/gateway/ssh/keys-used.json",
-        r#"{"v": 1, "keys": [{"fingerprint": "SHA256:laptopFAKEFAKEFAKE", "at": 1790003600000}]}"#,
-    );
-    system.set_owner_of("/var/lib/devbox/gateway/ssh/keys-used.json", (998, 997));
-    let (code, out, err) = ssh(&["keys"]);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
-    golden("ssh-keys.txt", &out);
-    let (_, json, _) = ssh(&["keys", "--json"]);
-    golden("ssh-keys.json", &json);
-    let options = setup::ssh::SshOptions::default();
-    assert_eq!(json, render::json(&setup::ssh::keys(&system, &options).unwrap()));
-
-    // Five weeks on, the laptop's key was not used: the table says so, with the whole command
-    // that takes it away, and the key is still let in. No key goes by itself.
-    system.set_now(
-        std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000 + 36 * 86_400),
-    );
-    let (_, out, _) = ssh(&["keys"]);
-    assert!(
-        out.ends_with(
-            "Not used for 5 weeks: Ada's MacBook Pro. A key stays let in until you take it away: `devbox ssh keys remove 'Ada'\\''s MacBook Pro'`\n"
-        ),
-        "{out}"
-    );
-    assert!(system.text(keys).unwrap().contains("AAAAlaptopFAKEFAKEFAKE"));
-    system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
-
-    // Added without pairing: from a file, under the key's own comment; then renamed.
-    system.put("/home/dev/desk.pub", "ssh-ed25519 AAAAdeskFAKEFAKE dev@desk\n");
-    let (code, out, _) = ssh(&["keys", "add", "/home/dev/desk.pub"]);
-    assert_eq!(code, ExitCode::SUCCESS, "{out}");
-    assert!(
-        out.starts_with(
-            "Added dev@desk (ED25519 SHA256:deskFAKEFAKE). It can log in now: ssh devbox\n\nWhat changed in this run (1 change):\n"
-        ),
-        "{out}"
-    );
-    let (_, out, _) = ssh(&["keys", "add", "ssh-ed25519 AAAAdeskFAKEFAKE", "--name", "desk"]);
-    assert!(
-        out.starts_with(
-            "That key was there already; it is now named desk (SHA256:deskFAKEFAKE).\n\nWhat changed in this run (1 change):\n"
-        ),
-        "{out}"
-    );
-    assert!(
-        system
-            .text(keys)
-            .unwrap()
-            .ends_with("\nssh-ed25519 AAAAdeskFAKEFAKE desk paired 2026-09-21\n")
-    );
-    assert_eq!(system.owner(keys), Some((0, 997)));
-    // The rename's undo is one whole command, naming it again as it was.
-    let kept =
-        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
-    let renamed = &kept.last().unwrap().change;
-    assert_eq!(renamed.transition(), "dev@desk → desk");
-    assert_eq!(
-        renamed.undo.as_deref(),
-        Some("`devbox ssh keys add 'ssh-ed25519 AAAAdeskFAKEFAKE' --name 'dev@desk'`")
-    );
-
-    // What is not a key that is accepted is said to be, and changes nothing.
-    let before = system.text(keys).unwrap();
-    for (key, why) in [
-        ("ssh-rsa AAAASHORTFAKE old", "devbox ssh: an RSA key of 2048 bits is too short"),
-        ("ssh-dss AAAAFAKE old", "devbox ssh: that is not a public key devbox accepts"),
-        (
-            "SHA256:deskFAKEFAKE",
-            "devbox ssh: that is a key's fingerprint, not the key: give the public key itself",
-        ),
-        (
-            "command=\"sh\" ssh-ed25519 AAAAFAKE x",
-            "devbox ssh: that is not a public key devbox accepts",
-        ),
-        ("ssh-ed25519 not-a-key x", "devbox ssh: that is not a public key devbox accepts"),
-    ] {
-        let (code, out, err) = ssh(&["keys", "add", key]);
-        assert!(
-            code == ExitCode::from(2) && out.is_empty() && err.starts_with(why),
-            "{key}: {err}"
-        );
-    }
-    assert_eq!(system.text(keys).unwrap(), before);
-
-    // Removed by name or by fingerprint.
-    let (_, out, _) = ssh(&["keys", "remove", "Ada's MacBook Pro"]);
-    assert!(
-        out.starts_with(
-            "Removed Ada's MacBook Pro (ED25519 SHA256:laptopFAKEFAKEFAKE). Connections that came in with it are closed within two seconds.\n\nWhat changed in this run (1 change):\n"
-        ),
-        "{out}"
-    );
-    // The key is kept with the change, and its undo lets exactly it in again.
-    let kept =
-        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
-    let removed = &kept.last().unwrap().change;
-    assert_eq!(
-        removed.undo.as_deref(),
-        Some(
-            r"`devbox ssh keys add 'ssh-ed25519 AAAAlaptopFAKEFAKEFAKE' --name 'Ada'\''s MacBook Pro'`"
-        ),
-        "{out}"
-    );
-    assert_eq!(removed.transition(), "let in → taken away");
-    let (code, _, _) =
-        ssh(&["keys", "add", "ssh-ed25519 AAAAlaptopFAKEFAKEFAKE", "--name", "Ada's MacBook Pro"]);
-    assert_eq!(code, ExitCode::SUCCESS);
-    assert!(
-        system.text(keys).unwrap().contains("ssh-ed25519 AAAAlaptopFAKEFAKEFAKE Ada's MacBook Pro")
-    );
-    let (code, _, _) = ssh(&["keys", "remove", "Ada's MacBook Pro"]);
-    assert_eq!(code, ExitCode::SUCCESS);
-    let (code, _, _) = ssh(&["keys", "remove", "SHA256:serverFAKEFAKE"]);
-    assert_eq!(code, ExitCode::SUCCESS);
-    let (code, _, err) = ssh(&["keys", "remove", "nobody"]);
-    assert_eq!(
-        (code, err.as_str()),
-        (
-            ExitCode::from(2),
-            "devbox ssh: no key is named nobody or has that fingerprint: `devbox ssh keys` lists them.\n"
-        )
-    );
-    assert_eq!(system.text(keys).unwrap(), "ssh-ed25519 AAAAdeskFAKEFAKE desk paired 2026-09-21\n");
-
-    // A key that was removed is not brought back by the next `up`: the user's keys are let
-    // in the first time only.
-    let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
-    assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
-    assert_eq!(system.text(keys).unwrap(), "ssh-ed25519 AAAAdeskFAKEFAKE desk paired 2026-09-21\n");
-
-    let (code, out, err) = ssh(&["status"]);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
-    golden("ssh-status.txt", &out);
-    let (_, json, _) = ssh(&["status", "--json"]);
-    golden("ssh-status.json", &json);
-
-    // With no key let in, the list says how to add one.
-    let (_, out, _) = ssh(&["keys", "remove", "desk"]);
-    assert!(out.starts_with("Removed desk "), "{out}");
-    let (_, out, _) = ssh(&["keys"]);
-    assert_eq!(
-        out,
-        "No computer is let in to devbox.example.com yet. In DevRex, Settings, Your Mac lets one in; or on the server, `devbox ssh keys add`.\n"
-    );
-}
-
-#[test]
-fn down_takes_the_gateways_key_out_of_a_vm_that_stays_and_leaves_the_paired_computers() {
+fn down_takes_the_gateways_key_out_of_a_vm_that_stays_and_keeps_it_here() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
-    let keys = system.text("/etc/devbox/authorized_keys").unwrap();
     let report = setup::down(&system, &DownOptions::default()).unwrap();
     assert!(
         report.done.contains(&"took the gateway's SSH key out of devbox".to_owned()),
@@ -638,13 +448,12 @@ fn down_takes_the_gateways_key_out_of_a_vm_that_stays_and_leaves_the_paired_comp
             "{last:?}"
         );
     });
-    assert_eq!(system.text("/etc/devbox/authorized_keys").unwrap(), keys);
-    assert!(system.text("/var/lib/devbox/gateway/ssh/host_ed25519_key.pub").is_some());
+    assert!(system.text("/var/lib/devbox/gateway/ssh/upstream_ed25519_key.pub").is_some());
 }
 
 #[test]
 fn the_release_for_a_new_vm_is_the_newest_devbox_release_whatever_else_was_released() {
-    // The repository's releases, newest first: the SSH client's, a pre-release, two releases.
+    // The repository's releases, newest first: another kind of tag, a pre-release, two releases.
     // On a host where devbox was not installed from a release, the VM gets the newest one.
     let system = dokploy();
     let no_release = |system: &FakeSystem| {
@@ -1062,14 +871,13 @@ fn switching_the_cleanup_writes_its_setting_in_the_vm_and_installs_nothing() {
 }
 
 /// The same for every other setting: no flag of `up` that is not about what is installed in the
-/// VM installs it again. (`--metrics-key` and `--host-shell` have steps of their own, on the
-/// host and for the agent only: `tests/rust/tests/suite/metrics.rs`, `host_shell.rs`.)
+/// VM installs it again. (`--metrics-key` has a step of its own, for the agent only:
+/// `tests/rust/tests/suite/metrics.rs`.)
 #[test]
 fn a_setting_of_the_host_never_installs_the_vm_again() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
-    let flags: [(&str, UpOptions); 4] = [
-        ("--ssh-port", UpOptions { ssh_port: Some(2022), ..UpOptions::default() }),
+    let flags: [(&str, UpOptions); 3] = [
         ("--http-port", UpOptions { http_port: Some(8099), ..UpOptions::default() }),
         ("--idle", UpOptions { idle: Some("45m".to_owned()), ..UpOptions::default() }),
         ("--cleanup", UpOptions { cleanup: Some(false), ..UpOptions::default() }),

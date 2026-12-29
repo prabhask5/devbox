@@ -64,8 +64,6 @@ type Options struct {
 	Timings Timings
 	// Web is how the gateway reaches the internet: push services. Nil is directly.
 	Web http.RoundTripper
-	// SSH is the gateway's SSH server; nil without one.
-	SSH SSH
 	// Health answers any monitor how the gateway and devbox stand.
 	Health http.Handler
 }
@@ -87,6 +85,7 @@ func DefaultTimings() Timings {
 
 // Schema are the API's tables in gateway.db.
 var Schema = append([]string{
+	`DROP TABLE IF EXISTS computers`,
 	`CREATE TABLE IF NOT EXISTS passkeys (id BLOB PRIMARY KEY, public BLOB NOT NULL, count INTEGER NOT NULL, name TEXT NOT NULL, made INTEGER NOT NULL, seen INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS pin (one INTEGER PRIMARY KEY CHECK (one = 1), hash TEXT NOT NULL DEFAULT '', wrong INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS links (hash TEXT PRIMARY KEY, until INTEGER NOT NULL, opened INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, holder TEXT NOT NULL DEFAULT '')`,
@@ -97,7 +96,6 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, made INTEGER NOT NULL, body TEXT NOT NULL, zone TEXT NOT NULL, next INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0, owed INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, v BLOB NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS notices (at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)`,
-	`CREATE TABLE IF NOT EXISTS computers (fingerprint TEXT PRIMARY KEY, name TEXT NOT NULL, mac INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0, about TEXT NOT NULL DEFAULT '', made INTEGER NOT NULL, out INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL)`,
 }, live.Schema...)
 
@@ -115,8 +113,6 @@ type API struct {
 
 	mu         sync.Mutex
 	challenges map[string]time.Time
-	computers  map[string]Computer  // by their keys' fingerprints
-	connects   map[string]time.Time // the lines for a new computer, by their keys' hashes
 	// What is open for each device, ended when it is removed.
 	open     map[string]map[*context.CancelCauseFunc]struct{}
 	power    string // the last power event, so that nothing is said twice
@@ -142,15 +138,12 @@ func New(ctx context.Context, o Options) (*API, error) {
 	}
 	a := &API{
 		o: o, db: o.DB, hub: hub, log: o.Log, tries: httpx.NewLoginLimiter(),
-		challenges: map[string]time.Time{}, connects: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
+		challenges: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
 		looks: map[*websocket.Conn]string{}, web: &http.Client{Transport: o.Web, Timeout: 30 * time.Second},
 		wokeFor: map[string]time.Time{}, triedFor: map[string]time.Time{},
 	}
 	a.closing, a.endLines = context.WithCancel(context.Background())
 	a.box = newBox(a)
-	if err := a.readComputers(ctx); err != nil {
-		return nil, err
-	}
 	a.routes()
 	return a, nil
 }
@@ -212,11 +205,6 @@ func (a *API) tidy(ctx context.Context) {
 	for c, until := range a.challenges {
 		if now.After(until) {
 			delete(a.challenges, c)
-		}
-	}
-	for c, until := range a.connects {
-		if now.After(until) {
-			delete(a.connects, c)
 		}
 	}
 	a.mu.Unlock()
@@ -309,13 +297,6 @@ func (a *API) routes() {
 	in("DELETE schedules/{id}", a.dropSchedule)
 	in("POST schedules/{id}/run", a.runSchedule)
 
-	in("GET computers", a.getComputers)
-	in("POST computers", a.addComputer)
-	in("PATCH computers", a.changeMac)
-	in("DELETE computers/{id...}", a.dropComputer)
-	open("GET connect/{key}", a.connect)
-	open("POST connect/{key}", a.letIn)
-
 	// Everything else that devrexd knows.
 	for _, part := range boxParts {
 		in(part, a.box.serve)
@@ -394,9 +375,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// A browser names the page a change comes from; a program that has a token has none, and neither
-	// has a new computer, whose line has a key of its own.
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && origin == "" && bearer(r) == "" && !strings.HasPrefix(r.URL.Path, devapi.Version+"/connect/") {
+	// A browser names the page a change comes from; a program that has a token has none.
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && origin == "" && bearer(r) == "" {
 		devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, "The request does not say which page it comes from.")
 		return
 	}

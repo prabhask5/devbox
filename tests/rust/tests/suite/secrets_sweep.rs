@@ -47,16 +47,12 @@ fn commands(system: &FakeSystem) -> String {
         &["status", "--json"],
         &["doctor"],
         &["doctor", "--json"],
-        &["ssh", "keys"],
-        &["ssh", "keys", "--json"],
-        &["ssh", "status"],
-        &["ssh", "status", "--json"],
         &["down", "--dry-run"],
     ] {
         run(system, &mut said, command, true);
     }
     // Commands that fail say why, and not with what they were given.
-    run(system, &mut said, &["ssh", "keys", "add", "FAKE-not-a-key"], false);
+    run(system, &mut said, &["up", "--metrics-key", "FAKE-not-a-key", "--yes"], false);
     assert!(said.contains("== devbox doctor --json\n{") && said.contains("\nDone.\n"), "{said}");
     said
 }

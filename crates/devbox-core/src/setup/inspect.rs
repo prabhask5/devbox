@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::vm::remembered;
-use super::{Paths, SetupError, existing_config, fail, files, passkey, read, run, ssh};
+use super::{Paths, SetupError, existing_config, fail, files, passkey, read, run};
 use crate::incus::{Exec, Incus, Instance};
 use crate::system::{Command, System};
 
@@ -215,7 +215,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "v": 1,
         "now": now,
         "domain": config["domain"],
-        "hosts": {"dev": dev, "code": config["hosts"]["code"], "ssh": config["hosts"]["ssh"]},
+        "hosts": {"dev": dev, "code": config["hosts"]["code"]},
         "vm": {"name": vm["name"], "state": vm["state"], "memorySaved": vm["memorySaved"], "address": config["vm"]["address"], "user": user},
         "gateway": {
             "version": gateway["version"],
@@ -224,7 +224,6 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             "phase": gateway["phase"],
             "lastStop": gateway["lastStop"],
             "idle": gateway["idle"],
-            "ssh": gateway["ssh"],
         },
         "routing": routing_of(&config, file_routes.then_some(routing_file), super::files::embedder(system, paths).as_deref()),
         "sleep": {"idle": config["sleep"]["idle"], "mode": config["sleep"]["mode"]},
@@ -517,37 +516,6 @@ fn dotfiles_lines(status: &Value, zone: &crate::zone::Zone, out: &mut String) {
 }
 
 /// A status as the one screen people read.
-/// The SSH host, with what its SSH server turned away in the last day (it faces the internet), and
-/// how many of the day's bans could be the user's.
-fn ssh_line(host: String, gateway: &Value) -> String {
-    let mut ssh = host;
-    let refused = &gateway["ssh"];
-    if let (Some(failures), Some(bans)) = (refused["failures"].as_u64(), refused["bans"].as_u64()) {
-        let _ = write!(
-            ssh,
-            " ({failures} failed login{}, {bans} address{} banned in 24 h",
-            if failures == 1 { "" } else { "s" },
-            if bans == 1 { "" } else { "es" }
-        );
-        // Of them, those that could be the user's; the rest are scanners on the internet.
-        match refused["yoursBans"].as_u64() {
-            Some(_) if bans == 0 => {}
-            Some(0) => ssh.push_str(", none of them ever yours"),
-            Some(yours) => {
-                let _ = write!(ssh, ", {yours} of them maybe yours");
-            }
-            None => {}
-        }
-        match refused["banned"].as_u64() {
-            Some(now) if now > 0 => {
-                let _ = write!(ssh, "; {now} banned now)");
-            }
-            _ => ssh.push(')'),
-        }
-    }
-    ssh
-}
-
 /// The moment a report was made, Unix seconds: what "today" is for its times.
 fn now_of(status: &Value) -> i64 {
     status["now"].as_i64().unwrap_or(0)
@@ -624,21 +592,6 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         );
     }
     let _ = writeln!(out, "  Editor      https://{}", text(&status["hosts"]["code"]));
-    let ssh = ssh_line(text(&status["hosts"]["ssh"]), gateway);
-    let _ = writeln!(out, "  SSH         {ssh}");
-    if let Some(at) = crate::router::reached(gateway) {
-        let _ =
-            writeln!(out, "              reached from the internet at {}", zone.stamp(at / 1000));
-    }
-    for ban in super::ssh::bans_in(gateway).unwrap_or_default().into_iter().filter(|ban| ban.yours)
-    {
-        let _ = writeln!(
-            out,
-            "              banned: {} — `devbox ssh unban {}` lifts it",
-            ban.sentence(zone),
-            ban.address
-        );
-    }
     let routing = match (status["routing"]["file"].as_str(), status["routing"]["by"].as_str()) {
         (Some(file), _) if !file.is_empty() => file.to_owned(),
         (_, Some(by)) => format!("{by}'s route"),
@@ -1302,7 +1255,7 @@ fn drive_check(
     let saves = config["sleep"]["mode"] == json!("stateful");
     let pool = crate::pool::look(system, incus, instance, saves);
     let Some(drive) = super::drive::under(system, &pool) else { return };
-    let now = super::ssh::unix_now(system);
+    let now = super::now(system);
     let Some(pace) = super::drive::pace(system, paths, &drive, now)
         .filter(|pace| pace.years < super::drive::SOON)
     else {
@@ -1375,10 +1328,7 @@ fn public_checks(
     checks: &mut Checks,
 ) {
     let dev = dev_host(config, passkey::devrex(system, paths));
-    let (code, ssh) = (
-        config["hosts"]["code"].as_str().unwrap_or_default(),
-        config["hosts"]["ssh"].as_str().unwrap_or_default(),
-    );
+    let code = config["hosts"]["code"].as_str().unwrap_or_default();
     let by = super::files::embedder(system, paths);
     // When the program that embeds devbox (moi) routes the editor's host itself,
     // the route is its, and devbox's own file beside it is an extra one, named.
@@ -1436,18 +1386,14 @@ fn public_checks(
             ),
         );
     }
-    for (id, host) in [("dns-dev", dev.as_str()), ("dns-code", code), ("dns-ssh", ssh)] {
+    for (id, host) in [("dns-dev", dev.as_str()), ("dns-code", code)] {
         let resolved = resolves(system, host);
         checks.check(
             id,
             &format!("{host} resolves"),
             resolved.is_some(),
             resolved.unwrap_or_else(|| "no address".to_owned()),
-            if host == ssh {
-                record_fix(host, public)
-            } else {
-                Fix::say(web_record_words(host, public))
-            },
+            Fix::say(web_record_words(host, public)),
         );
     }
     let url = format!("https://{dev}/api/v1/health");
@@ -1492,11 +1438,6 @@ fn public_checks(
     }
 }
 
-/// What to add at the DNS provider for `host`, with the address when it is known.
-fn record_fix(host: &str, public: Option<&str>) -> Fix {
-    Fix::say(record_words(host, public))
-}
-
 /// Where DevRex is: as `up` wrote it, else where it will be.
 fn dev_host(config: &Value, place: Option<passkey::DevRex>) -> String {
     place.map_or_else(
@@ -1522,36 +1463,6 @@ pub(super) fn web_record_words(host: &str, public: Option<&str>) -> String {
     )
 }
 
-/// What to add at the DNS provider for `host`, in words.
-pub(super) fn record_words(host: &str, public: Option<&str>) -> String {
-    match public {
-        Some(address) => format!(
-            "at your DNS provider: an A record for {host} with the address {address}, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current"
-        ),
-        None => format!(
-            "at your DNS provider: an A record for {host} with this server's public address (https://api.ipify.org, opened on the server's network, shows it), DNS only (not proxied)"
-        ),
-    }
-}
-
-/// This server's address on its own network, where the router forwards to: the source address of
-/// its route to the internet.
-pub(super) fn lan_address(system: &dyn System) -> Option<String> {
-    let route =
-        Command::new("ip", ["-4", "route", "get", "1.1.1.1"]).timeout(Duration::from_secs(5));
-    let output = system.run(&route).ok().filter(crate::system::Output::success)?;
-    let text = output.text();
-    let mut words = text.split_whitespace();
-    words.find(|word| *word == "src")?;
-    let address = words.next()?.to_owned();
-    address.parse::<std::net::Ipv4Addr>().is_ok().then_some(address)
-}
-
-/// What the router is told to forward (`crate::router`).
-pub(super) fn forward_words(lan: Option<&str>, port: &str) -> String {
-    crate::router::forward(lan, port)
-}
-
 /// This server's address on the internet, as a service out there sees it.
 pub(super) fn public_address(system: &dyn System) -> Option<String> {
     let curl =
@@ -1560,104 +1471,6 @@ pub(super) fn public_address(system: &dyn System) -> Option<String> {
     let output = system.run(&curl).ok().filter(crate::system::Output::success)?;
     let address = output.text().trim().to_owned();
     address.parse::<std::net::Ipv4Addr>().is_ok().then_some(address)
-}
-
-/// What only the internet sees (ARCHITECTURE.md § Setup): the SSH host's record points at this
-/// server's public address, and port 22 there is the gateway (the router forwards it to port
-/// 2222), which answers with the host key the user's computers pin.
-fn outside_checks(
-    system: &dyn System,
-    paths: &Paths,
-    config: &Value,
-    public: Option<&str>,
-    checks: &mut Checks,
-) {
-    let host = config["hosts"]["ssh"].as_str().unwrap_or_default();
-    let title_dns = format!("{host} points at this server's public address");
-    let title_ssh = format!("{host} port 22 is the gateway, from the internet");
-    let Some(public) = public.map(str::to_owned) else {
-        let why = "this server's public address could not be found (https://api.ipify.org does not answer)";
-        checks.skip("dns-public", &title_dns, why);
-        checks.skip("ssh-public", &title_ssh, why);
-        return;
-    };
-    let resolved = run(system, "getent", &["hosts", host])
-        .and_then(|answer| answer.split_whitespace().next().map(str::to_owned));
-    let private = |address: &str| {
-        address.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback())
-    };
-    match resolved {
-        Some(address) if address == public => checks.add("dns-public", &title_dns, Ok(public.clone())),
-        Some(address) if private(&address) => checks.skip(
-            "dns-public",
-            &title_dns,
-            &format!("it is {address} here, from the local network's DNS; from the internet it must be {public}"),
-        ),
-        Some(address) => checks.add(
-            "dns-public",
-            &title_dns,
-            Err((
-                format!("it points at {address}; this server's public address is {public}"),
-                Fix::say(format!("at your DNS provider: change the A record for {host} to {public}, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current")),
-            )),
-        ),
-        None => checks.add(
-            "dns-public",
-            &title_dns,
-            Err(("it has no address".to_owned(), record_fix(host, Some(&public)))),
-        ),
-    }
-    let ours = read(system, &paths.gateway_ssh().join("host_ed25519_key.pub"))
-        .and_then(|line| line.split_whitespace().nth(1).map(str::to_owned));
-    let scan = Command::new("ssh-keyscan", ["-T", "10", "-t", "ed25519", "-p", "22", &public])
-        .timeout(Duration::from_secs(20));
-    let answered = system.run(&scan).ok().and_then(|output| {
-        output.text().lines().find_map(|line| {
-            let mut words = line.split_whitespace();
-            (words.next().is_some() && words.next() == Some("ssh-ed25519"))
-                .then(|| words.next().map(str::to_owned))
-                .flatten()
-        })
-    });
-    match (answered, ours) {
-        (Some(key), Some(ours)) if key == ours => checks.add(
-            "ssh-public",
-            &title_ssh,
-            Ok(format!("{public}:22 answers with the gateway's host key")),
-        ),
-        (Some(_), _) => checks.add(
-            "ssh-public",
-            &title_ssh,
-            Err((
-                format!("{public}:22 answers with another host key than the gateway's"),
-                Fix::say(format!(
-                    "{}, not to port 22",
-                    forward_words(lan_address(system).as_deref(), &gateway_port(config))
-                )),
-            )),
-        ),
-        (None, _) => match gateway_status(system, config).as_ref().and_then(crate::router::reached) {
-            // A connection from the internet reached the gateway: the router forwards the port.
-            Some(at) => checks.add(
-                "ssh-public",
-                &title_ssh,
-                Ok(format!("a connection from the internet reached the gateway at {}; {public}:22 does not answer from this server, which is what a router that does not let a server reach its own public address does", crate::zone::Zone::load(system).stamp(at / 1000))),
-            ),
-            None => checks.skip(
-                "ssh-public",
-                &title_ssh,
-                &format!("{public}:22 does not answer from this server, which is what a router that does not let a server reach its own public address does, and no connection from the internet has reached the gateway since it started; check from elsewhere: `ssh-keyscan -p 22 {host}` on a computer off this network (a phone's hotspot) prints the gateway's key. {}", capital(&crate::router::shared_address(Some(&public)))),
-            ),
-        },
-    }
-}
-
-/// The gateway's SSH port on this server, from its listen address.
-fn gateway_port(config: &Value) -> String {
-    config["gateway"]["ssh_listen"]
-        .as_str()
-        .and_then(|listen| listen.rsplit_once(':').map(|(_, port)| port.to_owned()))
-        .unwrap_or_else(|| "2222".to_owned())
 }
 
 /// SSH, as seen from inside the VM: it lets the gateway's own key in, and is the VM the
@@ -1814,7 +1627,7 @@ fn vm_checks(
         let why = if user.is_none() {
             "the devbox was not provisioned by `devbox up`"
         } else {
-            "the devbox is asleep: wake it in DevRex, or with `ssh devbox`, then run `devbox doctor` again"
+            "the devbox is asleep: wake it in DevRex, then run `devbox doctor` again"
         };
         checks.skip("vm", "Inside the devbox: services, agents, sync, context, dotfiles", why);
         return;
@@ -2195,7 +2008,7 @@ fn metrics_check(incus: &Incus, name: &str, key: &str, checks: &mut Checks) {
 
 /// Whether the firewall lets in what the gateway needs, as far as the host's manager can tell.
 fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
-    let title = "The firewall lets in the gateway's SSH port, and Traefik to the gateway";
+    let title = "The firewall lets Traefik reach the gateway";
     let network =
         config["routing"]["network"].as_str().and_then(|name| super::docker_network(system, name));
     let rule = super::firewall_rule(config, network.as_ref());
@@ -2225,79 +2038,6 @@ fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
         ),
         Err(error) => checks.skip("firewall", title, &error.to_string()),
     }
-}
-
-/// No address that could be the user's is banned from the gateway's SSH server; the house's own
-/// address never should be. A stranger's ban is fine.
-fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
-    let title = "No address of yours is banned from the gateway's SSH server";
-    // A gateway that is not running, or from before bans were reported, says nothing here: the
-    // gateway's own checks say so.
-    let Some(bans) = gateway_status(system, config).as_ref().and_then(super::ssh::bans_in) else {
-        return;
-    };
-    // A stranger's ban is the guard working: fine, and said as such.
-    let (bans, strangers): (Vec<_>, Vec<_>) =
-        bans.into_iter().partition(|ban| ban.yours || ban.house);
-    if bans.is_empty() {
-        let said = match strangers.len() {
-            0 => "none".to_owned(),
-            1 => "1 address is banned, never one of yours: a scanner on the internet".to_owned(),
-            n => format!(
-                "{n} addresses are banned, none of them ever yours: scanners on the internet"
-            ),
-        };
-        checks.add("ssh-bans", title, Ok(said));
-    }
-    let zone = crate::zone::Zone::load(system);
-    for ban in bans {
-        let fix = Fix::run(
-            Place::Server,
-            format!("devbox ssh unban {}", ban.address),
-            ban.house,
-            "lets it connect again; a ban ends by itself after 15 minutes",
-        );
-        if ban.house {
-            checks.add("ssh-bans", title, Err((format!("banned: {}", ban.sentence(&zone)), fix)));
-        } else {
-            checks.warn("ssh-bans", title, &format!("banned: {}", ban.sentence(&zone)), &fix);
-        }
-    }
-}
-
-/// The computers that are let in, and each key a device offered since it last logged in and never
-/// signed with: that device cannot log in, whatever the gateway takes.
-fn key_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut Checks) {
-    let Ok(report) = ssh::keys(system, &ssh::SshOptions { paths: paths.clone() }) else { return };
-    let title = "The computers that may `ssh devbox` hold their keys";
-    if report.keys.is_empty() {
-        checks.skip("ssh-keys", title, "no computer is let in yet: DevRex's settings let one in");
-        return;
-    }
-    let zone = crate::zone::Zone::load(system);
-    let unsigned =
-        gateway_status(system, config).map(|status| ssh::unsigned_in(&status)).unwrap_or_default();
-    let cannot: Vec<String> = unsigned
-        .iter()
-        .filter(|offered| {
-            report.keys.iter().any(|key| {
-                key.fingerprint == offered.fingerprint
-                    && key.last_used.is_none_or(|used| used < offered.at)
-            })
-        })
-        .map(|offered| offered.sentence(&zone))
-        .collect();
-    checks.check(
-        "ssh-keys",
-        title,
-        cannot.is_empty(),
-        if cannot.is_empty() {
-            format!("{} let in (`devbox ssh keys` lists them)", report.keys.len())
-        } else {
-            cannot.join("; ")
-        },
-        Fix::say("on that computer, put the key back in its agent (on a Mac, `/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519`), or let it in again: in DevRex, Settings, Your Mac"),
-    );
 }
 
 /// Whether somebody can sign in to DevRex.
@@ -2341,12 +2081,7 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
         firewall_check(system, &config, &mut checks);
         let public = public_address(system);
         public_checks(system, (&config, paths), public.as_deref(), &mut checks);
-        outside_checks(system, paths, &config, public.as_deref(), &mut checks);
         passkey_check(system, paths, &mut checks);
-        if config["gateway"]["ssh_listen"].is_string() {
-            ban_checks(system, &config, &mut checks);
-            key_checks(system, paths, &config, &mut checks);
-        }
         attestation_check(system, &mut checks);
         vm_checks(system, paths, &config, instance.as_ref(), &mut checks);
     }
@@ -2459,12 +2194,6 @@ pub(crate) fn render_doctor(report: &Value) -> String {
     out
 }
 
-/// `text` with its first letter capital, to begin a sentence.
-fn capital(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{awake, json};
@@ -2533,12 +2262,12 @@ mod tests {
                 idle(json!({
                     "idleMs": 120_000,
                     "sleepsAt": 1_790_001_000_000_i64,
-                    "lastActivity": {"at": 1_790_000_100_000_i64, "kind": "ssh-vm", "detail": "typing in a terminal of the devbox (laptop)"},
+                    "lastActivity": {"at": 1_790_000_100_000_i64, "kind": "devrex", "detail": "typing in \"Fix the login\""},
                     "agents": [{"name": "claude", "terminal": "pts/2", "state": "waiting", "waitingSince": 1_789_999_000_000_i64, "keepsAwake": false}],
                 })),
                 false,
                 Some(
-                    "nothing: it sleeps at 14:30 UTC (in 13m), unless you type, an agent works or a program runs; last activity 14:15 UTC, typing in a terminal of the devbox (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
+                    "nothing: it sleeps at 14:30 UTC (in 13m), unless you type, an agent works or a program runs; last activity 14:15 UTC, typing in \"Fix the login\"; waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
                 ),
             ),
             (

@@ -59,7 +59,6 @@ Each kind comes at once, batched every 30 minutes, or not at all. In the quiet h
 |---|---|
 | **Agents** | signs each agent in through its own page; which agent, model and effort new sessions start with |
 | **Connections** | MCP servers for all three agents, added by their address and signed in to on their own page. Agents use them and never see their keys |
-| **Your Mac** | connects a computer for `ssh devbox` ([ssh.md](ssh.md)), and says whether agents may use your Mac for iPhone apps ([mac.md](mac.md)) |
 | **Repositories** | each with its last sync, *Sync now*, and where docs are backed up |
 | **Devices** | who is signed in, with *Remove*; passkeys, the PIN |
 | **Terminal keys** | the eight keys above the phone's keyboard |
@@ -77,7 +76,7 @@ It is the command `standards machine` of [standards](https://github.com/prabhask
 - Don't answer, and it goes on trying. The devbox stays awake for it.
 - *Keep waiting* asks no more about that command. Its step then has a button, **Run on devbox**.
 - *Run it on devbox* counts for the rest of that session: its next heavy work tries GitHub for 3 minutes, then runs on the devbox.
-- For a Mac there is no devbox to choose, but *I'll connect my Mac*: it runs there as soon as it is connected.
+- For a Mac there is no devbox to choose: keep waiting, or skip it.
 - When a private repository's free minutes are used up, waiting can't help: you are asked at once, and once for each session.
 
 ## What an agent has to work with
@@ -89,17 +88,32 @@ It is the command `standards machine` of [standards](https://github.com/prabhask
 | Commits | the author from your dotfiles' git config, else your GitHub name and `noreply` address |
 | Docker | with Compose and Buildx, without `sudo`. One that is there is kept; Ubuntu's own Docker gets whichever of Compose and Buildx it lacks |
 | Eyes | [`playwright-cli`](https://playwright.dev/docs/getting-started-cli) with Chromium and WebKit, and `qa shots`: they open a page, click through it and look at pictures of it. A repository's own `npx playwright install` needs no root |
-| Phones | an Android emulator on a machine of GitHub's, and the iOS Simulator on your Mac or one of GitHub's: build, tap, type, record ([mac.md](mac.md)) |
+| Phones | an Android emulator on a machine of GitHub's, and the iOS Simulator on one of GitHub's Macs: build, tap, type, record ([below](#iphone-apps)) |
 | Words for you | `devbox ask`, `devbox show`, `devbox doc`, `devbox schedule` |
 | Tools | compilers, Node, Python, search, database clients: [`packages.txt`](../crates/devbox-core/vm/packages.txt). Other toolchains come from your dotfiles ([dotfiles.md](dotfiles.md)) |
 
 They are told to check their own work and never to ask you to: a test first, then using what they built, then looking at it. `devbox doctor` checks the sign-ins, the author, Docker and the browser, with the fix for each.
 
+## iPhone apps
+
+Apple's iOS Simulator runs only on a Mac, so a session gets one of GitHub's to itself, for as long as the month's free minutes last (a private repository's count ten times). In the session, `mac` builds there and uses the app as a person would:
+
+| | |
+|---|---|
+| `mac run <command…>` | copies the repository there as it is, uncommitted work included, and runs the command in the copy. What git ignores stays in the devbox, so secrets in ignored files do not go over |
+| `mac sim [type]` | makes and boots one simulator, named `devbox` |
+| `mac look <file.png>`, `mac record <file.mp4> [seconds]` | a screenshot of it, or a recording, for the agent to look at |
+| `mac ui` | every element on its screen, with its label and where it is |
+| `mac tap`, `mac swipe`, `mac type` | uses the app |
+| `mac get <path> [to]` | brings a file back |
+
+It taps and reads the screen with [AXe](https://github.com/cameroncooke/AXe), which Apple's own tools cannot do.
+
 ## Behind Cloudflare Access
 
 A sign-in in front of `dev.<domain>` is fine, and is one more lock. Leave two paths open, each as an application of its own with a policy whose action is **Bypass** for **Everyone**:
 
-- `dev.<domain>/api`, which has a sign-in of its own and which your computers' set-up calls;
+- `dev.<domain>/api`, which has a sign-in of its own and which the health check calls;
 - `dev.<domain>/demo`, if anyone should see the demo.
 
 `code.<domain>` needs nothing open.

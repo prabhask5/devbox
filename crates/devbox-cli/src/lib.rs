@@ -25,7 +25,7 @@ pub mod terminal;
 pub mod wake;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use devbox_core::commands::{self, Front, Keys};
+use devbox_core::commands::{self, Front};
 use devbox_core::kept;
 use devbox_core::setup::{self, DownOptions, Paths, Routing, UpOptions};
 use devbox_core::system::{Host, System};
@@ -136,11 +136,6 @@ enum Command {
         /// Print the link as JSON, and do not wait
         #[arg(long)]
         json: bool,
-    },
-    /// The computers that may `ssh devbox`, and how SSH stands
-    Ssh {
-        #[command(subcommand)]
-        command: SshCommand,
     },
     /// What devbox kept before it removed or replaced something, and emptying it
     Archive {
@@ -397,54 +392,10 @@ impl ArchiveCommand {
     }
 }
 
-#[derive(Subcommand)]
-enum SshCommand {
-    /// List the keys that are let in, add one or remove one
-    Keys {
-        #[command(subcommand)]
-        action: Option<KeysAction>,
-        /// Print it as JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// The SSH host, the gateway's host key and whether the devbox lets the gateway in
-    Status {
-        /// Print it as JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// Lift the gateway's SSH ban of an address (`devbox status` lists the banned ones)
-    Unban {
-        /// The address, like 203.0.113.7
-        address: String,
-        /// Print the result as JSON
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum KeysAction {
-    /// Let a key in: a public key line, a file that holds one, or - to read it from standard input
-    Add {
-        /// The key, the file, or - for standard input
-        #[arg(allow_hyphen_values = true)]
-        key: String,
-        /// The computer's name [default: the key's comment]
-        #[arg(long)]
-        name: Option<String>,
-    },
-    /// Take a key away, by its name or its fingerprint
-    Remove {
-        /// The name or the fingerprint
-        which: String,
-    },
-}
-
 #[allow(clippy::struct_excessive_bools)] // one for each switch of `devbox up`
 #[derive(Args)]
 struct UpArgs {
-    /// The domain: DevRex is at dev.<domain>, the editor at code.<domain>, SSH at devbox.<domain>
+    /// The domain: DevRex is at dev.<domain>, the editor at code.<domain>
     #[arg(long)]
     domain: Option<String>,
     /// DevRex's host, when it is not dev.<domain>
@@ -453,9 +404,6 @@ struct UpArgs {
     /// The editor's host, when it is not code.<domain>
     #[arg(long, value_name = "HOST")]
     code_host: Option<String>,
-    /// The SSH host, when it is not devbox.<domain>
-    #[arg(long, value_name = "HOST")]
-    ssh_host: Option<String>,
     /// The Incus instance [default: devbox]
     #[arg(long, value_name = "NAME")]
     instance: Option<String>,
@@ -508,9 +456,6 @@ struct UpArgs {
     /// Give the devbox this server's GitHub token: from gh, or from the environment
     #[arg(long, value_name = "SOURCE")]
     github_token_from: Option<TokenSource>,
-    /// SSH public keys for a new devbox's user [default: the keys you log in with]
-    #[arg(long, value_name = "FILE")]
-    ssh_keys: Option<PathBuf>,
     /// A directory with devbox built for the devbox, instead of a release
     #[arg(long, value_name = "DIR")]
     binaries: Option<PathBuf>,
@@ -534,9 +479,6 @@ struct UpArgs {
     /// Remove what closed terminals in the devbox left, automatically [default: as it is; on for a new devbox]
     #[arg(long, value_name = "ON|OFF")]
     cleanup: Option<OnOff>,
-    /// The port the gateway's SSH server listens on [default: 2222]
-    #[arg(long, value_name = "PORT")]
-    ssh_port: Option<u16>,
     /// The port the gateway's HTTP listener takes [default: 8080]
     #[arg(long, value_name = "PORT")]
     http_port: Option<u16>,
@@ -595,7 +537,7 @@ enum DotfilesCommand {
 }
 
 impl Command {
-    /// The command as it was typed, without its values: `devbox up`, `devbox ssh keys add`.
+    /// The command as it was typed, without its values: `devbox up`, `devbox archive clean`.
     fn typed(&self) -> String {
         let words = match self {
             Self::Up(_) => "up",
@@ -603,13 +545,6 @@ impl Command {
             Self::Update { .. } => "update",
             Self::Sync { .. } => "sync",
             Self::Passkey { .. } => "passkey",
-            Self::Ssh {
-                command: SshCommand::Keys { action: Some(KeysAction::Add { .. }), .. },
-            } => "ssh keys add",
-            Self::Ssh {
-                command: SshCommand::Keys { action: Some(KeysAction::Remove { .. }), .. },
-            } => "ssh keys remove",
-            Self::Ssh { command: SshCommand::Unban { .. } } => "ssh unban",
             Self::Doctor { fix: true, .. } => "doctor --fix",
             Self::Sleep { .. } => "sleep",
             Self::Archive { action: Some(ArchiveCommand::Clean { .. }), .. } => "archive clean",
@@ -622,8 +557,7 @@ impl Command {
     /// The most this command takes from its standard input, for a command that is given its
     /// input there: an agent's hook its session, the gateway's commands what they say. This is
     /// the one list: [`run`] reads the input for these and for nothing else, and gives it on as
-    /// `System::stdin`, which is the only place a command reads it from. `ssh keys add -` is not
-    /// here: it reads a key a person pastes, from the terminal, as a file.
+    /// `System::stdin`, which is the only place a command reads it from.
     fn input(&self) -> Option<u64> {
         match self {
             Self::Session { command: SessionCommand::Hook { .. } } => Some(1 << 20),
@@ -668,10 +602,8 @@ impl Command {
                 "Stopping",
                 Some("Asking the program to end, and ending it after five seconds if it has not"),
             ),
-            // `ssh` reads keys from the terminal and has a task of its own where it waits; so does
-            // `sleep`, after its question.
-            Self::Ssh { .. }
-            | Self::Sleep { .. }
+            // `sleep` has a task of its own where it waits, after its question.
+            Self::Sleep { .. }
             | Self::Archive { .. }
             | Self::Passkey { .. }
             | Self::Sync { .. }
@@ -1028,7 +960,7 @@ impl Here {
                 format!("`devbox {name}` runs on the server, not in the devbox: type it there")
             }),
             Self::Server => commands::DEVBOX_COMMANDS.contains(&name).then(|| {
-                format!("`devbox {name}` runs in the devbox, not on the server: `ssh devbox`, then type it there")
+                format!("`devbox {name}` runs in the devbox, not on the server: open a terminal in DevRex and type it there")
             }),
             Self::Unknown => None,
         }
@@ -1981,7 +1913,6 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         home: None,
         routes_follow: false,
         code_host: args.code_host.clone(),
-        ssh_host: args.ssh_host.clone(),
         instance: args.instance.clone(),
         set_aside: false,
         cpu: args.cpu,
@@ -2014,10 +1945,8 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         github_token: args.github_token_from.is_some(),
         new_github_token: None,
         no_install: args.no_install,
-        ssh_port: args.ssh_port,
         http_port: args.http_port,
         keep_asleep: args.keep_asleep,
-        ssh_keys: args.ssh_keys.clone(),
         binaries: args.binaries.clone(),
         release: args.release.clone(),
         cleanup: args.cleanup.map(|c| c == OnOff::On),
@@ -2119,8 +2048,7 @@ fn update(
 /// Exit code of `devbox doctor` when a check failed.
 pub const EXIT_UNHEALTHY: u8 = commands::EXIT_UNHEALTHY;
 
-/// `devbox status`, `doctor`, `ssh` and `passkey`: looking at a server that is set up,
-/// and changing what it lets in.
+/// `devbox status`, `doctor` and `passkey`: looking at a server that is set up.
 fn inspect(
     system: &dyn System,
     command: &Command,
@@ -2139,28 +2067,6 @@ fn inspect(
         }
         Command::Doctor { json, fix: false } => commands::doctor(&front, *json, stdout),
         Command::Doctor { fix: true, .. } => commands::doctor_fix(&front, stdout),
-        Command::Ssh { command } => match command {
-            SshCommand::Keys { action, json } => {
-                let keys = match action {
-                    None => Keys::List,
-                    Some(KeysAction::Add { key, name }) => {
-                        if key == "-" {
-                            let _ = writeln!(
-                                stderr,
-                                "Reading the public key from standard input: paste it, then Enter and Ctrl-D."
-                            );
-                        }
-                        Keys::Add { key, name: name.as_deref() }
-                    }
-                    Some(KeysAction::Remove { which }) => Keys::Remove(which),
-                };
-                commands::ssh_keys(&front, keys, *json, stdout)
-            }
-            SshCommand::Status { json } => commands::ssh_status(&front, *json, stdout),
-            SshCommand::Unban { address, json } => {
-                commands::ssh_unban(&front, address, *json, stdout)
-            }
-        },
         Command::Passkey { json } => commands::passkey(&front, *json, stdout),
         Command::Archive { action, json } => {
             commands::archive(&front, ArchiveCommand::asked(action.as_ref()), *json, stdout)
@@ -2173,11 +2079,6 @@ fn inspect(
             | Command::Doctor { json: true, .. }
             | Command::Passkey { json: true }
             | Command::Archive { json: true, .. }
-            | Command::Ssh {
-                command: SshCommand::Keys { json: true, .. }
-                    | SshCommand::Status { json: true }
-                    | SshCommand::Unban { json: true, .. }
-            }
     );
     terminal::finish(&owner, &kept::file(&Paths::from_env(system)), json, stdout, stderr);
     ended(done, stderr)
@@ -2738,13 +2639,10 @@ mod tests {
         said_to_read_stdin(&Cli::command(), "", &mut said);
         said.sort();
         // What clap says reads it, the words that run it, and whether `run` reads it for it.
-        let known: [(&str, &[&str], bool); 5] = [
+        let known: [(&str, &[&str], bool); 3] = [
             ("nudge --answer", &["nudge", "--answer"], true),
             ("nudge --tell", &["nudge", "--tell"], true),
             ("session hook", &["session", "hook", "claude", "working"], true),
-            // A key a person pastes: `setup::ssh::accepted` reads the terminal as a file.
-            ("ssh keys add", &["ssh", "keys", "add", "-"], false),
-            ("ssh keys add key", &["ssh", "keys", "add", "-"], false),
         ];
         assert_eq!(said, known.map(|(what, ..)| what.to_owned()), "what clap says reads stdin");
         for (what, words, given) in known {

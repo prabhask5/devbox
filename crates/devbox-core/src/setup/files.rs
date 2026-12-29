@@ -36,26 +36,20 @@ pub fn host_config(config: &Value) -> String {
     out
 }
 
-/// `ssh-host.json`, from the resolved host config: the SSH host's public name, which the
-/// gateway's SSH server puts in what it tells a refused client, and resolves to the house's own
-/// address (never banned). A file of its own, so that `gateway.toml` keeps the keys an older
-/// release reads. Under a program that embeds devbox, also how the user types devbox's commands
-/// (`command`), which the gateway names in what it tells a person; absent, it says `devbox`.
-#[must_use]
-pub fn ssh_host(config: &Value, command: Option<&str>) -> String {
-    let mut file = serde_json::json!({"v": 1, "host": config["hosts"]["ssh"]});
-    if let Some(command) = command.filter(|command| *command != "devbox") {
-        file["command"] = Value::from(command);
-    }
-    format!("{file}\n")
+/// How the user types devbox's commands under a program that embeds it (`moi devbox`), as `up`
+/// recorded it in `dev.json`, or an earlier devbox in a file of its own.
+pub(crate) fn command(system: &dyn System, paths: &Paths) -> Option<String> {
+    [paths.devrex(), super::earlier::command_file(paths)].iter().find_map(|path| {
+        let file: Value = serde_json::from_str(&super::read(system, path)?).ok()?;
+        file["command"].as_str().map(str::to_owned)
+    })
 }
 
-/// The program that embeds devbox on this host, as `up` recorded it in `ssh-host.json`
+/// The program that embeds devbox on this host, as `up` recorded it in `dev.json`
 /// (`moi devbox` → `moi`); `None` for devbox itself.
 #[must_use]
 pub fn embedder(system: &dyn System, paths: &Paths) -> Option<String> {
-    let file: Value = serde_json::from_str(&super::read(system, &paths.ssh_host_file())?).ok()?;
-    let command = file["command"].as_str()?;
+    let command = command(system, paths)?;
     command.split_whitespace().next().filter(|first| *first != "devbox").map(str::to_owned)
 }
 
@@ -75,7 +69,6 @@ pub(crate) fn gateway_config(config: &Value) -> String {
         "user": config["provision"]["user"].as_str().unwrap_or("dev"),
         "vm": config["vm"],
         "http": http,
-        "ssh": {"listen": at("gateway", "ssh_listen"), "wake_timeout": "180s"},
         "sleep": config["sleep"],
         "wake": {"sync_wait": at("gateway", "sync_wait")},
     });

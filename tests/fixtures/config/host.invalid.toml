@@ -12,7 +12,6 @@ mode = "hibernate"
 activity_bytes_per_min = -1
 [gateway]
 listen = "8080"
-ssh_listen = "off"
 sync_wait = "90"
 [routing]
 provider = "nginx"

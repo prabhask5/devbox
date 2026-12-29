@@ -13,10 +13,6 @@
     "listen": "172.18.0.1:8080",
     "host": "code.example.com"
   },
-  "ssh": {
-    "listen": ":2222",
-    "wake_timeout": "180s"
-  },
   "sleep": {
     "idle": "15m",
     "min_up": "5m",

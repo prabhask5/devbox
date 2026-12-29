@@ -285,16 +285,12 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	}
 
 	// startGateway runs a fresh gateway with empty state and returns how to stop it.
-	var gatewayAddr, sshAddr atomic.Pointer[string]
+	var gatewayAddr atomic.Pointer[string]
 	generation := 0
 	var inside *box.Box // the devrexd of the devbox
 	startGateway := func() (stop func(), err error) {
 		generation++
 		httpListener, err := listen("127.0.0.1:0")
-		if err != nil {
-			return nil, err
-		}
-		sshProxy, err := listen("127.0.0.1:0")
 		if err != nil {
 			return nil, err
 		}
@@ -306,7 +302,7 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 		gw := gateway.New(gateway.Options{
 			Devrexd: inside.Socket, Web: roundTrip(internet),
 			ConfigDir: filepath.Join(dir, "etc"), StateDir: state,
-			IncusSocket: incus.Socket(), Version: "e2e", HTTP: httpListener, SSH: sshProxy,
+			IncusSocket: incus.Socket(), Version: "e2e", HTTP: httpListener,
 			FS: sys.OS(), Clock: sys.SystemClock(), Timings: timings, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 		})
 		gatewayCtx, cancel := context.WithCancel(ctx)
@@ -330,9 +326,8 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 				return nil, fmt.Errorf("the gateway made no SSH key in %s", upstream)
 			}
 		}
-		address, sshAddress := httpListener.Addr().String(), sshProxy.Addr().String()
+		address := httpListener.Addr().String()
 		gatewayAddr.Store(&address)
-		sshAddr.Store(&sshAddress)
 		return func() {
 			cancel()
 			<-done

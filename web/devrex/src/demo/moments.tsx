@@ -1085,7 +1085,6 @@ export const PLAYS: Record<Id, Play> = {
       "notifications",
       "agents",
       "connections",
-      "mac",
       "repositories",
       "devices",
       "devbox",

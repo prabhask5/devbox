@@ -1,7 +1,8 @@
-//! What devbox 1 left on a server that devbox 2 has no use for: its wake password, its push
-//! settings, its pairing files and the server's own shell through the gateway. The first `up` of
-//! devbox 2 leaves it all where it is, so that devbox 1, put back when that `up` fails, finds what
-//! it had; the next one takes it away. None of it is read, turned into something else or kept.
+//! What an earlier devbox left on a server that this one has no use for: devbox 1's wake password,
+//! push settings, pairing files and the server's own shell through the gateway, and devbox 2's SSH
+//! server. The first `up` of this devbox leaves it all where it is, so that the earlier one, put
+//! back when that `up` fails, finds what it had; the next one takes it away. None of it is turned
+//! into something else or kept.
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +16,8 @@ const END: &str = "# <<< devbox host shell";
 
 /// The files, whether they are there or not.
 pub(crate) fn files(paths: &Paths) -> Vec<PathBuf> {
-    let shell = paths.gateway_ssh().join("host_shell_ed25519_key");
+    let ssh = paths.gateway_ssh();
+    let shell = ssh.join("host_shell_ed25519_key");
     vec![
         paths.etc.join("secrets.toml"),
         paths.etc.join("ntfy.toml"),
@@ -24,13 +26,27 @@ pub(crate) fn files(paths: &Paths) -> Vec<PathBuf> {
         paths.state.join("gateway/pair-received.json"),
         shell.with_extension("pub"),
         shell,
+        paths.etc.join("authorized_keys"),
+        command_file(paths),
+        paths.etc.join("ssh-unban.json"),
+        ssh.join("host_ed25519_key"),
+        ssh.join("host_ed25519_key.pub"),
+        ssh.join("keys-used.json"),
+        ssh.join("keys-unsigned.json"),
     ]
 }
 
-/// Whether the gateway that ran here last was devbox 1's, by the release `up` recorded; a build
-/// without a release is this one.
+/// Where devbox 2 wrote how the user types its commands, beside its SSH host's name.
+pub(crate) fn command_file(paths: &Paths) -> PathBuf {
+    paths.etc.join("ssh-host.json")
+}
+
+/// Whether the gateway that ran here last was an earlier devbox's, by the release `up` recorded; a
+/// build without a release is this one.
 fn was_there(remembered: &serde_json::Value) -> bool {
-    remembered["gateway_release"].as_str().is_some_and(|tag| tag.starts_with("v1."))
+    remembered["gateway_release"]
+        .as_str()
+        .is_some_and(|tag| tag.starts_with("v1.") || tag.starts_with("v2."))
 }
 
 /// The table of devbox 1's config that turned the server's own shell on, as it stands in
@@ -50,9 +66,9 @@ pub(crate) fn kept(c: &Context, remembered: &serde_json::Value) -> String {
     if table.is_empty() { String::new() } else { format!("\n{}\n", table.join("\n").trim_end()) }
 }
 
-/// The step that takes it away, once devbox 2 has run here; `None` when there is nothing.
+/// The step that takes it away, once this devbox has run here; `None` when there is nothing.
 pub(crate) fn step(c: &Context, remembered: &serde_json::Value) -> Option<Step> {
-    let mut step = Step::new(0, "Devbox 1");
+    let mut step = Step::new(0, "Earlier devbox");
     let there: Vec<PathBuf> =
         files(c.paths).into_iter().filter(|path| c.system.exists(path)).collect();
     let user = block_of(c.system);
@@ -60,13 +76,16 @@ pub(crate) fn step(c: &Context, remembered: &serde_json::Value) -> Option<Step> 
         return None;
     }
     if was_there(remembered) {
-        step.say("its wake password, pushes and pairing are not used any more; their files go at the next `devbox up`, so that devbox 1 can come back if this one fails");
+        step.say("some of its files are not used any more; they go at the next `devbox up`, so that it can come back if this one fails");
         return Some(step);
     }
     if !there.is_empty() {
         let list: Vec<String> = there.iter().map(|path| path.display().to_string()).collect();
         step.act(
-            format!("- delete what devbox 1 used and nothing reads now: {}", list.join(", ")),
+            format!(
+                "- delete what the earlier devbox used and nothing reads now: {}",
+                list.join(", ")
+            ),
             Action::Remove(there),
         );
     }
@@ -82,7 +101,7 @@ pub(crate) fn step(c: &Context, remembered: &serde_json::Value) -> Option<Step> 
     Some(step)
 }
 
-/// The `authorized_keys` of a user of the server that holds devbox 1's block: the user who runs
+/// The `authorized_keys` of a user of the server that holds an earlier devbox's block: the user who runs
 /// this, or whoever `/home` has.
 pub(crate) fn block_of(system: &dyn System) -> Option<PathBuf> {
     let invoking = system.env("SUDO_USER").filter(|user| !user.is_empty() && user != "root");

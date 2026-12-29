@@ -168,15 +168,14 @@ type format struct {
 }
 
 var (
-	hostnameFormat       = &format{hostname, "expected a lowercase hostname like code.example.com"}
-	ipv4Format           = &format{ipv4, "expected an IPv4 address like 10.0.0.2"}
-	durationFormat       = &format{duration, "expected a duration like 15m or 90s"}
-	listenFormat         = &format{listen, "expected a listen address like :8080"}
-	listenOptionalFormat = &format{func(s string) bool { return s == "" || listen(s) }, "expected a listen address like :2222, or \"\" to turn it off"}
-	nameFormat           = &format{name, "expected a name of lowercase letters, digits and dashes"}
-	urlFormat            = &format{url, "expected an http:// or https:// URL"}
-	nonEmptyFormat       = &format{func(s string) bool { return s != "" }, "must not be empty"}
-	absPathFormat        = &format{func(s string) bool { return strings.HasPrefix(s, "/") }, "expected an absolute path"}
+	hostnameFormat = &format{hostname, "expected a lowercase hostname like code.example.com"}
+	ipv4Format     = &format{ipv4, "expected an IPv4 address like 10.0.0.2"}
+	durationFormat = &format{duration, "expected a duration like 15m or 90s"}
+	listenFormat   = &format{listen, "expected a listen address like :8080"}
+	nameFormat     = &format{name, "expected a name of lowercase letters, digits and dashes"}
+	urlFormat      = &format{url, "expected an http:// or https:// URL"}
+	nonEmptyFormat = &format{func(s string) bool { return s != "" }, "must not be empty"}
+	absPathFormat  = &format{func(s string) bool { return strings.HasPrefix(s, "/") }, "expected an absolute path"}
 )
 
 func all(s string, allowed func(byte) bool) bool {
@@ -281,10 +280,6 @@ var gatewaySpec = &field{kind: table, required: []string{"version", "user", "vm"
 	"http": {kind: table, def: map[string]any{}, fields: map[string]*field{
 		"listen": str(listenFormat, "127.0.0.1:8080"),
 		"host":   str(hostnameFormat, nil),
-	}},
-	"ssh": {kind: table, def: map[string]any{}, fields: map[string]*field{
-		"listen":       str(listenOptionalFormat, ":2222"),
-		"wake_timeout": str(durationFormat, "180s"),
 	}},
 	"sleep": {kind: table, def: map[string]any{}, fields: map[string]*field{
 		"idle":                   str(durationFormat, "5m"),

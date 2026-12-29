@@ -37,14 +37,14 @@ CI is the shared pipeline ([prabhask5/standards](https://github.com/prabhask5/st
 A fake is only worth something if it answers like the real thing, so each is held to a recording or a standard:
 
 - **Incus** (`fakes/incus`): the part of Incus's REST API devbox uses, on a unix socket, with delays and failures a test can switch on (a start that fails, a restore that fails, a socket that is gone) and a log of what it was asked. `fixtures/incus/` holds what a real Incus 6.0 answered; the fake is tested to answer with the same shapes. Like Incus, it restores saved memory only when a start asks for it. It has storage pools (`SetPool`: driver, source, total and used; `SilencePool` for one that cannot be measured); the host's `/proc`, `/sys` and disks beside it are `sys.FakeDisks`. The Rust fake Incus has the same (`pool_bytes`, `pool_driver`, `pool_source`, `pool_silent`). `fixtures/pool/cases.json` is the measure of a pool case by case, run by `go/pool` and `rust/tests/pool.rs`.
-- **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server with a shell, exec, sftp, forwards and agent forwarding).
+- **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server that runs the commands the gateway sends).
 
 - **What runs in DevRex's sessions**: `fakes/rex` speaks Rex's own protocol with real terminals, `fakes/claude` writes the transcript and runs the hooks that Claude Code does, and `fakes/model` is a model that does what its message says (`run`, `ask`, `write`…), for the three real agents. The tests of `go/devrexd` hold the first two to the real programs: with `DEVREX_REAL=1` the same tests run with Rex, Claude Code, Codex and opencode themselves, which `agents/live/devrexd.sh` does every night with the newest of each. `fakes/box` is a whole devrexd on them, for the browser.
-- **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds a host as a release left it (`v1.0.0/`: every file with mode and owner, and the VM's Incus settings), which the update's unattended `up` and `down` are run on.
+- **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the server's public address (`api.ipify.org`) for `doctor`. `fixtures/hosts/` holds a host as a release left it (`v1.0.0/`: every file with mode and owner, and the VM's Incus settings), which the update's unattended `up` and `down` are run on.
 
 ## Real programs (`container/`)
 
-`standards run container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The host's OpenSSH client and, in a second container, the real Rex client (through `rex __internal dial-stdio` over `ssh devbox`) go through the gateway across wakes; one test puts the built `devbox` into the VM, and a shell in a Rex terminal draws the gateway's line and its prompt again across a wake. It needs Docker and the network; without the build tag `container` (`go test ./...`) it is not there.
+`standards run container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The gateway sleeps and wakes it, and waits for the real Rex; one test puts the built `devbox` into the VM, and a shell in a Rex terminal draws the gateway's line and its prompt again across a wake. It needs Docker and the network; without the build tag `container` (`go test ./...`) it is not there.
 
 ## End to end (`e2e/`)
 
@@ -54,7 +54,7 @@ DevRex is at `https://127.0.0.1:27102` in the same stack. `demo.spec.ts` plays e
 
 Every scenario runs in two projects: WebKit with an iPhone profile, and desktop Chromium.
 
-SSH is tested with the real OpenSSH client in `go/gateway/openssh_test.go`, because it needs no browser.
+
 
 Two Rust test files go through a real boundary, where two parts that are each tested alone meet, and need the program on the machine: `rust/tests/binary.rs` runs the built `devbox` on a real pty and with a real pipe (`script`, from util-linux); `rust/tests/sync_matrix.rs` and `sessions.rs` run the cleanup on real git repositories.
 

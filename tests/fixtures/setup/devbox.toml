@@ -9,12 +9,10 @@ manager = "none"
 
 [gateway]
 listen = "172.18.0.1:8080"
-ssh_listen = ":2222"
 sync_wait = "90s"
 
 [hosts]
 code = "code.example.com"
-ssh = "devbox.example.com"
 
 [monitor]
 
