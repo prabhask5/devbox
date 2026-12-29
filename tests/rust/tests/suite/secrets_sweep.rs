@@ -1,6 +1,6 @@
 //! The secrets of a host never leave their files. This runs every
 //! host command of the CLI on a host that is set up — with a GitHub token
-//! and the link that makes a passkey — and looks for each of them in everything the commands
+//! and the link for the passcode — and looks for each of them in everything the commands
 //! print, in the arguments and environment of every program they run (which other users of
 //! the machine can read), and in every file that is not a secrets file.
 
@@ -113,13 +113,13 @@ fn no_secret_of_the_host_is_printed_passed_as_an_argument_or_written_outside_its
     said.push_str(&traces(&system));
 
     // The link's key is printed for the user, once, and is in no file and no argument.
-    let link = devbox_core::setup::passkey::link(&system, &devbox_core::setup::Paths::default())
+    let link = devbox_core::setup::passcode::link(&system, &devbox_core::setup::Paths::default())
         .unwrap()
         .url;
     said.push_str(&traces(&system));
     let secrets = [
         ("the GitHub token", "FAKE-github-token".to_owned()),
-        ("the key of a passkey's link", link.rsplit('/').next().unwrap().to_owned()),
+        ("the key of a passcode's link", link.rsplit('/').next().unwrap().to_owned()),
     ];
     assert!(secrets.iter().all(|(_, secret)| secret.len() >= 10), "{secrets:?}");
 

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -27,9 +28,11 @@ import (
 
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/devrexd"
+	"github.com/prabhask5/devbox/tests/fakes/agents"
 	"github.com/prabhask5/devbox/tests/fakes/claude"
 	"github.com/prabhask5/devbox/tests/fakes/model"
 	"github.com/prabhask5/devbox/tests/fakes/rex"
+	"github.com/prabhask5/devbox/tests/go/described"
 )
 
 var real = os.Getenv("DEVREX_REAL") != ""
@@ -40,8 +43,15 @@ func TestMain(m *testing.M) {
 		switch os.Args[1] {
 		case "fake-claude":
 			os.Exit(claude.Main(os.Args[2:]))
-		case "session", "hook", "relay", "mcp", "doc", "ask", "show", "schedule", "machine", "mac", "check":
+		case "fake-codex":
+			os.Exit(agents.Codex(os.Args[2:]))
+		case "fake-opencode":
+			os.Exit(agents.OpenCode(os.Args[2:]))
+		case "session", "hook", "relay", "mcp", "artifact", "doc", "ask", "show", "schedule", "machine", "mac", "check":
 			os.Exit(devrexd.Main("test", os.Args[1:]))
+		}
+		if !strings.HasPrefix(os.Args[1], "-") {
+			os.Exit(1) // a command of devbox's that is not devrexd's: there is no devbox here
 		}
 	}
 	os.Exit(m.Run())
@@ -88,10 +98,13 @@ func start(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PATH", filepath.Join(home, ".local/bin")+":"+os.Getenv("PATH"))
 	// The commands of devbox's that agents use are devrexd's.
 	h.program("devbox", "exec '"+self+"' \"$@\"")
 	if !real {
-		h.program("claude", "exec '"+self+"' fake-claude \"$@\"")
+		for _, name := range []string{"claude", "codex", "opencode"} {
+			h.program(name, "exec '"+self+"' fake-"+name+" \"$@\"")
+		}
 	}
 	h.repo("app")
 	runtime := filepath.Join(home, "run")
@@ -255,6 +268,9 @@ func (h *harness) until(what string, most time.Duration, f func() bool) {
 	h.t.Fatalf("timed out waiting for: %s", what)
 }
 
+// inside is what only devbox's own programs ask for.
+var inside = regexp.MustCompile(`^(artifact|schedule|gateway|ready|mac)\b`)
+
 func (h *harness) call(method, path string, v, into any) error {
 	h.t.Helper()
 	var in io.Reader = http.NoBody
@@ -271,6 +287,11 @@ func (h *harness) call(method, path string, v, into any) error {
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s %s: %s %s", method, path, resp.Status, data)
+	}
+	if !inside.MatchString(path) {
+		if err := described.Check(method, path, data); err != nil {
+			h.t.Error(err)
+		}
 	}
 	if into != nil {
 		return json.Unmarshal(data, into)

@@ -1,13 +1,15 @@
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
+import type { SceneName } from "../mech/scenes.ts";
 import { useFlip, usePresence } from "../motion.ts";
-import { clock, few } from "../text.ts";
+import { clock } from "../text.ts";
 import type { Schedule, Session } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, ShapeCard, ShapeHead, ShapeRows, Switch } from "../ui/kit.tsx";
 import { WhileAsleep } from "../ui/shell.tsx";
-import { Preview, SessionRow, Status } from "./cards.tsx";
+import { Preview, Pulse, SessionRow, Status } from "./cards.tsx";
 import { AsleepPill } from "./artifacts.tsx";
 import { NewButton } from "./dashboard.tsx";
 import { ScheduleSheet } from "./sheets.tsx";
@@ -33,7 +35,7 @@ export function Sessions({ first = "All" }: { first?: Filter }): JSX.Element {
     pick(first);
   }, [first]);
   return (
-    <Page ready={all !== undefined} shape={<Shape phone={phone} />}>
+    <Page ready={all !== undefined} of={["sessions"]} shape={<Shape phone={phone} />}>
       {all === undefined ? null : <List all={all} filter={filter} pick={pick} />}
     </Page>
   );
@@ -88,24 +90,66 @@ function List({
   );
 }
 
+/** What each list says when nothing is in it, and what DevRex does meanwhile. */
+const NONE: Record<Filter, { scene: SceneName; title: string; about: string }> = {
+  All: {
+    scene: "bays",
+    title: "Every bay is free",
+    about: "Start a session, and an agent goes to work in a copy of your repository.",
+  },
+  Running: {
+    scene: "nut",
+    title: "Nothing is running",
+    about: "Every session has done its part. This is what DevRex does with a quiet minute.",
+  },
+  "Needs you": {
+    scene: "lamps",
+    title: "Nobody is waiting on you",
+    about: "When an agent has a question, its lamp goes on here and on your phone.",
+  },
+  Agents: {
+    scene: "pads",
+    title: "No agent is on its pad",
+    about: "Claude Code, Codex and opencode start from here, each in its own copy.",
+  },
+  Terminals: {
+    scene: "prompt",
+    title: "No terminal is open",
+    about: "A shell on devbox, which stays open while you are away.",
+  },
+  Scheduled: {
+    scene: "clock",
+    title: "Nothing runs by itself yet",
+    about: "Make one here, or ask an agent to. devbox wakes for it and sleeps again.",
+  },
+};
+
 // Past this many, only the cards near the screen are drawn.
 const MANY = 60;
 
 function Cards({ list, filter }: { list: Session[]; filter: Filter }): JSX.Element {
-  const { phone, go } = useUi();
+  const { phone, go, begin } = useUi();
   const box = useRef<HTMLDivElement>(null);
   const shown = usePresence(list, (s) => s.id, filter);
   const part = useWindow(box, shown.length, phone ? 64 : 140 + 12, phone ? 1 : 3);
   useFlip(box, shown.length > MANY ? 0 : shown.map((x) => x.item.id + x.is).join() + filter);
   if (shown.length === 0) {
+    const e = NONE[filter];
     return (
-      <div class="emp it">
-        <p>
-          {filter === "All"
-            ? "No session is open. Start one with New session."
-            : `No session here. ${few(0).replace("no", "Nothing")} matches ${filter.toLowerCase()}.`}
-        </p>
-      </div>
+      <Empty key={filter} scene={e.scene} title={e.title} about={e.about}>
+        {filter === "Needs you" || filter === "Scheduled" ? undefined : (
+          <button
+            type="button"
+            class="btn p"
+            onClick={() => {
+              begin(filter === "Terminals" ? { terminal: true } : {});
+            }}
+          >
+            {ICON.plus}
+            {filter === "Terminals" ? "New terminal" : "New session"}
+          </button>
+        )}
+      </Empty>
     );
   }
   const some = shown.slice(part.from, part.to);
@@ -125,7 +169,8 @@ function Cards({ list, filter }: { list: Session[]; filter: Filter }): JSX.Eleme
         <button
           key={s.id}
           type="button"
-          class={`sc ${is}`}
+          class={`sc ${s.state} ${is}`}
+          data-of={`sessions/${s.id}`}
           data-key={s.id}
           onClick={(e) => {
             go(`/sessions/${s.id}`, "swap", e.currentTarget.getBoundingClientRect());
@@ -138,7 +183,7 @@ function Cards({ list, filter }: { list: Session[]; filter: Filter }): JSX.Eleme
               <b>{s.title}</b>
               <small>
                 <span class="st" style={{ fontWeight: 450 }}>
-                  <Dot state={s.state} />
+                  {s.state === "run" ? <Pulse /> : <Dot state={s.state} />}
                   <Status text={s.status} />
                 </span>
               </small>
@@ -169,7 +214,7 @@ function coming(t: number, now: number): string {
 
 /** What runs by itself, with its next time and a switch. */
 function Scheduled(): JSX.Element {
-  const { phone, backend, toast, sheet, begin } = useUi();
+  const { phone, backend, toast, refused, sheet, begin } = useUi();
   const list = usePart((s) => s.schedules);
   const now = useNow();
   useEffect(() => backend.need("schedules"), []);
@@ -181,8 +226,7 @@ function Scheduled(): JSX.Element {
     );
   if (list.length === 0)
     return (
-      <div class="emp it">
-        <p>Nothing runs by itself yet. Make one here, or ask an agent to.</p>
+      <Empty scene={NONE.Scheduled.scene} title={NONE.Scheduled.title} about={NONE.Scheduled.about}>
         <button
           type="button"
           class="btn p"
@@ -192,7 +236,7 @@ function Scheduled(): JSX.Element {
         >
           {ICON.clock}New schedule
         </button>
-      </div>
+      </Empty>
     );
   return (
     <>
@@ -225,10 +269,10 @@ function Scheduled(): JSX.Element {
                   onClick={() => {
                     backend.act({ do: "schedule-run", id: s.id }).then(
                       () => {
-                        toast(`${s.title} starts`, { tick: true });
+                        toast(`${s.title} starts`);
                       },
                       () => {
-                        toast("It did not start");
+                        refused();
                       },
                     );
                   }}
@@ -241,7 +285,7 @@ function Scheduled(): JSX.Element {
                 on={s.on}
                 set={(on) => {
                   backend.act({ do: "schedule", schedule: { ...s, on } }).catch(() => {
-                    toast("It was not saved");
+                    refused();
                   });
                 }}
               />

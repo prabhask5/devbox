@@ -1,124 +1,276 @@
+// The demo: a mode of one tab, whose journeys play by themselves. What they show together: journeys.spec.ts.
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
-import { CATALOG } from "../../web/devrex/src/demo/catalog.ts";
-import type { Entry } from "../../web/devrex/src/demo/catalog.ts";
+import type { Locator, Page } from "@playwright/test";
+import type { Player } from "./player.ts";
 import { DEV } from "./stack.ts";
 
-// The demo is the app with invented work, so what holds here holds for the app: every screen,
-// state and transition plays to its end, on the website and the phone, with nothing in the console.
+const phone = (page: Page): boolean => size(page).width < 900;
+const size = (page: Page): { width: number; height: number } =>
+  page.viewportSize() ?? { width: 0, height: 0 };
+const box = async (it: Locator): Promise<{ x: number; y: number; width: number; height: number }> =>
+  (await it.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
 
-/** Fails the test on anything the page complains about, and on anything it loads from outside /demo,
- * the one path that is open where a sign-in stands in front of the rest. */
-function quiet(page: Page): string[] {
-  const said: string[] = [];
-  page.on("pageerror", (e) => said.push(`error: ${e.message}`));
-  page.on("console", (m) => {
-    if (m.type() === "error") said.push(`console: ${m.text()}`);
+const now = (
+  page: Page,
+): Promise<{ journey: number; step: number; held: boolean; going: boolean; far: number }> =>
+  page.evaluate(() => {
+    const { playing, far } = (window as unknown as Player).journeys;
+    return { journey: -1, step: -1, held: false, going: false, ...playing, far: far() };
   });
+const starts = (page: Page): Promise<number[]> =>
+  page.evaluate(() => (window as unknown as Player).journeys.parts.map((p) => p.from));
+/** The card is gone, and it plays as it is meant. */
+const there = (page: Page): Promise<void> =>
+  expect.poll(async () => (await now(page)).going, { timeout: 20_000 }).toBe(false);
+
+let wrong: string[] = [];
+let outside: string[] = [];
+test.beforeEach(async ({ page }) => {
+  wrong = [];
+  outside = [];
+  await page.addInitScript(() => {
+    sessionStorage.setItem("devrex-opened", "1");
+  });
+  page.on("pageerror", (e) => wrong.push(e.message));
+  page.on("console", (m) => {
+    if (m.type() === "error") wrong.push(m.text());
+  });
+  // Everything it needs is under /demo: the rest may be behind a sign-in.
   page.on("request", (r) => {
     const at = new URL(r.url());
-    if (at.protocol.startsWith("http") && !/^\/demo(\/|$)/.test(at.pathname))
-      said.push(`outside /demo: ${r.url()}`);
+    if (at.protocol.startsWith("http") && !/^\/demo(\/|$)/.test(at.pathname)) outside.push(r.url());
   });
-  return said;
+});
+test.afterEach(() => {
+  expect({ wrong, outside }).toEqual({ wrong: [], outside: [] });
+});
+
+const slip = (page: Page): Locator => page.getByRole("region", { name: "The demo" });
+const bar = (page: Page): Locator => page.getByRole("region", { name: "The journey", exact: true });
+const list = (page: Page): Locator => page.getByRole("region", { name: "Journeys" });
+const key = (page: Page, name: string): Locator =>
+  bar(page).getByRole("button", { name, exact: true });
+async function open(page: Page, to = "/demo"): Promise<void> {
+  await page.goto(`${DEV}${to}`);
+  await expect(slip(page)).toBeVisible();
+}
+async function play(page: Page, name: string): Promise<void> {
+  await open(page);
+  await list(page).getByRole("button", { name }).click();
+  await expect(bar(page)).toBeVisible();
+  await there(page);
 }
 
-const phone = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 760;
-
-test("the demo opens for anyone, and Show… lists what DevRex can look like", async ({ page }) => {
-  const said = quiet(page);
-  await page.goto(`${DEV}/demo`);
-  await page.getByRole("button", { name: "Show…" }).click();
-  await expect(
-    page.getByRole("navigation", { name: "Everything DevRex can look like" }),
-  ).toContainText("Powering up");
-  expect(said).toEqual([]);
-});
-
-test("on a computer the demo shows the phone too, in a window of its own", async ({ page }) => {
-  test.skip(phone(page), "a phone has one layout");
-  const said = quiet(page);
-  await page.goto(`${DEV}/demo`);
-  await page.getByRole("button", { name: "Phone", exact: true }).click();
-  const inside = page.frameLocator("iframe");
-  await expect(inside.locator(".tabs .tab")).toHaveCount(5);
-  await page.getByRole("button", { name: "Website", exact: true }).click();
-  await expect(page.locator("iframe")).toHaveCount(0);
-  expect(said).toEqual([]);
-});
-
-test("Play all goes from one moment to the next by itself", async ({ page }) => {
-  await page.goto(`${DEV}/demo`);
-  const name = page.locator(".demobar .dn8");
-  await page.getByRole("button", { name: "Play all" }).click();
-  await page.evaluate(() => {
-    (window as unknown as Player).devrexDemo.slow(8);
-  });
-  const first = await name.textContent();
-  await expect(name).not.toHaveText(first ?? "", { timeout: 20_000 });
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Play all" })).toBeVisible();
-});
-
-test("while the demo is on, every other page is its twin; Exit ends it", async ({ page }) => {
-  await page.goto(`${DEV}/demo`);
+test("it opens for anybody, with its journeys, and lasts in this tab until Exit", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await expect(page).toHaveTitle("DevRex demo");
+  await expect(list(page).getByRole("button", { name: "Play all" })).toBeVisible();
+  await expect(list(page).locator("li")).toHaveCount(12);
+  await slip(page).getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("3 things need you");
   await page.goto(`${DEV}/sessions`);
   await expect(page).toHaveURL(`${DEV}/demo/sessions`);
-  await page.getByRole("button", { name: "Exit", exact: true }).click();
-  await expect(page).toHaveURL(`${DEV}/sessions`);
-  await expect(page.locator(".demobar")).toHaveCount(0);
+  await expect(list(page), "only the start has them open").toHaveCount(0);
+  const other = await context.newPage();
+  await other.goto(`${DEV}/sessions`);
+  await expect(other, "another tab is the app's").toHaveURL(`${DEV}/sessions`);
+  await other.close();
+  outside = []; // on the way there
+  await slip(page).getByRole("button", { name: "Exit" }).click();
+  await expect(page).toHaveURL(`${DEV}/`);
+  await expect(slip(page)).toHaveCount(0);
+  outside = []; // that was the app
+  wrong = []; // which nobody is signed in to
 });
 
-/** What the demo gives the tests: any moment, at any speed. */
-interface Player {
-  devrexDemo: { play: (id: string) => void; slow: (rate: number) => void };
-}
+test("a journey plays by itself, and its bar lies over a page that never moves for it", async ({
+  page,
+}) => {
+  await open(page);
+  await slip(page).getByRole("button", { name: "Close" }).click();
+  const at = async (): Promise<unknown> => [await box(page.locator("#app .main"))];
+  const before = await at();
+  await slip(page).getByRole("button", { name: "Journeys" }).click();
+  await list(page).getByRole("button", { name: "What needs you" }).click();
+  await there(page);
+  expect(await at()).toEqual(before);
+  const face = await box(bar(page).locator(".face"));
+  expect([face.width, face.height]).toEqual([
+    phone(page) ? Math.min(386, size(page).width - 16) : 420,
+    108,
+  ]);
+  expect(Math.abs(face.x + face.width / 2 - size(page).width / 2)).toBeLessThan(1);
+  await expect(bar(page).locator(".line .done")).toHaveCount((await starts(page)).length);
+  const first = await now(page);
+  await expect
+    .poll(async () => (await now(page)).step, { timeout: 20_000 })
+    .toBeGreaterThan(first.step);
+  expect((await now(page)).far).toBeGreaterThan(first.far);
+});
 
-// In parts, so that several machines can share them.
-const PARTS = 4;
-for (let part = 0; part < PARTS; part++) {
-  test(`every moment plays to its end, part ${String(part + 1)} of ${String(PARTS)}`, async ({
-    page,
-  }) => {
-    test.setTimeout(300_000);
-    const said = quiet(page);
-    await page.goto(`${DEV}/demo?frame`);
-    const all = CATALOG.filter(
-      (m: Entry) => m.only === undefined || (m.only === "phone") === phone(page),
-    ).map((m) => m.id);
-    expect(all.length).toBeGreaterThan(80);
-    await page.waitForFunction(() => "devrexDemo" in window);
-    const size = Math.ceil(all.length / PARTS);
-    for (const id of all.slice(part * size, (part + 1) * size)) {
-      await page.evaluate((m) => {
-        const { devrexDemo } = window as unknown as Player;
-        devrexDemo.slow(4);
-        devrexDemo.play(m);
-      }, id);
-      await expect(page.locator("html"), id).toHaveAttribute("data-demo", "over", {
-        timeout: 30_000,
-      });
-      // A press on what is not there, an error, a file that is missing: the console has each.
-      expect(said, id).toEqual([]);
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-        `${id} is wider than the screen`,
-      ).toBeLessThanOrEqual(0);
-    }
+test("the bar folds into a ring whose outline is the line, and opens again", async ({ page }) => {
+  await play(page, "What needs you");
+  const drawn = async (): Promise<number[]> => {
+    const r = bar(page).locator("rect");
+    return Promise.all(
+      ["width", "height", "rx"].map(async (n) => Math.round(Number(await r.getAttribute(n)))),
+    );
+  };
+  await key(page, "Collapse").click();
+  await expect.poll(drawn).toEqual([48, 48, 24]);
+  await expect(bar(page).locator(".face")).toBeHidden();
+  const ring = await box(key(page, "Open the bar"));
+  expect(size(page).width - ring.x - ring.width).toBeLessThanOrEqual(12);
+  await page
+    .getByRole("button", { name: "Stand still, on the page" })
+    .click({ position: { x: 100, y: 400 } });
+  await expect(bar(page).locator(".stands")).toHaveCSS("opacity", "1");
+  await key(page, "Open the bar").click();
+  await expect.poll(async () => (await drawn())[1]).toBe(108);
+});
+
+test("with less motion the bar changes at once, and the journey plays", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await play(page, "What needs you");
+  await key(page, "Collapse").click();
+  await page.waitForTimeout(150);
+  await expect(bar(page).locator("rect")).toHaveAttribute("width", "48.00");
+  const { step } = await now(page);
+  await expect.poll(async () => (await now(page)).step, { timeout: 20_000 }).toBeGreaterThan(step);
+});
+
+test("a phone's own keyboard stays down while a journey plays, and comes once it is over", async ({
+  page,
+}) => {
+  await play(page, "One session, from start to end");
+  const field = page.getByPlaceholder("What should it do?");
+  await expect(field).toBeFocused({ timeout: 20_000 });
+  await expect(field).toHaveAttribute("inputmode", "none");
+  await key(page, "Stop the journey").click();
+  await expect(bar(page)).toBeHidden();
+  await expect(field).not.toHaveAttribute("inputmode");
+});
+
+test("a touch on the page holds everything, in the middle of a movement too, and another goes on", async ({
+  page,
+}) => {
+  await play(page, "What needs you");
+  await page
+    .getByRole("button", { name: "Stand still, on the page" })
+    .click({ position: { x: 100, y: 400 } });
+  await expect(page.getByText("Touch to go on")).toHaveCSS("opacity", "1");
+  const still = (): Promise<number[]> =>
+    page.evaluate(() => [
+      (window as unknown as Player).journeys.far(),
+      ...document
+        .getAnimations()
+        .flatMap((a) =>
+          a.effect instanceof KeyframeEffect && a.effect.target?.closest(".demo-layer") === null
+            ? [Number(a.currentTime)]
+            : [],
+        ),
+    ]);
+  const was = await still();
+  expect(was.length, "something moves").toBeGreaterThan(1);
+  await page.waitForTimeout(1500);
+  expect(await still()).toEqual(was);
+  await page
+    .getByRole("button", { name: "Go on, on the page" })
+    .click({ position: { x: 100, y: 400 } });
+  await expect.poll(async () => (await now(page)).far).toBeGreaterThan(was[0] ?? 1);
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await now(page)).held).toBe(true);
+});
+
+test("the line goes to a part, by a tap or drawn along, and says its name", async ({ page }) => {
+  await play(page, "One session, from start to end");
+  const { x, y, width } = await box(bar(page).getByRole("slider"));
+  const { ends, parts } = await page.evaluate(() => {
+    const p = (window as unknown as Player).journeys;
+    return { ends: p.ends(), parts: p.parts };
   });
-}
+  // The line begins six pixels into what takes a finger for it.
+  const middle = (i: number): number =>
+    x + 6 + (width - 12) * (((ends[i - 1] ?? 0) + (ends[i] ?? 0)) / 2);
+  await page.mouse.move(middle(1), y + 10);
+  await page.mouse.down();
+  await page.mouse.move(middle(3), y + 10, { steps: 5 });
+  await expect(bar(page).locator("p")).toHaveText(parts[3]?.name ?? "");
+  await page.mouse.up();
+  await expect(page.locator(".demo-card[data-on] h1")).toHaveText(parts[3]?.name ?? "");
+  await expect(page.locator(".demo-card[data-on] p")).toHaveText(
+    `Part 4 of ${String(parts.length)}\nOne session, from start to end`,
+  );
+  await there(page);
+  expect((await now(page)).step).toBe(parts[3]?.from);
+  await page.mouse.click(middle(1), y + 10);
+  await there(page);
+  expect((await now(page)).step, "back is from the beginning").toBe(parts[1]?.from);
+  await expect(page.locator(".demo-card[data-on]")).toHaveCount(0);
+});
+
+test("back is a music player's, and the ends are gray", async ({ page }) => {
+  await play(page, "What needs you");
+  await expect(key(page, "The part before")).toBeDisabled();
+  await key(page, "The next part").click();
+  await there(page);
+  const parts = await starts(page);
+  expect((await now(page)).step).toBe(parts[1]);
+  await page.waitForTimeout(3200);
+  await key(page, "The part before").click();
+  await there(page);
+  expect((await now(page)).step, "later it begins this one again").toBe(parts[1]);
+  await key(page, "The part before").click();
+  await there(page);
+  expect((await now(page)).step, "at once it is the one before").toBe(0);
+  await key(page, "The next journey").click();
+  await expect(page.locator(".demo-card[data-on] h1")).toHaveText("One session, from start to end");
+  await expect(page.locator(".demo-card[data-on] p")).toContainText(/^3 of 12/);
+  await there(page);
+  await key(page, "The journey before").click();
+  await there(page);
+  expect((await now(page)).journey).toBe(1);
+  await page.evaluate(() => {
+    (window as unknown as Player).journeys.start(11);
+  });
+  await there(page);
+  await expect(key(page, "The next journey")).toBeDisabled();
+});
+
+test("stopped, one is where it was and can press everything, and can go on with it", async ({
+  page,
+}) => {
+  await play(page, "What needs you");
+  await key(page, "The next part").click();
+  await there(page);
+  await key(page, "Stop the journey").click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(slip(page)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`^${DEV}/demo`));
+  await page.goto(`${DEV}/demo/sessions`);
+  await page.locator('[data-key="list"]').click();
+  await expect(page.locator(".msgs")).toContainText("120 fps");
+  await slip(page).getByRole("button", { name: "Journeys" }).click();
+  await list(page).getByRole("button", { name: "Go on with 2, What needs you" }).click();
+  await there(page);
+  expect((await now(page)).step).toBe((await starts(page))[1]);
+});
 
 test("a question is answered in place, and the next one takes its room", async ({ page }) => {
-  await page.goto(`${DEV}/demo`);
+  await open(page, "/demo/");
+  await slip(page).getByRole("button", { name: "Close" }).click();
   const title = page.getByRole("heading", { level: 1 });
-  const n = Number.parseInt((await title.textContent()) ?? "", 10);
+  await expect(title).toHaveText("3 things need you");
   await page.getByRole("button", { name: "30 days" }).click();
-  await expect(title).toHaveText(new RegExp(`${String(n - 1)} things need you`));
+  await expect(title).toHaveText("2 things need you");
   await expect(page.locator(".need.lead .q")).toHaveText(/real btrfs pool/);
 });
 
 test("back and forward go where the user was", async ({ page }) => {
-  await page.goto(`${DEV}/demo/sessions`);
+  await open(page, "/demo/sessions");
   await page.locator('[data-key="list"]').click();
   await expect(page).toHaveURL(`${DEV}/demo/sessions/list`);
   await expect(page.locator(".msgs")).toContainText("120 fps");
@@ -130,7 +282,7 @@ test("back and forward go where the user was", async ({ page }) => {
 });
 
 test("a message is sent with Enter and shows at once", async ({ page }) => {
-  await page.goto(`${DEV}/demo/sessions/list`);
+  await open(page, "/demo/sessions/list");
   await page.getByLabel("Message Claude Code").fill("Now do History too");
   await page.getByLabel("Message Claude Code").press("Enter");
   await expect(page.locator(".msg").last()).toHaveText("Now do History too");

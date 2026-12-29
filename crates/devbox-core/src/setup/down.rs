@@ -175,7 +175,7 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         (paths.config(), ""),
         (paths.gateway_config(), ""),
         (paths.devrex(), ""),
-        (paths.passkey(), ": the last link that made a passkey"),
+        (paths.passcode(), ": the last link of `devbox passcode`"),
         (paths.resize(), ": the size asked for at the devbox's next sleep"),
     ] {
         pass.remove(&path, what)?;
@@ -191,7 +191,7 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
     if !pass.done.is_empty() {
         pass.keep(
             &paths.state.join("gateway"),
-            "the gateway's key for the devbox, your passkeys, and what DevRex keeps",
+            "the gateway's key for the devbox, your passcode and passkeys, and what DevRex keeps",
         );
         pass.keep(&paths.github_token(), "the GitHub token you gave");
         pass.keep(

@@ -4,7 +4,11 @@ import { useNow, useUi } from "../context.ts";
 import { useLive } from "../store.ts";
 import { AGENT, plural, span } from "../text.ts";
 import type { Ask, Chat as ChatData, ChatItem, Question, Session, Shot, Tool } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
+import { Eyes } from "../ui/eyes.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
+import { say, unsay } from "../ui/slip.tsx";
+import { Perch } from "./cards.tsx";
 import { Composer } from "./composer.tsx";
 
 /** A session's conversation, or one of its subagents'. */
@@ -13,6 +17,10 @@ export function Chat({ s, chat }: { s: Session; chat: ChatData }): JSX.Element {
   const [mine, sent] = useState<{ id: string; text: string }[]>([]);
   const known = new Set(chat.items.map((i) => i.id));
   const pending = mine.filter((m) => !known.has(m.id));
+  // What has arrived is the chat's from then on, also when the chat lets go of its oldest.
+  useEffect(() => {
+    if (pending.length < mine.length) sent(pending);
+  });
   const parent = chat.items
     .flatMap((i) => (i.k === "subs" ? i.subs : []))
     .find((x) => x.id === sub);
@@ -96,6 +104,37 @@ function Messages({
   useEffect(() => {
     low.current = true;
   }, [more.length]);
+  // What is being read does not move: that there is more is said, with a way to it.
+  const had = useRef({ count: items.length, more: 0 });
+  useEffect(() => {
+    const h = had.current;
+    const came = items.length - h.count;
+    h.count = items.length;
+    if (low.current) h.more = 0;
+    else if (came > 0) {
+      h.more += came;
+      say({
+        text: `${String(h.more)} more ${plural(h.more, "message")}.`,
+        key: "more",
+        closes: true,
+        button: {
+          label: "Show",
+          do: () => {
+            low.current = true;
+            h.more = 0;
+            const e = list.current;
+            e?.scrollTo({ top: e.scrollHeight, behavior: "smooth" });
+          },
+        },
+      });
+    }
+  }, [items.length]);
+  useEffect(
+    () => () => {
+      unsay("more");
+    },
+    [],
+  );
   return (
     <div
       class="msgs"
@@ -103,9 +142,20 @@ function Messages({
       onScroll={(e) => {
         const t = e.currentTarget;
         low.current = t.scrollHeight - t.scrollTop - t.clientHeight < 60;
+        if (low.current && had.current.more > 0) {
+          had.current.more = 0;
+          unsay("more");
+        }
       }}
     >
-      <span class="push" />
+      <div class="push">
+        {sub !== undefined &&
+        (s.state === "run"
+          ? items.every((i) => i.k === "you")
+          : items.length === 0 && more.length === 0) ? (
+          <First s={s} />
+        ) : null}
+      </div>
       {items.map((i) => (
         <Item key={i.id} item={i} s={s} sub={sub} machine={machine} />
       ))}
@@ -114,6 +164,43 @@ function Messages({
           {m.text}
         </div>
       ))}
+      {s.state === "run" && sub !== undefined ? <Busy s={s} items={items} /> : null}
+    </div>
+  );
+}
+
+/** Nothing is said yet: DevRex brings the copy of the repository, or waits for the first word. */
+const First = ({ s }: { s: Session }): JSX.Element =>
+  s.state === "run" ? (
+    <Empty
+      small
+      scene="belt"
+      title={`${AGENT[s.agent]} is on its way`}
+      about={s.repo === undefined ? "It starts here." : `With its own copy of ${s.repo}.`}
+    />
+  ) : (
+    <Empty
+      small
+      scene="prompt"
+      title="Nothing is said yet"
+      about="Tell it what to do. It has its own copy to do it in."
+    />
+  );
+
+/** What the agent does now, and for how long: under everything it said, while it works. */
+function Busy({ s, items }: { s: Session; items: ChatItem[] }): JSX.Element | null {
+  const last = items.at(-1);
+  const now = useNow(1000);
+  const since = useRef({ of: "", at: now });
+  const of = `${s.status}${last?.id ?? ""}`;
+  if (since.current.of !== of) since.current = { of, at: now };
+  // Its words come letter by letter: that says enough.
+  if (last?.k === "say" && last.streaming === true) return null;
+  return (
+    <div class="busy9">
+      <Eyes mood="work" />
+      <span key={s.status}>{s.status}</span>
+      <em>{span(now - since.current.at)}</em>
     </div>
   );
 }
@@ -151,7 +238,7 @@ function Item({
         <div class={`msg mc ${item.fresh === true ? "in" : ""}`}>
           <b>
             {ICON.comment}
-            {item.texts.length} {plural(item.texts.length, "comment")} on {item.doc}
+            {item.texts.length} {plural(item.texts.length, "comment")} on {item.artifact}
           </b>
           {item.texts.map((t) => (
             <span key={t}>{t}</span>
@@ -227,13 +314,14 @@ export const Strip = ({ shots, open }: { shots: Shot[]; open: () => void }): JSX
 );
 
 function Dead({ item, s }: { item: ChatItem & { k: "dead" }; s: Session }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, refused } = useUi();
   const [busy, set] = useState(false);
   const [last, show] = useState(false);
   const old = useRef(performance.now());
   const at = new Date(item.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   return (
     <div class={`ask dead ${performance.now() - old.current < 50 ? "new" : ""}`}>
+      <Perch clip="fault" />
       <b>{AGENT[item.agent]} stopped unexpectedly</b>
       <p>
         Its program ended at {at}
@@ -250,7 +338,7 @@ function Dead({ item, s }: { item: ChatItem & { k: "dead" }; s: Session }): JSX.
             set(true);
             backend.act({ do: "resume", session: s.id }).catch(() => {
               set(false);
-              toast("It could not be resumed");
+              refused();
             });
           }}
         >
@@ -310,7 +398,7 @@ function Subs({
 
 /** Questions of an agent, one card after another; the answers go together. */
 function Asked({ ask, s }: { ask: Ask; s: Session }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, refused } = useUi();
   const [at, step] = useState(0);
   const [answers, set] = useState<string[][]>(() => ask.questions.map(() => []));
   const [own, write] = useState("");
@@ -330,7 +418,7 @@ function Asked({ ask, s }: { ask: Ask; s: Session }): JSX.Element {
     send(true);
     backend.act({ do: "answer", session: s.id, ask: ask.id, answers: all }).catch(() => {
       send(false);
-      toast("devbox did not take the answer");
+      refused();
     });
   };
   const fresh = performance.now() - old.current < 50 ? "new" : "";
@@ -496,7 +584,7 @@ export const alone = (chat: ChatData): boolean =>
 
 /** Sends what waits for a machine of GitHub's to devbox. */
 export function RunHere({ s }: { s: Session }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, refused } = useUi();
   const [sent, send] = useState(false);
   return (
     <button
@@ -507,7 +595,7 @@ export function RunHere({ s }: { s: Session }): JSX.Element {
         send(true);
         backend.act({ do: "here", session: s.id }).catch(() => {
           send(false);
-          toast("devbox did not take that");
+          refused();
         });
       }}
     >
@@ -560,7 +648,7 @@ function ToolRow({
             {t.where === "github" ? "GitHub" : "GitHub’s Mac"}
           </span>
         )}
-        {t.doc === undefined ? t.arg : <span class="dl">{t.arg}</span>}
+        {t.artifact === undefined ? t.arg : <span class="dl">{t.arg}</span>}
       </span>
       <em>
         {t.stopped === true
@@ -573,15 +661,15 @@ function ToolRow({
       </em>
     </>
   );
-  const doc = t.doc;
-  if (doc !== undefined) {
+  const artifact = t.artifact;
+  if (artifact !== undefined) {
     return (
       <div class="tool">
         <button
           type="button"
           class="th"
           onClick={() => {
-            go(`/artifacts/${doc}`, "push");
+            go(`/artifacts/${artifact}`, "push");
           }}
         >
           {head}

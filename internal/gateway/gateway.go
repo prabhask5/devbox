@@ -132,15 +132,15 @@ type Gateway struct {
 	site      *site.Handler            // the DevRex web app
 	devHost   atomic.Pointer[[]string] // the hosts it answers at; nil when there is none
 	// DevRex's API: set once, by New or by the config loop when dev.json comes, before devHost is.
-	api      *api.API
-	apiReady chan struct{} // closed when api is there
-	devrexd  devrexdLink   // the way to devrexd in the VM
-	brought  brought       // where it listens there
-	linkRead string        // the last passkey.json that was taken
-	probes   *http.Client
-	editor   editorSession
-	reports  *http.Client  // to the user's monitor of updates
-	pollNow  chan struct{} // asks the poll loop to run without waiting for its tick
+	api       *api.API
+	apiReady  chan struct{}     // closed when api is there
+	devrexd   devrexdLink       // the way to devrexd in the VM
+	brought   brought           // where it listens there
+	linksRead map[string]string // the files of a one-time link, as they were taken last
+	probes    *http.Client
+	editor    editorSession
+	reports   *http.Client  // to the user's monitor of updates
+	pollNow   chan struct{} // asks the poll loop to run without waiting for its tick
 
 	operations sync.WaitGroup // wakes and stops in progress
 
@@ -221,11 +221,12 @@ func New(opt Options) *Gateway {
 	g := &Gateway{
 		opt: opt, t: opt.Timings, clock: opt.Clock, fs: opt.FS, log: opt.Log,
 		vm: VMUnknown, phase: PhaseIdle,
-		pollNow:  make(chan struct{}, 1),
-		conns:    map[*trackedConn]struct{}{},
-		flights:  map[uint64]context.CancelFunc{},
-		subs:     map[chan struct{}]struct{}{},
-		apiReady: make(chan struct{}),
+		pollNow:   make(chan struct{}, 1),
+		conns:     map[*trackedConn]struct{}{},
+		flights:   map[uint64]context.CancelFunc{},
+		subs:      map[chan struct{}]struct{}{},
+		apiReady:  make(chan struct{}),
+		linksRead: map[string]string{},
 	}
 	if g.disks = opt.Disks; g.disks == nil {
 		g.disks = sys.OSDisks()

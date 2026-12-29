@@ -6,6 +6,8 @@ export class Refused extends Error implements Problem {
     readonly code: string,
     readonly text: string,
     readonly status = 0,
+    /** Seconds until it is worth another try; 0 when that is not said. */
+    readonly wait = 0,
   ) {
     super(text);
   }
@@ -33,7 +35,7 @@ export class Http {
 
   constructor(readonly place: Place) {}
 
-  /** The address of a path, for a WebSocket or a picture. */
+  /** The address of a path, for a WebSocket, a stream or a picture. */
   url(path: string, scheme: "http" | "ws" = "http"): string {
     const at = new URL(this.place.origin + VERSION + path, location.href);
     if (scheme === "ws") at.protocol = at.protocol === "http:" ? "ws:" : "wss:";
@@ -90,7 +92,12 @@ export class Http {
       throw new Refused("line", "devbox can't be reached now.", r.status);
     }
     if (r.ok) return value;
-    const p = value as Partial<Problem> | null;
-    throw new Refused(p?.code ?? "line", p?.text ?? "devbox did not answer.", r.status);
+    const said = (value as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new Refused(
+      said?.code ?? "line",
+      said?.message ?? "devbox did not answer.",
+      r.status,
+      Number(r.headers.get("Retry-After") ?? "0") || 0,
+    );
   }
 }

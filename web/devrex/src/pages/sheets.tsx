@@ -4,8 +4,12 @@ import { useNow, usePart, useUi } from "../context.ts";
 import type { Ui } from "../context.ts";
 import { plural, span } from "../text.ts";
 import type { Closing, Schedule, Session } from "../types.ts";
+import { Eyes } from "../ui/eyes.tsx";
 import { ICON } from "../ui/icons.tsx";
 import { Choice } from "../ui/kit.tsx";
+import { startsWith } from "../ui/model.tsx";
+import type { Picked } from "../ui/model.tsx";
+import { Mood } from "../ui/mood.tsx";
 import { alone } from "./chat.tsx";
 
 interface Line {
@@ -50,7 +54,7 @@ export function useDetails(s: Session): () => void {
 
 function Details({ s, close }: { s: Session; close: () => void }): JSX.Element {
   const ui = useUi();
-  const { backend, go, phone, sheet, toast } = ui;
+  const { backend, go, phone, sheet, refused } = ui;
   const chat = usePart((st) => st.chats[s.id]);
   const now = useNow();
   const to = (path: string): void => {
@@ -99,7 +103,7 @@ function Details({ s, close }: { s: Session; close: () => void }): JSX.Element {
         press: () => {
           close();
           backend.act({ do: "here", session: s.id }).catch(() => {
-            toast("devbox did not take that");
+            refused();
           });
         },
       });
@@ -185,7 +189,7 @@ function askClose(ui: Ui, s: Session): void {
 
 /** What closing a session takes with it; what is not on GitHub is lost, and it says so first. */
 function CloseSheet({ s, close }: { s: Session; close: () => void }): JSX.Element {
-  const { backend, go, toast } = useUi();
+  const { backend, go, toast, refused } = useUi();
   const [what, know] = useState<Closing>();
   const [bad, fail] = useState(false);
   const [busy, set] = useState(false);
@@ -256,16 +260,16 @@ function CloseSheet({ s, close }: { s: Session; close: () => void }): JSX.Elemen
               () => {
                 close();
                 go("/sessions", "pop");
-                toast(`Closed ${s.title}`, { tick: true });
+                toast(`Closed ${s.title}`);
               },
               () => {
                 set(false);
-                toast("It was not closed");
+                refused();
               },
             );
           }}
         >
-          {busy ? <span class="spin" /> : lost ? "Close and lose them" : "Close"}
+          {busy ? <Eyes mood="work" /> : lost ? "Close and lose them" : "Close"}
         </button>
       </div>
     </>
@@ -294,7 +298,7 @@ export function ScheduleSheet({
   close: () => void;
   first?: Partial<Schedule>;
 }): JSX.Element {
-  const { backend, toast, go, phone } = useUi();
+  const { backend, refused, go, phone } = useUi();
   const settings = usePart((s) => s.settings);
   const [text, type] = useState(first.text ?? "");
   const [repeat, choose] = useState<Schedule["repeat"]>(first.repeat ?? "weekdays");
@@ -304,8 +308,14 @@ export function ScheduleSheet({
   useEffect(() => backend.need("settings"), []);
   const kinds = settings?.agents.filter((a) => a.signedIn) ?? [];
   const names = { cc: "Claude Code", cx: "Codex", oc: "opencode", tm: "Terminal" };
-  const model = first.model ?? settings?.start.model ?? "";
-  const effort = first.effort ?? settings?.start.effort ?? "";
+  const [picked, chooses] = useState<Picked | undefined>(
+    first.model === undefined && first.effort === undefined
+      ? undefined
+      : { model: first.model ?? "", effort: first.effort ?? "" },
+  );
+  const models = settings?.agents.find((a) => a.kind === agent)?.models ?? [];
+  const { model, effort } =
+    picked ?? (agent === "tm" ? { model: "", effort: "" } : startsWith(settings, agent));
   return (
     <>
       <h3>{first.id === undefined ? "New session, later" : "Change the schedule"}</h3>
@@ -360,15 +370,21 @@ export function ScheduleSheet({
           aria-label="Agent"
           onChange={(e) => {
             take(e.currentTarget.value as Schedule["agent"]);
+            chooses(undefined);
           }}
         >
           {(kinds.length === 0 ? [{ kind: agent }] : kinds).map((k) => (
             <option key={k.kind} value={k.kind}>
-              {[names[k.kind], model, effort.toLowerCase()].filter(Boolean).join(", ")}
+              {names[k.kind]}
             </option>
           ))}
         </select>
       </label>
+      {models.length === 0 ? null : (
+        <div class="chips opts8">
+          <Mood models={models} value={{ model, effort }} set={chooses} />
+        </div>
+      )}
       <div class="shf">
         <span class="fit">It wakes devbox by itself</span>
         <button
@@ -399,7 +415,7 @@ export function ScheduleSheet({
                   go("/scheduled", phone ? "swap" : "swap");
                 },
                 () => {
-                  toast("It was not scheduled");
+                  refused();
                 },
               );
           }}
@@ -409,42 +425,4 @@ export function ScheduleSheet({
       </div>
     </>
   );
-}
-
-/** Asks before something that cannot simply be pressed again. */
-export function useAsk(): (o: {
-  title: string;
-  text: string;
-  yes: string;
-  danger?: boolean;
-  go: () => void;
-}) => void {
-  const { sheet } = useUi();
-  return (o) => {
-    sheet(
-      (close) => (
-        <>
-          <h3>{o.title}?</h3>
-          <p class="sub2">{o.text}</p>
-          <div class="two">
-            <button type="button" class="btn" onClick={close}>
-              Not now
-            </button>
-            <button
-              type="button"
-              class={`btn ${o.danger === true ? "dg" : "p"}`}
-              onClick={() => {
-                close();
-                o.go();
-              }}
-            >
-              {o.yes}
-            </button>
-          </div>
-        </>
-      ),
-      o.title,
-      420,
-    );
-  };
 }

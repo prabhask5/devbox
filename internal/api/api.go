@@ -13,12 +13,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/httpx"
@@ -36,7 +35,7 @@ type Place struct {
 // Setup is what `devbox up` told the gateway of DevRex.
 type Setup struct {
 	Places []Place
-	Party  string // what passkeys are bound to: "example.com"; a place outside it has the PIN only
+	Party  string // what passkeys are bound to: "example.com"; a place outside it has the passcode only
 }
 
 // Devbox is what the gateway does with the VM, as the API needs it.
@@ -70,7 +69,7 @@ type Options struct {
 
 // Timings are the API's intervals; tests shorten them.
 type Timings struct {
-	Beat    time.Duration // between heartbeats of the live line
+	Beat    time.Duration // between heartbeats of the live stream
 	Again   time.Duration // before the first try to reach devrexd again; it doubles
 	Longest time.Duration // between such tries
 	Answer  time.Duration // for devrexd to answer a request that is no stream
@@ -80,7 +79,7 @@ type Timings struct {
 
 // DefaultTimings are the production values.
 func DefaultTimings() Timings {
-	return Timings{Beat: 15 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: 5 * time.Second, Push: 2 * time.Second}
+	return Timings{Beat: 20 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: 5 * time.Second, Push: 2 * time.Second}
 }
 
 // Schema are the API's tables in gateway.db.
@@ -92,6 +91,7 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS tickets (hash TEXT PRIMARY KEY, device TEXT NOT NULL, host TEXT NOT NULL, until INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, how TEXT NOT NULL, passkey BLOB, made INTEGER NOT NULL, seen INTEGER NOT NULL, push TEXT NOT NULL DEFAULT '')`,
 	`CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, host TEXT NOT NULL, until INTEGER NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS api_tokens (id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, start TEXT NOT NULL, made INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, v TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, made INTEGER NOT NULL, body TEXT NOT NULL, zone TEXT NOT NULL, next INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0, owed INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, v BLOB NOT NULL)`,
@@ -107,6 +107,7 @@ type API struct {
 	log   *slog.Logger
 	setup atomic.Pointer[Setup]
 	mux   http.Handler
+	all   []Route
 	tries *httpx.LoginLimiter
 	in    signIns
 	box   *box
@@ -122,8 +123,8 @@ type API struct {
 	// One look at what is due at a time; when devbox was woken for a schedule, and when devrexd was
 	// last asked to start it.
 	web    *http.Client
-	vapid  *ecdsa.PrivateKey // of its push notifications
-	looks  map[*websocket.Conn]string
+	vapid  *ecdsa.PrivateKey   // of its push notifications
+	lines  map[string]*watched // the open streams, by what "ready" called them
 	pushes sync.WaitGroup
 
 	dueNow            sync.Mutex
@@ -139,7 +140,7 @@ func New(ctx context.Context, o Options) (*API, error) {
 	a := &API{
 		o: o, db: o.DB, hub: hub, log: o.Log, tries: httpx.NewLoginLimiter(),
 		challenges: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
-		looks: map[*websocket.Conn]string{}, web: &http.Client{Transport: o.Web, Timeout: 30 * time.Second},
+		lines: map[string]*watched{}, web: &http.Client{Transport: o.Web, Timeout: 30 * time.Second},
 		wokeFor: map[string]time.Time{}, triedFor: map[string]time.Time{},
 	}
 	a.closing, a.endLines = context.WithCancel(context.Background())
@@ -243,36 +244,81 @@ func (a *API) Place(host string) (p Place, code, ok bool) {
 	return Place{}, false, false
 }
 
+// Route is a path of the API: its method and the rest of it after /api/v1/, and who it answers.
+type Route struct {
+	Pattern string
+	Who     string // Anyone, SignedIn or DeviceOnly
+}
+
+// Who may ask for a route.
+const (
+	Anyone     = "anyone"
+	SignedIn   = "signed in" // a device, or a program with a token
+	DeviceOnly = "a device"  // never a token: who may come in, and what lets them
+)
+
+const notForTokens = "A token can't do that. Do it in DevRex, in Settings."
+
+// Routes are the gateway's own, for the API's description.
+func (a *API) Routes() []Route { return a.all }
+
 // routes ties each path to what answers it.
 func (a *API) routes() {
 	m := http.NewServeMux()
-	open := func(pattern string, h http.HandlerFunc) { m.HandleFunc(at(pattern), h) }
-	in := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
+	open := func(pattern string, h http.HandlerFunc) {
+		a.all = append(a.all, Route{pattern, Anyone})
+		m.HandleFunc(at(pattern), h)
+	}
+	with := func(pattern, who string, h func(http.ResponseWriter, *http.Request, *visitor)) {
+		a.all = append(a.all, Route{pattern, who})
 		m.HandleFunc(at(pattern), func(w http.ResponseWriter, r *http.Request) {
 			v := a.visitor(r)
 			if v == nil {
-				devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, "Sign in first.")
+				text := "Sign in first."
+				if bearer(r) != "" {
+					text = "This token is no good any more. Make another in Settings, API tokens."
+				}
+				devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, text)
+				return
+			}
+			if who == DeviceOnly && v.isProgram() {
+				devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, notForTokens)
 				return
 			}
 			a.seen(w, r, v)
 			h(w, r, v)
 		})
 	}
+	in := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
+		with(pattern, SignedIn, h)
+	}
+	own := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
+		with(pattern, DeviceOnly, h)
+	}
 
+	open("GET instance", a.getInstance)
+	open("GET openapi.json", a.getDescription)
 	open("GET me", a.getMe)
+	open("POST auth/passcode", a.usePasscode)
+	open("PUT auth/passcode", a.setPasscode)
+	own("POST auth/passcode/check", a.checkPasscode)
+	own("POST auth/passcode/later", a.notNow)
 	open("GET auth/passkey", a.askPasskey)
 	open("POST auth/passkey", a.usePasskey)
-	open("PUT auth/passkey", a.makePasskey)
-	open("POST auth/pin", a.usePIN)
-	in("PUT auth/pin", a.setPIN)
-	in("DELETE auth/pin", a.dropPIN)
+	own("PUT auth/passkey", a.makePasskey)
+	in("GET auth/passkeys", a.getPasskeys)
+	own("DELETE auth/passkeys/{id}", a.dropPasskey)
 	open("GET auth/link/{key}", a.linkState)
 	open("POST auth/link/{key}", a.openLink)
-	in("POST auth/ticket", a.makeTicket)
-	in("POST auth/out", a.signOut)
+	own("POST auth/ticket", a.makeTicket)
+	own("POST auth/out", a.signOut)
+	own("POST auth/out/everywhere", a.signOutAll)
 	in("GET devices", a.getDevices)
-	in("POST devices", a.addDevice)
-	in("DELETE devices/{id}", a.dropDevice)
+	own("POST devices", a.addDevice)
+	own("DELETE devices/{id}", a.dropDevice)
+	in("GET tokens", a.getTokens)
+	own("POST tokens", a.makeToken)
+	own("DELETE tokens/{id}", a.stopToken)
 
 	if a.o.Health != nil {
 		open("GET health", a.o.Health.ServeHTTP)
@@ -283,13 +329,14 @@ func (a *API) routes() {
 	in("POST power/sleep", a.sleep)
 	in("POST power/stay", a.stay)
 	in("GET live", a.serveLive)
+	in("PUT live/{line}", a.look)
 
 	in("GET settings", a.getSettings)
 	in("PATCH settings", a.setSettings)
 
-	in("GET push", a.getPush)
-	in("PUT push", a.setPush)
-	in("DELETE push", a.dropPush)
+	own("GET push", a.getPush)
+	own("PUT push", a.setPush)
+	own("DELETE push", a.dropPush)
 
 	in("GET schedules", a.getSchedules)
 	in("POST schedules", a.putSchedule)
@@ -302,6 +349,7 @@ func (a *API) routes() {
 		in(part, a.box.serve)
 		in(part+"/{rest...}", a.box.serve)
 	}
+	a.all = slices.DeleteFunc(a.all, func(r Route) bool { return !strings.Contains(r.Pattern, " ") })
 	m.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		devapi.Refuse(w, http.StatusNotFound, devapi.CodeGone, "There is nothing at this address.")
 	})
@@ -328,7 +376,7 @@ func editors(r *http.Request) bool {
 	case http.MethodGet:
 		return what == "me" || what == "health" || what == "power" || what == "live" || what == "auth/passkey"
 	case http.MethodPost:
-		return what == "auth/passkey" || what == "auth/pin" || what == "auth/ticket" || what == "power/wake" || what == "power/stay"
+		return what == "auth/passkey" || what == "auth/passcode" || what == "auth/ticket" || what == "power/wake" || what == "power/stay"
 	}
 	return r.Method == http.MethodOptions
 }

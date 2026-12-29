@@ -448,7 +448,7 @@ func firstSentence(s string) string {
 }
 
 // find is what @ in a message and the palette look through: files and folders of a session's
-// copy, and docs. The best match is first.
+// copy, and artifacts. The best match is first.
 func (d *Daemon) find(w http.ResponseWriter, r *http.Request) error {
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	type hit struct {
@@ -484,9 +484,9 @@ func (d *Daemon) find(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	for _, doc := range d.docs.all() {
-		if n := score(q, doc.Title); n > 0 {
-			hits = append(hits, hit{devapi.Found{Kind: "doc", Name: doc.Title, Where: cmp.Or(doc.Repo, "docs"), Value: "[[" + doc.Title + "]]"}, n})
+	for _, artifact := range d.artifacts.all() {
+		if n := score(q, artifact.Title); n > 0 {
+			hits = append(hits, hit{devapi.Found{Kind: "artifact", Name: artifact.Title, Where: cmp.Or(artifact.Repo, "artifacts"), Value: "[[" + artifact.Title + "]]"}, n})
 		}
 	}
 	slices.SortStableFunc(hits, func(a, b hit) int {
@@ -592,12 +592,6 @@ func (d *Daemon) historyFind(w http.ResponseWriter, r *http.Request, q string) e
 	return ok(w, ids)
 }
 
-func sortModels(models []devapi.Model) {
-	slices.SortFunc(models, func(a, b devapi.Model) int {
-		return cmp.Or(strings.Compare(a.About, b.About), strings.Compare(a.Name, b.Name))
-	})
-}
-
 // where says of a step that ran elsewhere where that was: the command itself says it, or a line of
 // `qa`, which stands before or after what the command printed.
 func where(t *devapi.Tool) {
@@ -627,11 +621,11 @@ func there(command string) string {
 	return onGitHub
 }
 
-var docCommand = regexp.MustCompile(`^devbox doc (\w+)(?: (\S+))?`)
+var artifactCommand = regexp.MustCompile(`^devbox (?:artifact|doc) (\w+)(?: (\S+))?`)
 
-// docStep shows a step that works on a doc as what it does with it.
-func docStep(t devapi.Tool) (devapi.Tool, bool) {
-	m := docCommand.FindStringSubmatch(t.Arg)
+// artifactStep shows a step that works on an artifact as what it does with it.
+func artifactStep(t devapi.Tool) (devapi.Tool, bool) {
+	m := artifactCommand.FindStringSubmatch(t.Arg)
 	if m == nil {
 		return t, false
 	}

@@ -14,6 +14,12 @@ body {
   overscroll-behavior: none;
   background: #0e1225;
 }
+@media (prefers-color-scheme: light) {
+  html:not([data-night]),
+  html:not([data-night]) body {
+    background: #eceef6;
+  }
+}
 html[data-night="0"],
 html[data-night="0"] body {
   background: #eceef6;
@@ -28,7 +34,7 @@ html[data-night="0"] body {
   position: fixed;
   inset: var(--bar) 0 0;
 }
-/* a phone's keyboard is up: the app has what is left (keyboard.ts) */
+/* a phone's keyboard is up: the app has what is left (viewport.ts) */
 html[data-keys] #app {
   --sab: 0px;
 }
@@ -70,10 +76,8 @@ html:has(.full) body {
   display: none;
 }
 .app.over > *,
-.app.over .toast,
 .app.over .lock,
 .app.over .full,
-.app.over .ed,
 .app.over .ov {
   pointer-events: auto;
 }
@@ -96,13 +100,6 @@ html:has(.full) body {
   color: var(--ink);
 }
 .nav[aria-current] svg {
-  color: var(--acc);
-}
-.tab[aria-current] {
-  color: var(--ink);
-  background: color-mix(in srgb, var(--ink) 9%, transparent);
-}
-.tab[aria-current] svg {
   color: var(--acc);
 }
 /* pages scroll by themselves, edge to edge */
@@ -138,17 +135,18 @@ html:has(.full) body {
   display: none;
 }
 .pg.fixed {
-  overflow: hidden;
+  overflow: clip;
 }
 .ph .pg {
   padding: 0 18px calc(120px + var(--sab));
 }
-.ph .pg.fixed {
-  padding-bottom: calc(24px + var(--sab));
-}
 .ph .detail .pg,
 .ph.detail .pg {
   padding-bottom: calc(30px + var(--sab));
+}
+.ph .pg.fixed,
+.ph.detail .pg.fixed {
+  padding-bottom: var(--foot);
 }
 .ph .nb {
   padding-top: calc(var(--sat) + 8px);
@@ -170,13 +168,6 @@ html:has(.full) body {
 }
 .drop {
   animation: drop2 0.5s var(--sp) both;
-}
-.tabs {
-  grid-template-columns: repeat(var(--n), 1fr);
-  bottom: max(18px, calc(var(--sab) - 8px));
-}
-.fab {
-  bottom: max(18px, calc(var(--sab) - 8px));
 }
 .opens {
   animation: opens 0.5s cubic-bezier(0.5, 0, 0.8, 0.4) 1.7s both;
@@ -446,13 +437,6 @@ textarea.prompt {
   outline: 0;
   width: 240px;
 }
-.over .toast {
-  left: calc(50% + 109px);
-}
-.over.ph .toast {
-  left: 50%;
-  bottom: calc(96px + var(--sab));
-}
 .app .flip {
   position: absolute;
 }
@@ -499,9 +483,6 @@ button.srow,
 }
 .app .cmenu button b {
   font-weight: 550;
-}
-.app .cmenu .acc svg {
-  color: var(--acc);
 }
 .app .cmenu .fl button {
   width: auto;
@@ -749,24 +730,18 @@ button.srow,
 .app .filec .srow {
   padding: 0 16px;
 }
-.fold8,
-.grown8 {
+.fold8 {
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows 0.42s var(--e);
 }
-.fold8 > div,
-.grown8 > div {
+.fold8 > div {
   overflow: hidden;
   min-height: 0;
 }
 .on > .fold8,
 .fold8.on {
   grid-template-rows: 1fr;
-}
-.grown8 {
-  grid-template-rows: 1fr;
-  animation: grown8 0.42s var(--e);
 }
 @keyframes grown8 {
   from {
@@ -802,7 +777,7 @@ button.srow,
   animation: grown8 0.42s var(--e);
   overflow: hidden;
 }
-/* docs */
+/* artifacts */
 .dsc {
   overflow-y: auto;
   scrollbar-width: none;
@@ -1007,14 +982,6 @@ button.srow,
   font-size: 14px;
   padding: 0 14px;
 }
-.up8 {
-  margin-bottom: 12px;
-}
-.app .btn.up8 {
-  height: 32px;
-  font-size: 13px;
-  padding: 0 13px 0 9px;
-}
 .banner.back8 {
   background: #8fe8cf;
   color: #14182e;
@@ -1143,9 +1110,6 @@ label.fld {
   font: 500 13.5px var(--fm);
   text-align: center;
 }
-.only8 > .sec:first-child {
-  display: none;
-}
 .srow .fl {
   flex: none;
 }
@@ -1179,52 +1143,6 @@ label.fld {
 }
 
 /* what stands before the app */
-.app .pins {
-  position: relative;
-}
-.pins input {
-  position: absolute;
-  inset: -10px;
-  opacity: 0;
-  width: calc(100% + 20px);
-}
-.app .full .pins input {
-  font-size: 16px;
-}
-.sheet .pins i {
-  box-shadow: inset 0 0 0 2px var(--c3);
-}
-.sheet .pins .on {
-  background: var(--acc);
-  box-shadow: none;
-}
-.sheet .pins {
-  display: flex;
-  justify-content: center;
-  margin: 8px 0 22px;
-}
-.qr svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.app .qr {
-  display: block;
-}
-.fades8 {
-  animation: in8 0.35s ease-out both;
-}
-.what8 {
-  max-width: min(640px, 86vw);
-  margin: 22px auto 0;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: rgb(255 255 255 / 0.07);
-  color: #aab1d0;
-  font: 12px/1.6 var(--fm);
-  white-space: pre-wrap;
-  text-align: left;
-}
 .app .lnk {
   border: 0;
   background: none;
@@ -1253,9 +1171,6 @@ label.fld {
 .pill svg {
   width: 14px;
   height: 14px;
-}
-.zz .tab[data-p="/artifacts"] {
-  opacity: 0.38;
 }
 .app:not(.ph) .full:has(.t3) > p {
   max-width: none;

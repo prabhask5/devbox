@@ -28,7 +28,7 @@ const (
 )
 
 const devrexdUnit = `[Unit]
-Description=DevRex in this devbox: its sessions, agents, docs and pictures
+Description=DevRex in this devbox: its sessions, agents, artifacts and pictures
 After=rex.service
 StartLimitIntervalSec=0
 

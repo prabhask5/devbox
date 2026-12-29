@@ -15,7 +15,7 @@ import (
 // files it keeps — and looks for each secret in all of it.
 func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	const pin = "482913"
+	const code = "482913"
 	var said strings.Builder
 	note := func(what string, resp response) {
 		said.WriteString("\n== " + what + "\n")
@@ -24,7 +24,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 		}
 		said.WriteString(resp.body)
 	}
-	paths := []string{"/", "/__devbox/health", "/__devbox/status", "/__devbox/history", "/__devbox/nope", "/setup", "/api/v1/me", "/api/v1/settings", "/api/v1/devices", "/api/v1/push", "/api/v1/auth/pin", "/api/v1/auth/link/FAKE"}
+	paths := []string{"/", "/__devbox/health", "/__devbox/status", "/__devbox/history", "/__devbox/nope", "/setup", "/api/v1/me", "/api/v1/settings", "/api/v1/devices", "/api/v1/push", "/api/v1/auth/passcode", "/api/v1/tokens", "/api/v1/auth/passkeys", "/api/v1/instance", "/api/v1/auth/link/FAKE"}
 	ask := func(when string, who ...requestOption) {
 		for _, host := range []string{codeHost, devHost, "other.example.com"} {
 			for _, path := range paths {
@@ -32,7 +32,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 					options := append([]requestOption{page}, who...)
 					body := ""
 					if method == http.MethodPost {
-						options, body = append(options, jsonBody), `{"pin": "000000"}`
+						options, body = append(options, jsonBody), `{"passcode": "000000"}`
 					}
 					note(when+" "+method+" "+host+path, h.do(method, host, path, body, options...))
 				}
@@ -41,8 +41,8 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	}
 	ask("a stranger, asleep")
 	user := h.signIn()
-	if resp := h.do("PUT", devHost, "/api/v1/auth/pin", `{"pin":"`+pin+`"}`, user.dev, jsonBody); resp.code != 200 {
-		t.Fatalf("the PIN: %d %s", resp.code, resp.body)
+	if resp := h.do("PUT", devHost, "/api/v1/auth/passcode", `{"was":"246810","passcode":"`+code+`"}`, user.dev, jsonBody); resp.code != 200 {
+		t.Fatalf("the passcode: %d %s", resp.code, resp.body)
 	}
 	h.press("wake")
 	h.wakeDone()
@@ -85,7 +85,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 			if info, _ := entry.Info(); info.Mode().Perm()&0o077 != 0 {
 				t.Errorf("%s has mode %04o", name, info.Mode().Perm())
 			}
-			for what, secret := range map[string]string{"the PIN": pin, "a cookie": inOf(user.dev)} {
+			for what, secret := range map[string]string{"the passcode": code, "a cookie": inOf(user.dev)} {
 				if strings.Contains(string(data), secret) {
 					t.Errorf("%s holds %s", name, what)
 				}
@@ -107,7 +107,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 		t.Fatalf("the surfaces were not driven: %d bytes", len(all))
 	}
 	secrets := map[string]string{
-		"the PIN": pin, "its hash": "$argon2id$", "the cookie at DevRex's address": inOf(user.dev), "the cookie at the editor's": strings.TrimPrefix(user.key, "devbox_in="),
+		"the passcode": code, "its hash": "$argon2id$", "the cookie at DevRex's address": inOf(user.dev), "the cookie at the editor's": strings.TrimPrefix(user.key, "devbox_in="),
 		"the SSH key": private["upstream_ed25519_key"],
 	}
 	for name, secret := range secrets {

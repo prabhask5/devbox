@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/devapi"
@@ -16,36 +17,18 @@ import (
 
 // Agents: who is signed in, and what models each has
 
-type agentState struct {
-	Kind     string         `json:"kind"`
-	SignedIn bool           `json:"signedIn"`
-	Plan     string         `json:"plan,omitempty"`
-	Models   []devapi.Model `json:"models"`
-}
-
-// offered keeps the models an agent said it has, for the sheet that starts the next session.
-func (d *Daemon) offered(kind string, models []devapi.Model) {
-	var had []devapi.Model
-	d.fact("models-"+kind, &had)
-	if len(models) == 0 || slices.EqualFunc(had, models, func(a, b devapi.Model) bool { return a.ID == b.ID && a.Name == b.Name }) {
-		return
-	}
-	if d.setFact("models-"+kind, models) == nil {
-		d.say("agent", kind)
-	}
-}
-
 func (d *Daemon) agents(w http.ResponseWriter, r *http.Request) error {
-	out := []agentState{}
-	for _, kind := range []string{devapi.Claude, devapi.Codex, devapi.OpenCode} {
-		a := agentState{Kind: kind, Models: []devapi.Model{}}
-		d.fact("models-"+kind, &a.Models)
-		a.SignedIn, a.Plan = d.signedIn(r.Context(), kind)
-		if kind == devapi.Claude {
-			a.Models = claudeModels
-		}
-		out = append(out, a)
+	kinds := []string{devapi.Claude, devapi.Codex, devapi.OpenCode}
+	out := make([]devapi.Agent, len(kinds))
+	var all sync.WaitGroup
+	for i, kind := range kinds {
+		all.Go(func() {
+			a := devapi.Agent{Kind: kind, Models: d.models(kind)}
+			a.SignedIn, a.Plan = d.signedIn(r.Context(), kind)
+			out[i] = a
+		})
 	}
+	all.Wait()
 	return ok(w, out)
 }
 
@@ -74,39 +57,6 @@ func (d *Daemon) signedIn(ctx context.Context, kind string) (in bool, plan strin
 		return err == nil && json.Unmarshal(data, &v) == nil && len(v) > 0, ""
 	}
 	return false, ""
-}
-
-// signIn opens the agent's own sign-in in a terminal: its page's address and its code stand
-// there, and what it wants typed goes there.
-func (d *Daemon) signIn(w http.ResponseWriter, r *http.Request) error {
-	argv := map[string][]string{
-		devapi.Claude: {"claude", "auth", "login"}, devapi.Codex: {"codex", "login", "--device-auth"}, devapi.OpenCode: {"opencode", "auth", "login"},
-	}[r.PathValue("kind")]
-	if argv == nil {
-		return gone("That agent")
-	}
-	s, err := d.program(r.Context(), "Sign in to "+agentName(r.PathValue("kind")), argv, func() { d.say("agent", r.PathValue("kind")) })
-	if err != nil {
-		return err
-	}
-	return ok(w, map[string]string{"session": s.k.ID})
-}
-
-// program is a terminal that runs one program and closes with it.
-func (d *Daemon) program(ctx context.Context, title string, argv []string, after func()) (*session, error) {
-	if _, err := d.rexNow(ctx); err != nil {
-		return nil, err
-	}
-	k := kept{ID: newID(), Agent: devapi.Plain, Title: title, Named: true, Place: "devbox", Dir: d.o.Home, Started: d.now(), State: devapi.Working, Status: "Running " + argv[0]}
-	s := d.newSession(k)
-	s.argv, s.after = argv, after
-	d.add(s)
-	s.keep(func(*kept) {})
-	if err := s.make(d.ctx, "", message{}); err != nil { //nolint:contextcheck // it runs on after the request
-		d.close(d.ctx, s) //nolint:contextcheck // as above
-		return nil, err
-	}
-	return s, nil
 }
 
 // Repositories
@@ -160,12 +110,12 @@ func (d *Daemon) repos(w http.ResponseWriter, _ *http.Request) error {
 		out = append(out, one)
 	}
 	slices.SortStableFunc(out, func(a, b repo) int { return btoi(b.Kept) - btoi(a.Kept) })
-	answer := map[string]any{"repos": out, "docsRepo": nil}
-	d.docs.mu.Lock()
-	if d.docs.repo != "" {
-		answer["docsRepo"] = map[string]any{"name": d.docs.repo, "waiting": d.docs.waiting}
+	answer := map[string]any{"repos": out, "artifactsRepo": nil}
+	d.artifacts.mu.Lock()
+	if d.artifacts.repo != "" {
+		answer["artifactsRepo"] = map[string]any{"name": d.artifacts.repo, "waiting": d.artifacts.waiting}
 	}
-	d.docs.mu.Unlock()
+	d.artifacts.mu.Unlock()
 	return ok(w, answer)
 }
 

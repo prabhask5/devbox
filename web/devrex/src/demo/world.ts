@@ -1,12 +1,14 @@
-import type { Act, Backend, Part, Problem, TerminalLine, TerminalSink } from "../backend.ts";
+import type { Act, Backend, Done, Part, Problem, TerminalLine, TerminalSink } from "../backend.ts";
+import { Refused } from "../net/http.ts";
 import { EMPTY, Store } from "../store.ts";
 import type { State } from "../store.ts";
 import type {
   Block,
+  Bot,
   Chat,
   Comment,
-  Doc,
-  Docs,
+  Artifact,
+  ArtifactList,
   Ended,
   Load,
   MemoryPart,
@@ -15,9 +17,21 @@ import type {
   Session,
   Settings,
   Shot,
+  SigningIn,
 } from "../types.ts";
-import { CHANGES, MODELS, fresh, list, planChat, reviewer, saved } from "./chats.ts";
-import { docs, info, markdown, version } from "./docs.ts";
+import {
+  CHANGES,
+  CODEX,
+  MODELS,
+  OPENCODE,
+  fresh,
+  list,
+  planChat,
+  reviewer,
+  saved,
+} from "./chats.ts";
+import type { Ui } from "../context.ts";
+import { artifacts, info, markdown, version } from "./artifacts.ts";
 import { shots } from "./shots.ts";
 
 // Invented work: a devbox with a few sessions, for looking at. Nothing here reaches a devbox.
@@ -49,7 +63,7 @@ export const sessions = (): Session[] => [
     status: "Running tests",
     started: START - 12 * M - 5 * S,
     activity: wave(3),
-    docs: [],
+    artifacts: [],
     preview: [
       [["$", "dim"], [" qa web --route /sessions"]],
       [["dev stack up in 2.1 s", "dim"]],
@@ -65,7 +79,7 @@ export const sessions = (): Session[] => [
     status: "Writing code",
     started: START - 25 * M - 5 * S,
     activity: wave(8),
-    docs: [],
+    artifacts: [],
     preview: [
       [["edit", "dim"], [" gateway/auth/passkey.go"]],
       [["+ func (s *Store) Verify(", "ok"]],
@@ -81,7 +95,7 @@ export const sessions = (): Session[] => [
     status: "Waiting on you",
     started: START - H - 5 * S,
     activity: wave(4),
-    docs: [],
+    artifacts: [],
     preview: [
       [["plan", "dim"], [" cookie, then code-server"]],
       [["? How long should the", "ask"]],
@@ -107,7 +121,7 @@ export const sessions = (): Session[] => [
     status: "Waiting on you",
     started: START - 2 * H - 5 * S,
     activity: wave(6),
-    docs: [],
+    artifacts: [],
     preview: [
       [["$", "dim"], [" cargo test init"]],
       [
@@ -137,7 +151,7 @@ export const sessions = (): Session[] => [
     status: "Streaming",
     started: START - 96 * M - 5 * S,
     activity: wave(5),
-    docs: [],
+    artifacts: [],
     preview: [
       [["00:41:07", "dim"], [" GET /planner 200"]],
       [["00:41:09", "dim"], [" build "], ["done", "ok"], [" 0.4 s"]],
@@ -153,7 +167,7 @@ export const sessions = (): Session[] => [
     status: "Resumes 14:00",
     started: START - 3 * H,
     activity: wave(2),
-    docs: [],
+    artifacts: [],
     preview: [
       [["usage limit reached", "dim"]],
       [["saved at step 4 of 6", "dim"]],
@@ -169,7 +183,7 @@ export const sessions = (): Session[] => [
     status: "Exited with an error",
     started: START - 40 * M,
     activity: wave(7),
-    docs: [],
+    artifacts: [],
     preview: [
       [["$", "dim"], [" pnpm lint"]],
       [["✕ 3 problems (3 errors)", "bad"]],
@@ -197,7 +211,7 @@ export const sessions = (): Session[] => [
     status: "Idle",
     started: START - 5 * H,
     activity: wave(1),
-    docs: [],
+    artifacts: [],
     preview: [
       [["~/code", "ok"], [" git status"]],
       [["On branch main, clean", "dim"]],
@@ -256,7 +270,7 @@ export const load = (left = false): Load => ({
 
 const at = (daysAgo: number, h: number): number =>
   new Date(2026, 11, 24 - daysAgo, h, 0, 0).getTime();
-const history = (): Ended[] => [
+export const history = (): Ended[] => [
   {
     id: "h1",
     agent: "cc",
@@ -299,7 +313,7 @@ const history = (): Ended[] => [
   },
 ];
 
-const settings = (): Settings => ({
+export const settings = (): Settings => ({
   notify: { needs: "now", system: "now" },
   quiet: { on: true, from: "22:00", to: "07:00" },
   agents: [
@@ -308,21 +322,51 @@ const settings = (): Settings => ({
       kind: "cx",
       signedIn: true,
       plan: "ChatGPT Pro",
-      models: [{ name: "GPT-5.5", about: "for hard work", efforts: ["Low", "Medium", "High"] }],
+      models: CODEX,
     },
     { kind: "oc", signedIn: false, models: [] },
   ],
-  start: { agent: "last", model: "Opus", effort: "High" },
+  start: { agent: "last" },
+  models: { cc: "", cx: "", oc: "" },
+  efforts: { cc: "", cx: "High", oc: "" },
   connections: [
     { id: "github", name: "GitHub", state: "in", builtIn: "Built in, with your token" },
     { id: "linear", name: "Linear", state: "in" },
     { id: "sentry", name: "Sentry", state: "out" },
   ],
   devices: [
-    { id: "d1", name: "MacBook Pro", how: "Passkey", here: true, seen: START },
-    { id: "d2", name: "iPhone", how: "Passkey, web app", here: false, seen: START - H },
+    { id: "d1", name: "Safari on iPhone", how: "Passcode", kind: "phone", here: true, seen: START },
+    {
+      id: "d2",
+      name: "Chrome on MacBook",
+      how: "Passkey",
+      kind: "computer",
+      here: false,
+      seen: START - 4 * M - 5 * S,
+    },
+    {
+      id: "d3",
+      name: "Safari on iPad",
+      how: "Passcode",
+      kind: "tablet",
+      here: false,
+      seen: START - 26 * H,
+    },
   ],
-  pin: true,
+  passkeys: [
+    { id: "p1", name: "MacBook", made: new Date(2026, 11, 3, 9).getTime(), seen: START - 26 * H },
+  ],
+  tokens: [
+    {
+      id: "t1",
+      name: "Morning script",
+      start: "dr_x2Af",
+      made: START - 40 * H,
+      seen: START - 16 * H,
+    },
+  ],
+  passcode: true,
+  digits: 6,
   repos: [
     { name: "devbox", state: "2 new commits, 3 min ago" },
     { name: "feed", state: "Current, 3 min ago" },
@@ -345,11 +389,61 @@ const settings = (): Settings => ({
       "blog",
     ].map((name) => ({ name, state: "All current" })),
   ],
-  docsRepo: { name: "you/devbox-docs", waiting: 0 },
+  artifactsRepo: { name: "you/devbox-artifacts", waiting: 0 },
   keys: ["esc", "tab", "ctrl", "↑", "↓", "|", "~", "/"],
   look: "system",
-  version: "2.0.0",
+  version: "2.9.0",
 });
+
+const PLAN: Record<Bot, string> = { cc: "Max plan", cx: "ChatGPT Pro", oc: "OpenRouter" };
+const SIGNING: Record<Bot, SigningIn[]> = {
+  cc: [
+    { step: "starts" },
+    {
+      step: "choose",
+      label: "How do you pay for Claude?",
+      options: [
+        { value: "sub", label: "A subscription", note: "Pro, Max, Team or Enterprise" },
+        { value: "api", label: "The Console", note: "By what is used" },
+      ],
+    },
+    { step: "page", url: "https://claude.ai/", takes: true },
+    { step: "done" },
+  ],
+  cx: [
+    { step: "starts" },
+    {
+      step: "choose",
+      label: "How do you use Codex?",
+      options: [
+        { value: "account", label: "A ChatGPT account", note: "Plus, Pro, Business or Enterprise" },
+        { value: "key", label: "An API key", note: "By what is used" },
+      ],
+    },
+    { step: "page", url: "https://chatgpt.com/", code: "FAKE-7KQ2" },
+    { step: "done" },
+  ],
+  oc: [
+    { step: "starts" },
+    {
+      step: "choose",
+      label: "Whose models?",
+      options: [
+        { value: "openrouter", label: "OpenRouter" },
+        { value: "zen", label: "opencode Zen", note: "Tested with opencode" },
+        { value: "anthropic", label: "Anthropic" },
+        { value: "openai", label: "OpenAI" },
+        { value: "google", label: "Google" },
+        { value: "groq", label: "Groq" },
+        { value: "mistral", label: "Mistral" },
+        { value: "deepseek", label: "DeepSeek" },
+        { value: "xai", label: "xAI" },
+      ],
+    },
+    { step: "type", label: "Your OpenRouter key", placeholder: "sk-or-…", secret: true },
+    { step: "done" },
+  ],
+};
 
 const schedules = (): Schedule[] => [
   {
@@ -377,7 +471,7 @@ const schedules = (): Schedule[] => [
     id: "sc3",
     agent: "cc",
     title: "Release notes for the week",
-    text: "Write the release notes for the week as a doc.",
+    text: "Write the release notes for the week as an artifact.",
     repeat: "weekly",
     day: 5,
     at: "17:00",
@@ -457,7 +551,7 @@ const awake = (): State => ({
   load: load(),
   history: history(),
   settings: settings(),
-  docs: { list: [], bin: [] },
+  artifacts: { list: [], bin: [] },
   schedules: schedules(),
   log: log(),
   chats: {
@@ -467,6 +561,12 @@ const awake = (): State => ({
     gateway: planChat("builds"),
   },
 });
+
+export interface Push {
+  title: string;
+  body: string;
+  path: string;
+}
 
 interface Hears {
   path: string;
@@ -478,17 +578,27 @@ const query = (path: string): URLSearchParams => new URLSearchParams(path.split(
 export class World implements Backend {
   readonly demo = true;
   readonly store = new Store();
-  /** What the next acts are refused with, to show a refusal. */
+  /** What the next acts are refused with, to show a refusal; "" when they never got there. */
   refuse: string | undefined;
-  /** How fast the demo plays: what takes time here takes it at that speed too. */
-  rate = 1;
-  /** Called with each act, so that a moment can play what comes of it. */
-  onAct: ((a: Act) => void) | undefined;
+  /** What is under way does not come to its end yet: a picture sent up, a sleep. */
+  holds = false;
+  /** What opens it: in the demo it is 246810 until another is chosen. */
+  passcode = "246810";
+  /** The sign-in to an agent that is under way, and what its next answer leads to. */
+  private signing: { kind: Bot; at: number } | undefined;
+  /** Wrong passcodes in a row. */
+  private wrong = 0;
+  /** The page is there again, from its start. */
+  anew: (to: string) => void = () => undefined;
+  /** A notification comes, or goes. */
+  rings: (p: Push | undefined) => void = () => undefined;
+  /** What only the keyboard opens, for a hand that has none. */
+  ui: () => Ui | undefined = () => undefined;
   /** What a page is given instead of what the world has; undefined waits. */
   private readonly forced = new Map<string, { v: unknown } | { bad: Problem } | undefined>();
   private readonly hears = new Set<Hears>();
   readonly sinks = new Set<TerminalSink>();
-  docs = docs(START);
+  artifacts = artifacts(START);
   shots: Shot[] = shots();
   closing = { commits: 2, files: 3 };
 
@@ -499,14 +609,44 @@ export class World implements Backend {
   reset(change: Partial<State> = {}): void {
     began = performance.now();
     this.refuse = undefined;
-    this.onAct = undefined;
+    this.wrong = 0;
+    this.holds = false;
     this.waking = {};
     this.forced.clear();
-    this.docs = docs(START);
+    this.artifacts = artifacts(START);
     this.shots = shots();
     this.closing = { commits: 2, files: 3 };
-    this.store.reset({ ...awake(), docs: this.docList(), ...change });
+    this.passcode = "246810";
+    this.signing = undefined;
+    this.store.reset({ ...awake(), artifacts: this.artifactList(), ...change });
     this.tell("");
+  }
+
+  /** Nobody has ever used it: no session, no agent signed in, nothing kept. */
+  fresh(change: Partial<State> = {}): void {
+    this.artifacts.clear();
+    this.store.reset({
+      ...awake(),
+      sessions: [],
+      history: [],
+      schedules: [],
+      log: [],
+      chats: {},
+      artifacts: this.artifactList(),
+      settings: {
+        ...settings(),
+        agents: (["cc", "cx", "oc"] as const).map((kind) => ({
+          kind,
+          signedIn: false,
+          models: [],
+        })),
+        connections: [],
+        passkeys: [],
+        tokens: [],
+      },
+      load: { ...load(), keeping: [], room: 5 },
+      ...change,
+    });
   }
 
   /** Forgets a part, so that its page shows its shape until it is given again. */
@@ -523,6 +663,36 @@ export class World implements Backend {
   set(change: Partial<State>): void {
     const { power } = change;
     this.store.set(power === undefined ? change : { ...change, power: { after: 5 * M, ...power } });
+  }
+
+  settings(change: Partial<Settings>): void {
+    const had = this.store.state.settings;
+    if (had !== undefined) this.set({ settings: { ...had, ...change } });
+  }
+
+  /** The next step of the sign-in under way: a choice, a page with a code, done. */
+  private signs(at: number): void {
+    if (this.signing === undefined) return;
+    const { kind } = this.signing;
+    this.signing = { kind, at };
+    this.tell(`agents/${kind}/in`);
+    if (at === 2)
+      setTimeout(() => {
+        if (this.signing?.at === 2 && kind === "cx") this.signs(3);
+      }, 3600);
+    if (at === 3)
+      this.settings({
+        agents: (this.store.state.settings?.agents ?? []).map((a) =>
+          a.kind === kind
+            ? {
+                ...a,
+                signedIn: true,
+                plan: PLAN[kind],
+                models: { cc: MODELS, cx: CODEX, oc: OPENCODE }[kind],
+              }
+            : a,
+        ),
+      });
   }
 
   session(id: string, change: Partial<Session> | "gone"): void {
@@ -567,10 +737,10 @@ export class World implements Backend {
     });
   }
 
-  // Docs
+  // Artifacts
 
-  private docList(): Docs {
-    const all = [...this.docs.values()];
+  private artifactList(): ArtifactList {
+    const all = [...this.artifacts.values()];
     return {
       list: all
         .filter((d) => d.deleted === undefined && d.title !== "")
@@ -579,24 +749,24 @@ export class World implements Backend {
       bin: all.filter((d) => d.deleted !== undefined).map(info),
     };
   }
-  doc(id: string, change: Partial<Doc> | ((d: Doc) => Doc)): void {
-    const had = this.docs.get(id);
+  artifact(id: string, change: Partial<Artifact> | ((d: Artifact) => Artifact)): void {
+    const had = this.artifacts.get(id);
     if (had === undefined) return;
     const next = typeof change === "function" ? change(had) : { ...had, ...change };
     next.markdown = markdown(next.blocks);
-    this.docs.set(id, next);
-    this.set({ docs: { ...this.store.state.docs, ...this.docList() } });
-    this.tell(`docs/${id}`);
+    this.artifacts.set(id, next);
+    this.set({ artifacts: { ...this.store.state.artifacts, ...this.artifactList() } });
+    this.tell(`artifacts/${id}`);
   }
-  block(doc: string, id: string, f: (b: Block) => Block): void {
-    this.doc(doc, (d) => ({
+  block(artifact: string, id: string, f: (b: Block) => Block): void {
+    this.artifact(artifact, (d) => ({
       ...d,
       changed: now(),
       blocks: d.blocks.map((b) => (b.id === id ? f(b) : b)),
     }));
   }
-  comment(doc: string, id: string, change: Partial<Comment>): void {
-    this.doc(doc, (d) => ({
+  comment(artifact: string, id: string, change: Partial<Comment>): void {
+    this.artifact(artifact, (d) => ({
       ...d,
       comments_: d.comments_.map((c) => (c.id === id ? { ...c, ...change } : c)),
     }));
@@ -649,7 +819,7 @@ export class World implements Backend {
       setTimeout(() => {
         if (v === undefined) no(new Error("It is not there"));
         else done(v as T);
-      }, wait / this.rate);
+      }, wait);
     });
   }
 
@@ -657,14 +827,14 @@ export class World implements Backend {
     const [a = "", b = "", c = "", d = ""] = (path.split("?")[0] ?? "").split("/");
     const q = query(path);
     switch (a) {
-      case "docs": {
+      case "artifacts": {
         const id = b.startsWith("~")
-          ? [...this.docs.values()].find((x) => x.title === decodeURIComponent(b.slice(1)))?.id
+          ? [...this.artifacts.values()].find((x) => x.title === decodeURIComponent(b.slice(1)))?.id
           : b;
-        const doc = this.docs.get(id ?? "");
-        if (doc === undefined || c !== "versions") return doc;
+        const artifact = this.artifacts.get(id ?? "");
+        if (artifact === undefined || c !== "versions") return artifact;
         const blocks = version(Number(d));
-        return { ...doc, blocks, markdown: markdown(blocks), comments_: [] };
+        return { ...artifact, blocks, markdown: markdown(blocks), comments_: [] };
       }
       case "sessions":
         if (c === "screens") return { taken: START - 2 * M - 5 * S, list: this.shots };
@@ -685,17 +855,20 @@ export class World implements Backend {
           { kind: "file", name: "List.tsx", where: "web/sessions", value: "List.tsx" },
           { kind: "file", name: "listview.css", where: "web/styles", value: "listview.css" },
           {
-            kind: "doc",
+            kind: "artifact",
             name: "Reading list plan",
-            where: "a doc",
+            where: "an artifact",
             value: "Reading-list-plan",
           },
           { kind: "file", name: "ListRow.tsx", where: "web/sessions", value: "ListRow.tsx" },
           { kind: "file", name: "Saved.tsx", where: "reader", value: "Saved.tsx" },
         ].filter(
-          (f) => w === "" || f.name.toLowerCase().includes(w) || (w === "list" && f.kind === "doc"),
+          (f) =>
+            w === "" || f.name.toLowerCase().includes(w) || (w === "list" && f.kind === "artifact"),
         );
       }
+      case "agents":
+        return this.signing === undefined ? undefined : SIGNING[this.signing.kind][this.signing.at];
       case "history":
         return history()
           .filter((h) =>
@@ -712,29 +885,37 @@ export class World implements Backend {
   need(): () => void {
     return () => undefined;
   }
+  again(): void {
+    this.set({ line: "live", seen: now() });
+  }
   look(): void {
     // No notification of the demo's comes from outside it.
   }
 
   upload(file: File): Promise<string> {
-    return Promise.resolve(file.name);
+    return new Promise((done) => {
+      const there = (): void => {
+        if (this.holds) setTimeout(there, 100);
+        else done(file.type.startsWith("image/") ? URL.createObjectURL(file) : file.name);
+      };
+      there();
+    });
   }
 
-  act(a: Act): Promise<{ id?: string }> {
-    this.onAct?.(a);
+  act(a: Act): Promise<Done> {
     if (this.refuse !== undefined) {
       const why = this.refuse;
       return new Promise((_done, no) => {
         setTimeout(() => {
-          no(new Error(why));
-        }, 500 / this.rate);
+          no(new Refused(why === "" ? "line" : "refused", why));
+        }, 500);
       });
     }
     const soon = (ms: number, f: () => void): void => {
       const mine = this.waking;
       setTimeout(() => {
         if (this.waking === mine) f();
-      }, ms / this.rate);
+      }, ms);
     };
     switch (a.do) {
       case "answer":
@@ -814,19 +995,19 @@ export class World implements Backend {
       case "start": {
         const { start: s } = a;
         const id = `new${String(Math.round(performance.now()))}`;
-        const doc = s.doc;
+        const artifact = s.artifact;
         soon(500, () => {
-          this.chatSet(id, doc !== undefined ? planChat("start") : fresh(s.text));
+          this.chatSet(id, artifact !== undefined ? planChat("start") : fresh(s.text));
           this.put({
             ...blank(s.agent, s.agent === "tm" ? "~/code" : title(s.text), s.repo),
             id,
-            ...(doc === undefined ? {} : { docs: [doc], doc }),
+            ...(artifact === undefined ? {} : { artifacts: [artifact], artifact }),
           });
         });
         return new Promise((done) => {
           setTimeout(() => {
             done({ id });
-          }, 520 / this.rate);
+          }, 520);
         });
       }
       case "spot":
@@ -870,7 +1051,7 @@ export class World implements Backend {
                 a.do === "stop-rest" || k.id === a.keeper;
               const left = l.keeping.some((k) => goes(k) && k.leftover);
               this.load({
-                keeping: l.keeping.filter((k) => !goes(k)),
+                keeping: l.keeping.filter((k) => !goes(k) || (a.do === "stop-rest" && k.agent)),
                 ...(left
                   ? {
                       memory: {
@@ -908,14 +1089,99 @@ export class World implements Backend {
         void this.wake();
         break;
       case "sign-in":
-      case "passkey-make":
+      case "passcode-check":
         return new Promise((done, no) => {
-          soon(a.do === "sign-in" && a.how === "pin" ? 200 : 1100, () => {
-            if (a.do === "sign-in" && a.how === "pin" && a.pin !== "123456")
-              no(new Error("That is not the PIN. In the demo it is 123456."));
-            else done({});
+          const passkey = a.do === "sign-in" && a.how === "passkey";
+          soon(passkey ? 1100 : 260, () => {
+            if (passkey || a.passcode === this.passcode) {
+              this.wrong = 0;
+              done({});
+            } else {
+              this.wrong++;
+              no(
+                this.wrong < 5
+                  ? new Refused("refused", "Not that one.", 401)
+                  : new Refused("wait", "", 429, 30 * 2 ** Math.min(6, this.wrong - 5)),
+              );
+            }
           });
         });
+      case "passcode":
+        return new Promise((done) => {
+          soon(260, () => {
+            this.passcode = a.passcode;
+            this.settings({ passcode: true, digits: a.passcode.length });
+            done({});
+          });
+        });
+      case "passkey-make":
+        return new Promise((done) => {
+          soon(1100, () => {
+            const had = this.store.state.settings?.passkeys ?? [];
+            this.settings({
+              passkeys: [
+                ...had,
+                { id: `p${String(now())}`, name: "This iPhone", made: now(), seen: now() },
+              ],
+            });
+            done({});
+          });
+        });
+      case "passkey-drop":
+        this.settings({
+          passkeys: (this.store.state.settings?.passkeys ?? []).filter((p) => p.id !== a.id),
+        });
+        break;
+      case "device-out":
+        this.settings({
+          devices: (this.store.state.settings?.devices ?? []).filter((d) => d.id !== a.id),
+        });
+        break;
+      case "device-add":
+        return Promise.resolve({ url: "https://dev.example.com/link/FAKE8Kq2vTn6" });
+      case "token-make": {
+        const had = this.store.state.settings?.tokens ?? [];
+        this.settings({
+          tokens: [
+            { id: `t${String(now())}`, name: a.name, start: "dr_FAKE", made: now() },
+            ...had,
+          ],
+        });
+        return Promise.resolve({
+          id: "dr_FAKEvTn6Yw3bLx9RdE5mHs7J",
+          url: "https://dev.example.com",
+        });
+      }
+      case "token-stop":
+        this.settings({
+          tokens: (this.store.state.settings?.tokens ?? []).filter((t) => t.id !== a.id),
+        });
+        break;
+      case "sign-out":
+      case "sign-out-all":
+        this.set({
+          gate: {
+            is: "out",
+            passcode: true,
+            digits: this.passcode.length,
+            passkey: (this.store.state.settings?.passkeys.length ?? 0) > 0,
+          },
+        });
+        break;
+      case "agent-in":
+        this.signing = { kind: a.kind, at: 0 };
+        soon(900, () => {
+          this.signs(1);
+        });
+        break;
+      case "agent-answer":
+        soon(900, () => {
+          this.signs((this.signing?.at ?? 0) + 1);
+        });
+        break;
+      case "agent-cancel":
+        this.signing = undefined;
+        break;
       case "in": {
         const { gate: _, ...rest } = this.store.state;
         this.store.reset(rest);
@@ -927,16 +1193,22 @@ export class World implements Backend {
         break;
       }
       case "set":
+        if (a.key === "connection.remove")
+          this.settings({
+            connections: (this.store.state.settings?.connections ?? []).filter(
+              (c) => c.id !== a.value,
+            ),
+          });
         if (a.key === "sync")
           return new Promise((done) => {
             setTimeout(() => {
               done({});
-            }, 1200 / this.rate);
+            }, 1200);
           });
         break;
-      case "doc-new": {
+      case "artifact-new": {
         const id = `new${String(Math.round(performance.now()))}`;
-        this.docs.set(id, {
+        this.artifacts.set(id, {
           id,
           title: "",
           repo: "",
@@ -953,15 +1225,15 @@ export class World implements Backend {
         });
         return Promise.resolve({ id });
       }
-      case "doc-title":
-        this.doc(a.doc, (d) => ({
+      case "artifact-title":
+        this.artifact(a.artifact, (d) => ({
           ...d,
           title: a.title,
           blocks: [{ id: "n1", t: "h1", md: a.title }],
         }));
         break;
-      case "doc-edit":
-        this.doc(a.doc, (d) => {
+      case "artifact-edit":
+        this.artifact(a.artifact, (d) => {
           const typed = parse(a.markdown);
           return {
             ...d,
@@ -975,20 +1247,20 @@ export class World implements Backend {
           };
         });
         break;
-      case "doc-check":
-        this.block(a.doc, a.block, (b) => (b.t === "task" ? { ...b, done: a.done } : b));
+      case "artifact-check":
+        this.block(a.artifact, a.block, (b) => (b.t === "task" ? { ...b, done: a.done } : b));
         break;
-      case "doc-pin":
-        this.doc(a.doc, { pinned: a.pinned });
+      case "artifact-pin":
+        this.artifact(a.artifact, { pinned: a.pinned });
         break;
-      case "doc-delete":
-        this.doc(a.doc, { deleted: now() });
+      case "artifact-delete":
+        this.artifact(a.artifact, { deleted: now() });
         break;
-      case "doc-restore":
-        this.doc(a.doc, ({ deleted: _, ...d }) => d);
+      case "artifact-restore":
+        this.artifact(a.artifact, ({ deleted: _, ...d }) => d);
         break;
-      case "doc-version":
-        this.doc(a.doc, (d) => ({
+      case "artifact-version":
+        this.artifact(a.artifact, (d) => ({
           ...d,
           blocks: version(a.version),
           versions: [
@@ -1003,7 +1275,7 @@ export class World implements Backend {
         }));
         break;
       case "comment":
-        this.doc(a.doc, (d) => ({
+        this.artifact(a.artifact, (d) => ({
           ...d,
           comments_: [
             ...d.comments_,
@@ -1018,13 +1290,16 @@ export class World implements Backend {
         }));
         break;
       case "comment-drop":
-        this.doc(a.doc, (d) => ({ ...d, comments_: d.comments_.filter((c) => c.id !== a.id) }));
+        this.artifact(a.artifact, (d) => ({
+          ...d,
+          comments_: d.comments_.filter((c) => c.id !== a.id),
+        }));
         break;
       case "comment-reply":
-        this.comment(a.doc, a.id, { state: "draft", reply: a.text });
+        this.comment(a.artifact, a.id, { state: "draft", reply: a.text });
         break;
       case "comments-send":
-        this.doc(a.doc, (d) => ({
+        this.artifact(a.artifact, (d) => ({
           ...d,
           comments_: d.comments_.map((c) => (c.state === "draft" ? { ...c, state: "sent" } : c)),
         }));
@@ -1036,12 +1311,12 @@ export class World implements Backend {
   }
 
   /** What a sleep looks like from the page: upkeep, saving, stopped. */
-  async sleep(ms = 5200): Promise<void> {
+  async sleep(ms = 7000): Promise<void> {
     const mine = (this.waking = {});
     const t0 = performance.now();
     const total = 3.4 * GIB;
     for (;;) {
-      const p = Math.min(1, (performance.now() - t0) / ms);
+      const p = Math.min(this.holds ? 0.94 : 1, (performance.now() - t0) / ms);
       const save = Math.max(0, (p - 0.2) / 0.8);
       this.set({
         power: {
@@ -1062,22 +1337,25 @@ export class World implements Backend {
       await new Promise((r) => setTimeout(r, 60));
       if (this.waking !== mine) return;
     }
-    const again = this.store.state.power.down?.again === true;
+    const { down } = this.store.state.power;
+    const again = down?.again === true;
+    if (down !== undefined)
+      this.set({ power: { ...this.store.state.power, down: { ...down, phase: 2, part: 0 } } });
+    await new Promise((r) => setTimeout(r, 700));
+    if (this.waking !== mine) return;
     this.set({ power: { state: "asleep", since: now() } });
     if (again) void this.wake();
   }
 
   /** A wake as the real one goes: five phases, and the repositories three at a time in the last. */
   async wake(speed = 1): Promise<void> {
-    const plan = [
-      { name: "devbox", commits: 2, a: 0.08, b: 0.4 },
-      { name: "devrex", commits: 4, a: 0.12, b: 0.64 },
-      { name: "dotfiles", commits: 0, a: 0.16, b: 0.32 },
-      { name: "feed", commits: 1, a: 0.32, b: 0.72 },
-      { name: "moi", commits: 3, a: 0.4, b: 0.93 },
-      { name: "stellar", commits: 0, a: 0.64, b: 0.86 },
-    ];
-    const took = [3200, 6000, 4100, 2800, 5500];
+    const names = this.store.state.settings?.repos.map((r) => r.name) ?? [];
+    // Three at a time, as the real one: each begins a little after the one before.
+    const plan = names.map((name, i) => {
+      const a = 0.03 + (i / names.length) * 0.78;
+      return { name, commits: [2, 0, 4, 1, 0, 0, 3][i % 7] ?? 0, a, b: a + 0.1 + (i % 3) * 0.05 };
+    });
+    const took = [1500, 2600, 1700, 1300, 4600].map((ms) => ms / speed);
     const start = now();
     const mine = (this.waking = {});
     const put = (phase: number, p: number): void => {
@@ -1090,7 +1368,8 @@ export class World implements Backend {
             phase,
             part: p,
             took: took.slice(0, phase),
-            usual: 22_000,
+            usual: took.reduce((a, t) => a + t, 0) * 0.72,
+            each: took,
             repos: plan.map((r) => {
               const v =
                 phase < 4 ? 0 : phase > 4 ? 1 : Math.min(1, Math.max(0, (p - r.a) / (r.b - r.a)));
@@ -1106,13 +1385,13 @@ export class World implements Backend {
       });
     };
     for (let phase = 0; phase < 5; phase++) {
-      const ms = (phase === 4 ? 2600 : 1040) / speed;
+      const ms = took[phase] ?? 1000;
       const t0 = performance.now();
       for (;;) {
         const p = Math.min(1, (performance.now() - t0) / ms);
         put(phase, p);
         if (p >= 1) break;
-        await new Promise((r) => setTimeout(r, 40));
+        await new Promise((r) => setTimeout(r, 350));
         if (this.waking !== mine) return;
       }
     }
@@ -1121,7 +1400,22 @@ export class World implements Backend {
   }
   private waking: object = {};
 
-  chat(): () => void {
+  /** Every session has said something: at least what it was told, and what it asks. */
+  chat(id: string): () => void {
+    const s = this.store.state.sessions?.find((x) => x.id === id);
+    if (s !== undefined && this.store.state.chats[id] === undefined)
+      this.chatSet(id, {
+        ...fresh(s.title),
+        ...(s.agent === "cx"
+          ? { models: CODEX, model: "GPT-5.5 Codex", effort: "High" }
+          : s.agent === "oc"
+            ? { models: OPENCODE, model: "Kimi K3", effort: "" }
+            : {}),
+        items: [
+          ...fresh(s.title).items,
+          ...(s.ask === undefined ? [] : [{ id: "ask", k: "ask" as const, ask: s.ask }]),
+        ],
+      });
     return () => undefined;
   }
 
@@ -1134,7 +1428,7 @@ export class World implements Backend {
           () => {
             sink.data(l + (i < lines.length - 1 ? "\r\n" : ""));
           },
-          (200 + i * 110) / this.rate,
+          200 + i * 110,
         ),
       ),
     );
@@ -1189,7 +1483,7 @@ export const blank = (agent: Session["agent"], name: string, place: string): Ses
   status: agent === "tm" ? "Idle" : "Starting",
   started: now(),
   activity: wave(9),
-  docs: [],
+  artifacts: [],
   preview: [
     [
       ["starting in ~/work/", "dim"],

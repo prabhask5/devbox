@@ -1,6 +1,8 @@
 import type { CSSProperties, ComponentChildren, JSX } from "preact";
 import { useState } from "preact/hooks";
 import { useNow, useUi } from "../context.ts";
+import type { ClipName } from "../mech/clips.ts";
+import { Mech } from "../mech/Mech.tsx";
 import type { Presence } from "../motion.ts";
 import { AGENT, short } from "../text.ts";
 import type { Ask, Line, Session } from "../types.ts";
@@ -10,7 +12,7 @@ export type Asking = Session & { ask: Ask };
 
 /** A question of an agent: the first in full with its answers, the others as rows. */
 export function Need({ s, lead, is }: { s: Asking; lead: boolean; is: Presence }): JSX.Element {
-  const { backend, go, toast } = useUi();
+  const { backend, go, refused } = useUi();
   const now = useNow();
   const [sent, send] = useState(false);
   const open = (): void => {
@@ -22,12 +24,10 @@ export function Need({ s, lead, is }: { s: Asking; lead: boolean; is: Presence }
   const answer = (text: string): void => {
     if (sent) return;
     send(true);
-    backend
-      .act({ do: "answer", session: s.id, ask: s.ask.id, answers: [[text]] })
-      .catch((e: unknown) => {
-        send(false);
-        toast(e instanceof Error ? e.message : "devbox did not take the answer");
-      });
+    backend.act({ do: "answer", session: s.id, ask: s.ask.id, answers: [[text]] }).catch(() => {
+      send(false);
+      refused();
+    });
   };
   const stopped = s.ask.stopped === true;
   return (
@@ -94,8 +94,9 @@ export function SessionRow({
   return (
     <button
       type="button"
-      class={`row ${is}`}
+      class={`row ${s.state} ${is}`}
       data-key={s.id}
+      data-of={`sessions/${s.id}`}
       onClick={() => {
         go(`/sessions/${s.id}`, "push");
       }}
@@ -107,10 +108,30 @@ export function SessionRow({
           {s.place} · <Status text={s.status} />
         </small>
       </span>
-      <span class="rt">{right ?? <Dot state={s.state} />}</span>
+      <span class="rt">
+        {right}
+        {s.state === "run" ? <Pulse /> : <Dot state={s.state} />}
+      </span>
     </button>
   );
 }
+
+/** That something is at work: a signal that runs. */
+export const Pulse = (): JSX.Element => (
+  <span class="pulse9" aria-hidden="true">
+    <i />
+    <i />
+    <i />
+    <i />
+  </span>
+);
+
+/** DevRex looks over the edge of a card, at what is on it. */
+export const Perch = ({ clip = "watch" }: { clip?: ClipName }): JSX.Element => (
+  <span class="perch9" aria-hidden="true">
+    <Mech clip={clip} look={{ x: -0.5, y: 0.9 }} />
+  </span>
+);
 
 /** A session's status; a new one fades in over the old. */
 export const Status = ({ text }: { text: string }): JSX.Element => (

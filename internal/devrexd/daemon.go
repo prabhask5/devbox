@@ -1,5 +1,5 @@
 // Package devrexd is what runs in devbox for DevRex: its sessions and their agents, their
-// chats, terminals, docs and pictures, and what devbox is busy with. It listens on one socket of
+// chats, terminals, artifacts and pictures, and what devbox is busy with. It listens on one socket of
 // the user's, and the gateway is what asks. ARCHITECTURE.md § DevRex says how the parts fit.
 package devrexd
 
@@ -30,7 +30,7 @@ type Options struct {
 	Runtime   string // XDG_RUNTIME_DIR
 	Code      string // the repositories: ~/code
 	Work      string // the sessions' copies of them: ~/work
-	Artifacts string // the docs: ~/artifacts
+	Artifacts string // the artifacts: ~/artifacts
 	Rex       string // the Rex server's socket
 	Socket    string // devrexd's own
 	Self      string // the program, for what runs in a session's terminal
@@ -61,7 +61,6 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS readings (at INTEGER PRIMARY KEY, every INTEGER NOT NULL, memory INTEGER NOT NULL, cpu REAL NOT NULL, disk INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS needs (command TEXT PRIMARY KEY, memory INTEGER NOT NULL, ms INTEGER NOT NULL, at INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, body TEXT NOT NULL)`,
-	`CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, body TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, body TEXT NOT NULL)`,
 }
 
@@ -82,16 +81,18 @@ type Daemon struct {
 	sessions map[string]*session
 	writing  sync.Mutex // devrexd.json
 	early    []rex.Event
-	trees    sync.Map // a repository's directory: *sync.Mutex, for its branches and copies
+	asking   sync.Mutex          // of agents for their models
+	signs    map[string]*signing // the sign-ins to agents under way, by the agent
+	trees    sync.Map            // a repository's directory: *sync.Mutex, for its branches and copies
 	order    []string
 	wg       sync.WaitGroup
 
-	docker *dockers
-	asks   askers
-	loads  load
-	conns  conns
-	passed passed
-	docs   *docs
+	docker    *dockers
+	asks      askers
+	loads     load
+	conns     conns
+	passed    passed
+	artifacts *artifacts
 
 	machines machines
 	waits    waits
@@ -119,11 +120,14 @@ func New(ctx context.Context, o Options) (*Daemon, error) {
 	if o.Docker != "" {
 		d.docker = newDockers(d)
 	}
-	if d.docs, err = openDocs(d); err != nil {
+	if d.artifacts, err = openArtifacts(d); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	d.routes()
+	d.routes(d.handle)
+	d.handle("/", func(http.ResponseWriter, *http.Request) error {
+		return problem{http.StatusNotFound, devapi.CodeGone, "There is nothing at this address."}
+	})
 	return d, nil
 }
 
@@ -143,7 +147,8 @@ func (d *Daemon) Serve(ctx context.Context, l net.Listener) error {
 	}
 	d.wg.Go(func() { d.keepRex(ctx) })
 	d.wg.Go(func() { d.measure(ctx) })
-	d.wg.Go(func() { d.docs.keep(ctx) })
+	d.wg.Go(func() { d.askModels(ctx) })
+	d.wg.Go(func() { d.artifacts.keep(ctx) })
 	d.wg.Go(func() { d.forget(ctx) })
 	d.wg.Go(func() {
 		<-ctx.Done()

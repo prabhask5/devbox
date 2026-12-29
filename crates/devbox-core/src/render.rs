@@ -78,8 +78,8 @@ pub fn outcome(report: &UpReport) -> String {
     }
 }
 
-/// `text` with each command in backquotes as the user types it: `` `devbox passkey` `` becomes
-/// `` `moi devbox passkey` `` when `program` is `moi devbox`.
+/// `text` with each command in backquotes as the user types it: `` `devbox passcode` `` becomes
+/// `` `moi devbox passcode` `` when `program` is `moi devbox`.
 #[must_use]
 pub fn retyped(text: &str, program: &str) -> String {
     const MARK: &str = "`devbox ";
@@ -153,7 +153,7 @@ impl Report for DoctorReport {
     }
 }
 
-impl Report for crate::setup::passkey::PasskeyLink {
+impl Report for crate::setup::passcode::PasscodeLink {
     fn human(&self) -> String {
         format!("{}\n", self.url)
     }
@@ -175,10 +175,10 @@ mod tests {
     fn a_command_of_the_vm_is_not_retyped() {
         assert_eq!(
             retyped(
-                "On the server, `devbox passkey` makes one; `devbox up --yes` too.",
+                "On the server, `devbox passcode` makes one; `devbox up --yes` too.",
                 "moi devbox"
             ),
-            "On the server, `moi devbox passkey` makes one; `moi devbox up --yes` too."
+            "On the server, `moi devbox passcode` makes one; `moi devbox up --yes` too."
         );
         assert_eq!(
             retyped(
@@ -195,6 +195,6 @@ mod tests {
             ),
             "in the devbox: `devbox status` says more; here, `moi devbox status`"
         );
-        assert_eq!(retyped("`devbox passkey`", "devbox"), "`devbox passkey`");
+        assert_eq!(retyped("`devbox passcode`", "devbox"), "`devbox passcode`");
     }
 }

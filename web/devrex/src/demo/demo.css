@@ -1,333 +1,469 @@
-:root:has(.demobar) #app {
-  --bar: 40px;
-}
-:root.tells:has(.demobar) #app {
-  --bar: 74px;
-}
-.demobar {
+/* The demo's own layer. All of it lies over the page, which keeps no room for it. */
+.demo-layer {
+  --slip: #c0b2f4;
+  --on-slip: #14182e;
+  --far: #14182e;
+  --ground: #0e1225;
+  --cd: #161b34;
+  --rule: #232a4c;
+  --soft: #aab1d0;
+  --ink: #f1f2fb;
+  --fh: "Space Grotesk Variable", "Space Grotesk", Inter, sans-serif;
+  z-index: 100;
   position: fixed;
-  z-index: 40;
-  inset: 0 0 auto;
-  background: #c0b2f4;
-  color: #14182e;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
+  color: var(--ink);
   font:
-    550 13px Inter,
-    "Inter Variable",
+    400 16px/1.4 "Inter Variable",
+    Inter,
     system-ui,
     sans-serif;
+  text-align: left;
+  pointer-events: none;
 }
-.demobar .row8 {
-  height: 40px;
+.demo-layer * {
+  box-sizing: border-box;
+}
+.demo-layer :is(button, .face, .demo-list, .demo-slip) {
+  pointer-events: auto;
+}
+.demo-layer button {
+  font-family: inherit;
+  cursor: pointer;
+}
+/* What says that this is the demo, and leads out of it. */
+.demo-slip {
+  position: absolute;
+  top: calc(0.75rem + env(safe-area-inset-top));
+  left: 50%;
+  z-index: 8;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 0 8px 0 14px;
-}
-.demobar .tell {
-  margin: 0;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 14px;
-  background: #14182e;
-  color: #f1f2fb;
-  font-weight: 450;
-}
-.demobar .tell b {
-  color: #c0b2f4;
+  height: 44px;
+  padding: 0 6px 0 16px;
+  border-radius: 22px;
+  background: var(--slip);
+  color: var(--on-slip);
+  font-size: 15px;
+  font-weight: 600;
   white-space: nowrap;
+  translate: -50% 0;
+  animation: slips-in 0.34s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-.demobar .tell span {
+@keyframes slips-in {
+  from {
+    transform: translateY(-70px);
+  }
+}
+.demo-slip button {
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-decoration: underline 1.5px;
+  text-underline-offset: 4px;
+}
+.demo-slip .show {
+  width: 88px;
+}
+.demo-slip .out {
+  height: 32px;
+  border-radius: 16px;
+  background: var(--on-slip);
+  color: var(--slip);
+  text-decoration: none;
+}
+/* The bar of a journey. Its box and the line are drawn (bar.tsx), and its keys stand on them. */
+.demo-bar {
+  position: absolute;
+  inset: 0;
+  z-index: 21;
+  overflow: hidden;
+  color: var(--on-slip);
+}
+.demo-bar > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+}
+.demo-bar rect {
+  fill: var(--slip);
+}
+.demo-bar .line path {
+  stroke: color-mix(in srgb, var(--on-slip) 27%, transparent);
+}
+.demo-bar .line .done {
+  stroke: var(--far);
+}
+.demo-bar .stands {
+  fill: var(--on-slip);
+  opacity: 0;
+}
+.demo-bar .face {
+  position: absolute;
+  top: calc(0.5rem + env(safe-area-inset-top));
+  right: 8px;
+  left: 8px;
+  max-width: 386px;
+  height: 108px;
+  margin-inline: auto;
+  padding: 0 6px;
+  transform-origin: 50% 0;
+}
+.demo-bar .ring {
+  position: absolute;
+  top: calc(0.5rem + env(safe-area-inset-top));
+  right: 12px;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+}
+.demo-layer .demo-bar [inert] {
+  pointer-events: none;
+}
+.demo-bar .keys-row,
+.demo-bar .said-row {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  height: 42px;
+}
+.demo-bar .said-row {
+  align-items: center;
+  gap: 0;
+  height: 46px;
+  padding-left: 10px;
+}
+.demo-bar p {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  line-height: 1.25;
-  font-size: 12.5px;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 17px;
 }
-.demobar .tell em {
-  font-style: normal;
-  color: #aab1d0;
-  white-space: nowrap;
-  font-size: 12.5px;
+.demo-bar p span {
+  display: block;
+  animation: said 0.32s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-.demobar .far {
+@keyframes said {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+.demo-bar .face button {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+}
+.demo-bar .said-row button {
+  flex: none;
+  width: 42px;
+  height: 44px;
+}
+.demo-bar button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+@media (hover: hover) {
+  .demo-bar .face button:not(:disabled):hover {
+    background: color-mix(in srgb, var(--on-slip) 13%, transparent);
+  }
+}
+.demo-bar button svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.3;
+}
+/* What takes a finger for the line. */
+.demo-bar .along {
   position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 2px;
-  background: #8fe8cf;
-  transition: width 0.4s;
+  inset: auto 10px 0;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: none;
 }
-.demobar .of8 {
+/* Lies over the page while a journey plays: touched, everything stands still. */
+.demo-pane {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: none;
+  touch-action: none;
+}
+.demo-pane span {
+  position: absolute;
+  bottom: calc(44px + env(safe-area-inset-bottom));
+  left: 50%;
+  padding: 14px 18px;
+  border-radius: 18px;
+  background: var(--slip);
+  color: var(--on-slip);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0;
+  translate: -50% 0;
+  transition: opacity 0.2s;
+}
+.demo-pane span[data-on] {
+  opacity: 1;
+}
+.demo-card {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: grid;
+  align-content: center;
+  padding: 0 28px;
+  background: var(--ground);
+  opacity: 0;
+  transition: opacity 0.22s;
+}
+.demo-card[data-on] {
+  opacity: 1;
+}
+.demo-card h1 {
+  margin: 0 0 14px;
+  font: 700 38px/44px var(--fh);
+  letter-spacing: -0.026em;
+}
+.demo-card hr {
+  height: 6px;
+  margin: 0 0 16px;
+  border: 0;
+  background: repeating-linear-gradient(90deg, #8fe8cf 0 22px, transparent 22px 28px);
+  border-radius: 3px;
+  max-width: 220px;
+}
+.demo-card p {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+  white-space: pre-line;
+}
+/* The hand of a journey. */
+.demo-layer .finger {
+  position: absolute;
+  top: -23px;
+  left: -23px;
+  z-index: 12;
+  width: 46px;
+  height: 46px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--slip) 50%, transparent);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.33);
+  opacity: 0;
+}
+/* (further down than the screen: what is under Safari's bar on an iPhone is page) */
+.demo-list {
+  position: absolute;
+  inset: 0 0 -7rem;
+  margin: 0;
+  z-index: 7;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: calc(76px + env(safe-area-inset-top)) 16px
+    calc(24px + 7rem + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--ground);
+  outline: none;
+  animation: list-comes 0.24s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+@keyframes list-comes {
+  from {
+    opacity: 0;
+    transform: translateY(-26px);
+  }
+}
+.demo-list h1 {
+  margin: 0;
+  font: 700 30px/36px var(--fh);
+  letter-spacing: -0.022em;
+}
+.demo-list > p {
+  margin: 0 0 6px;
+  color: var(--soft);
+  font-size: 15px;
+  line-height: 22px;
+}
+.demo-list .btn9 {
   display: flex;
-  margin-right: 6px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 54px;
+  border: 0;
+  border-radius: 18px;
+  background: #1d2445;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 650;
 }
-.demobar .film {
-  background: #14182e;
-  color: #f1f2fb;
-}
-.demobar .film.on {
+.demo-list .btn9.p {
   background: #8fe8cf;
   color: #0b1a17;
 }
-.desk8 {
-  position: fixed;
-  inset: var(--bar) 0 0;
-  background: #090c1a;
-  display: grid;
-  place-items: center;
+.demo-list .btn9 svg {
+  width: 18px;
+  height: 18px;
 }
-.desk8 iframe {
-  width: 393px;
-  height: min(852px, calc(100% - 24px));
-  border: 0;
-  border-radius: 44px;
-  box-shadow:
-    0 0 0 9px #05070f,
-    0 0 0 10px #2b3460,
-    0 40px 90px -20px #000;
-}
-.demobar .dl {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  gap: 10px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.demobar .dn8 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 450;
-}
-.demobar button {
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  height: 28px;
-  min-width: 28px;
-  padding: 0 10px;
-  border-radius: 14px;
-  cursor: pointer;
-}
-.demobar button:hover,
-.demobar button[aria-pressed="true"] {
-  background: rgb(20 24 46 / 0.14);
-}
-.demobar .show,
-.demobar .exit {
-  background: #14182e;
-  color: #f1f2fb;
-}
-.demobar .show:hover,
-.demobar .exit:hover {
-  background: #2b3460;
-}
-.demolist {
-  position: fixed;
-  z-index: 39;
-  top: 48px;
-  right: 8px;
-  width: min(420px, calc(100vw - 16px));
-  max-height: calc(100dvh - 60px);
-  overflow-y: auto;
-  background: #1d2445;
-  color: #f1f2fb;
+.demo-list ol {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 2px 16px;
   border-radius: 20px;
-  padding: 10px;
-  font:
-    14px/1.4 Inter,
-    "Inter Variable",
-    system-ui,
-    sans-serif;
-  box-shadow: 0 30px 60px -20px rgb(0 0 0 / 0.7);
+  background: var(--cd);
 }
-.demolist h2 {
-  font:
-    600 13px "Space Grotesk Variable",
-    Inter,
-    sans-serif;
-  margin: 14px 10px 4px;
-  color: #aab1d0;
+.demo-list li + li {
+  border-top: 1px solid var(--rule);
 }
-.demolist button {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 1px 10px;
+.demo-list li button {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
   width: 100%;
-  text-align: left;
+  padding: 12px 0;
   border: 0;
   background: none;
   color: inherit;
-  font: inherit;
-  padding: 8px 10px;
-  border-radius: 12px;
-  cursor: pointer;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+  text-align: left;
 }
-.demolist button:hover,
-.demolist button[aria-current="true"] {
-  background: #2b3460;
+.demo-list li b {
+  flex: none;
+  width: 20px;
 }
-.demolist em {
-  font-style: normal;
-  color: #aab1d0;
-  font-size: 12.5px;
+.demo-list small {
+  display: block;
+  margin-top: 2px;
+  color: var(--soft);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 19px;
 }
-.demolist span {
-  grid-column: 1 / -1;
-  color: #aab1d0;
-  font-size: 13px;
-}
-.tapr {
-  position: fixed;
-  z-index: 45;
-  width: 44px;
-  height: 44px;
-  margin: -22px;
-  border-radius: 22px;
-  background: rgb(241 242 251 / 0.26);
-  box-shadow: inset 0 0 0 2px rgb(241 242 251 / 0.55);
-  pointer-events: none;
-  animation: tapr 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
-}
-@keyframes tapr {
-  0% {
-    transform: scale(1.3);
-    opacity: 0;
+@media (min-width: 900px) {
+  .demo-slip,
+  .demo-bar :is(.face, .ring) {
+    top: 12px;
   }
-  35% {
-    transform: scale(0.8);
-    opacity: 1;
+  .demo-bar .face {
+    max-width: 420px;
   }
-  100% {
-    transform: scale(1.15);
-    opacity: 0;
+  .demo-bar .ring {
+    top: 5px;
   }
-}
-@media (max-width: 760px) {
-  :root.tells:has(.demobar) #app {
-    --bar: calc(74px + env(safe-area-inset-top, 0px));
+  .demo-card > div {
+    width: 640px;
+    margin-inline: auto;
   }
-  :root:has(.demobar) #app {
-    --bar: calc(40px + env(safe-area-inset-top, 0px));
-    --sat: 0px;
+  .demo-card h1 {
+    font: 700 62px/66px var(--fh);
   }
-  .demobar {
-    padding-top: env(safe-area-inset-top, 0px);
-  }
-  .demobar .row8 {
-    padding: 0 6px 0 10px;
-    gap: 1px;
-  }
-  .demobar .dl,
-  .demobar .tell em {
-    display: none;
-  }
-  .demobar button {
-    padding: 0 7px;
-  }
-  .demobar .show {
-    margin: 0;
-  }
-  .demobar .exit {
-    margin-left: auto;
-  }
-  .demobar .tell {
-    padding: 0 10px;
-  }
-  .demobar .tell span {
-    font-size: 11.5px;
+  .demo-list {
+    inset: 64px auto auto calc(50% - 230px);
+    width: 460px;
+    max-height: calc(100dvh - 90px);
+    padding: 16px 16px 18px;
+    border-radius: 10px;
+    box-shadow:
+      0 16px 50px rgb(0 0 0 / 0.27),
+      0 0 0 1px var(--rule);
   }
 }
 
-.lock {
+/* A notification over the page, as an iPhone draws it: here under what the demo has at the top. */
+body:has(.demo-bar .face:not([inert])) .rings {
+  top: calc(124px + env(safe-area-inset-top));
+}
+.rings {
   position: absolute;
-  inset: 0;
-  z-index: 11;
-  background:
-    radial-gradient(120% 60% at 80% 0, #3a3468, transparent 70%),
-    radial-gradient(100% 60% at 0 100%, #1f5a5c, transparent 70%), #0e1225;
-  color: #f1f2fb;
+  z-index: 9;
+  inset: calc(64px + env(safe-area-inset-top)) 0 auto;
   display: flex;
-  flex-direction: column;
-  padding: 76px 14px 40px;
-  text-align: center;
-}
-.lock .dt {
-  font: 550 19px var(--ft);
-  opacity: 0.85;
-}
-.lock .tm2 {
-  font: 600 92px/1 var(--fh);
-  letter-spacing: -0.04em;
-  margin-bottom: auto;
-}
-.lk {
-  display: block;
-  width: 100%;
-  border: 0;
-  color: inherit;
-  text-align: left;
-  border-radius: 26px;
-  background: rgba(28, 34, 66, 0.72);
-  backdrop-filter: blur(24px);
-  padding: 14px 16px;
-  margin-top: 10px;
-}
-.lk .t {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto;
-  gap: 12px;
   align-items: center;
-  font-size: 14px;
+  gap: 0.75rem;
+  width: min(24rem, calc(100vw - 1rem));
+  margin-inline: auto;
+  padding: 0.75rem 0.875rem;
+  border: 0;
+  border-radius: 1.375rem;
+  background: rgb(44 48 66 / 0.92);
+  color: #fff;
+  font:
+    0.9375rem/1.1875rem system-ui,
+    sans-serif;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 0.24);
+  animation: rings 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.08);
 }
-.lk .t small {
-  color: #aab1d0;
-  display: block;
-}
-.lk .t b {
-  font-weight: 600;
-  font-size: 15px;
-}
-.lk .rp {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-}
-.lk .btn {
-  flex: 1;
-  background: rgba(255, 255, 255, 0.14);
-  color: #f1f2fb;
-}
-.lk .btn.p {
-  background: #8fe8cf;
-  color: #0b1a17;
-}
-.lk .mark.pmk {
-  width: 34px;
-  height: 34px;
-}
-.lk .when {
-  color: #aab1d0;
-  font-size: 13px;
-}
-.lk .t small {
-  color: #f1f2fb;
-}
-.lock.away {
-  animation: lockup 0.48s cubic-bezier(0.5, 0, 0.2, 1) both;
-}
-@keyframes lockup {
-  to {
-    transform: translateY(-100%);
+@keyframes rings {
+  from {
+    opacity: 0;
+    translate: 0 -7rem;
   }
 }
-.lk.grown8 {
-  display: block;
-  animation: drop2 0.5s var(--sp) both;
+.rings img {
+  flex: none;
+  border-radius: 10px;
+}
+.rings > span {
+  flex: 1;
+  min-width: 0;
+}
+.rings b {
+  font-weight: 650;
+}
+.rings time {
+  float: right;
+  margin-left: 0.5rem;
+  font-size: 0.8125rem;
+  opacity: 0.6;
+}
+.rings > span > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }

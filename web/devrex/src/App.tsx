@@ -1,9 +1,10 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { Backend } from "./backend.ts";
-import { UiContext, useNow, usePart, useUi } from "./context.ts";
-import type { Begin, Toast, Ui } from "./context.ts";
-import { after } from "./motion.ts";
+import type { Act, Backend, Problem } from "./backend.ts";
+import { UiContext, usePart, useUi } from "./context.ts";
+import type { Asks, Begin, Ui } from "./context.ts";
+import { after, later } from "./motion.ts";
+import { Mech } from "./mech/Mech.tsx";
 import { Artifacts, Reader } from "./pages/artifacts.tsx";
 import { Dashboard } from "./pages/dashboard.tsx";
 import { Devbox } from "./pages/devbox.tsx";
@@ -14,24 +15,20 @@ import { Session } from "./pages/session.tsx";
 import { ScheduleSheet } from "./pages/sheets.tsx";
 import { Sessions } from "./pages/sessions.tsx";
 import { Settings } from "./pages/settings.tsx";
+import { Locked } from "./pages/door.tsx";
+import { Broken, NoPage, OnItsWay } from "./pages/lost.tsx";
+import { useLocked } from "./lock.ts";
 import { GoingDown, Mismatch, PowerUp, Stage, Standby } from "./pages/stages.tsx";
+import { useStore } from "./store.ts";
 import type { Store } from "./store.ts";
-import { span } from "./text.ts";
 import { NewSession } from "./ui/begin.tsx";
+import { keepLook, paint } from "./viewport.ts";
+import { Eyes } from "./ui/eyes.tsx";
 import { Overlay } from "./ui/kit.tsx";
-import {
-  LinePill,
-  Offline,
-  Palette,
-  Sidebar,
-  Tabs,
-  Toasts,
-  Warning,
-  depth,
-  detail,
-} from "./ui/shell.tsx";
+import { Away, Palette, Sidebar, Tabs, Warning, depth, detail } from "./ui/shell.tsx";
+import { Slips, say } from "./ui/slip.tsx";
 
-const narrow = window.matchMedia("(max-width: 760px)");
+const narrow = window.matchMedia("(max-width: 899px)");
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
 
 function useMedia(m: MediaQueryList): boolean {
@@ -65,7 +62,8 @@ function page(at: string): JSX.Element {
   if (at === "/devbox") return <Devbox />;
   if (at.startsWith("/artifacts/")) return <Reader id={at.slice(11)} />;
   if (at === "/artifacts") return <Artifacts />;
-  return <Dashboard />;
+  if (at === "/") return <Dashboard />;
+  return <NoPage />;
 }
 
 type How = NonNullable<Parameters<Ui["go"]>[1]>;
@@ -103,20 +101,20 @@ export function App({
   const night = useMedia(dark);
   const here = (): string => location.pathname.slice(base.length) || "/";
   const count = useRef(0);
+  const last = useRef<{ act: Act; why: Problem }>(undefined);
   const [shown, show] = useState<Shown[]>(() => [{ path: here(), id: 0, as: "" }]);
-  const [toasts, say] = useState<(Toast & { out?: boolean })[]>([]);
   const [first, open] = useState<Begin>();
   const [sheet, put] = useState<SheetOf>();
   const [palette, find] = useState(false);
   const phoneNow = useRef(phone);
   phoneNow.current = phone;
 
-  const last = useRef(here());
+  const now_ = useRef(here());
 
   // Which turn of the pages is the last: what one that was overtaken still had to do is not done.
   const turns = useRef(0);
   const turn = useCallback((path: string, how: How) => {
-    last.current = path;
+    now_.current = path;
     if (how === "still") {
       // The same page with another part of it open.
       show((l) => l.map((p) => (staying(p) ? { ...p, path } : p)));
@@ -145,14 +143,27 @@ export function App({
     }
     show((l) => l.filter(staying).map((p) => ({ ...p, as: "leave" })));
     after(300, () => {
-      if (turns.current === id) show([{ path: last.current, id, as: "" }]);
+      if (turns.current === id) show([{ path: now_.current, id, as: "" }]);
     });
   }, []);
 
+  /** The backend, with the last thing it refused kept, for the message about it. */
+  const asks = useMemo<Backend>(() => {
+    const b = Object.create(backend) as Backend;
+    b.act = async (a): ReturnType<Backend["act"]> => {
+      try {
+        return await backend.act(a);
+      } catch (e) {
+        last.current = { act: a, why: e as Problem };
+        throw e;
+      }
+    };
+    return b;
+  }, [backend]);
   const ui = useMemo<Ui>(
     () => ({
       store,
-      backend,
+      backend: asks,
       phone,
       now,
       go: (path, how, from) => {
@@ -166,23 +177,43 @@ export function App({
         if (from !== undefined && !phoneNow.current) rise(from);
       },
       toast: (text, o = {}) => {
-        const id = ++count.current;
-        const ms = o.ms ?? (o.undo === undefined ? 2400 : 5000);
-        say((l) => [
-          ...l.slice(-1),
-          {
-            id,
-            text,
-            ms,
-            ...(o.tick === undefined ? {} : { tick: o.tick }),
-            ...(o.undo === undefined ? {} : { undo: o.undo }),
-          },
-        ]);
-        after(ms, () => {
-          say((l) => l.map((t) => (t.id === id ? { ...t, out: true } : t)));
+        say({
+          text,
+          mood: o.mood ?? "good",
+          ...(o.about === undefined ? {} : { about: o.about }),
+          ...(o.undo === undefined
+            ? { ms: 4000 }
+            : { ms: 6000, line: true, button: { label: "Undo", do: o.undo } }),
         });
-        after(ms + 300, () => {
-          say((l) => l.filter((t) => t.id !== id));
+      },
+      refused: () => {
+        const l = last.current;
+        const again = (): void => {
+          if (l === undefined) return;
+          asks.act(l.act).then(
+            () => {
+              ui.toast("Done.");
+            },
+            () => {
+              ui.refused();
+            },
+          );
+        };
+        say({
+          text: "That was not done.",
+          about: l === undefined || l.why.code === "line" ? "Nothing was changed." : l.why.text,
+          mood: "bad",
+          closes: true,
+          key: "refused",
+          ...(l === undefined ? { ms: 6000 } : { button: { label: "Try again", do: again } }),
+        });
+      },
+      ask: (o) => {
+        put({
+          id: ++count.current,
+          content: (close) => <Ask {...o} close={close} />,
+          name: o.title,
+          width: 440,
         });
       },
       begin: (o) => {
@@ -209,7 +240,7 @@ export function App({
         find(true);
       },
     }),
-    [store, backend, phone, now, base],
+    [store, asks, phone, now, base],
   );
 
   useEffect(() => {
@@ -222,7 +253,7 @@ export function App({
   useEffect(() => {
     const move = (): void => {
       const to = here();
-      const at = last.current;
+      const at = now_.current;
       const how: How = depth(to) < depth(at) ? "pop" : depth(to) > depth(at) ? "push" : "swap";
       turn(to, how);
     };
@@ -230,6 +261,15 @@ export function App({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         find((v) => !v);
+        return;
+      }
+      const at = e.target;
+      const types =
+        at instanceof HTMLElement &&
+        (at.isContentEditable || at.matches("input, textarea, select, .xterm *"));
+      if (e.key === "/" && !types && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        find(true);
       }
     };
     addEventListener("popstate", move);
@@ -240,6 +280,16 @@ export function App({
     };
   }, [base]);
 
+  const gate = useStore(store, (s) => s.gate !== undefined);
+  const [locked, unlocks] = useLocked();
+  if (locked && !gate)
+    return (
+      <UiContext.Provider value={ui}>
+        <div class={`app ${phone ? "ph" : ""}`} data-night="1">
+          <Locked open={unlocks} />
+        </div>
+      </UiContext.Provider>
+    );
   return (
     <UiContext.Provider value={ui}>
       <Frame phone={phone} night={night} look={look} path={path} shown={shown} />
@@ -265,9 +315,50 @@ export function App({
           />
         )}
         {over}
-        <Toasts list={toasts} />
+        <Slips />
       </div>
     </UiContext.Provider>
+  );
+}
+
+/** The question before something that cannot be undone. DevRex looks over the edge. */
+function Ask({
+  title,
+  about,
+  verb,
+  mild,
+  do: act,
+  close,
+}: Asks & { close: () => void }): JSX.Element {
+  const { refused } = useUi();
+  const [busy, set] = useState(false);
+  return (
+    <>
+      <div class="peek">
+        <Mech clip="keys" look={{ x: 0.4, y: 1 }} />
+      </div>
+      <h3>{title}</h3>
+      <p class="sub2">{about}</p>
+      <div class="shf asks9">
+        <button
+          type="button"
+          class={`btn ${mild === true ? "p" : "dg"}`}
+          disabled={busy}
+          onClick={() => {
+            set(true);
+            act().then(close, () => {
+              close();
+              refused();
+            });
+          }}
+        >
+          {busy ? <Eyes mood="work" /> : verb}
+        </button>
+        <button type="button" class="btn" onClick={close}>
+          Stay
+        </button>
+      </div>
+    </>
   );
 }
 
@@ -321,46 +412,54 @@ function Frame({
   const seen = usePart((s) => s.seen);
   const asleep = usePart((s) => s.power.state === "asleep" || s.power.state === "stopped");
   const warned = usePart((s) => s.power.sleeps !== undefined);
-  // Beside a doc there is half a page for each, and the sidebar makes room.
+  // Beside an artifact there is half a page for each, and the sidebar makes room.
   const id = path.startsWith("/sessions/") ? path.split("/")[2] : undefined;
-  const docs = usePart((s) => s.sessions?.find((x) => x.id === id)?.docs.length) ?? 0;
-  const rail = !phone && docs > 0 && path.split("/").length === 3;
-  const now = useNow();
-  const off = line === "offline";
+  const artifacts = usePart((s) => s.sessions?.find((x) => x.id === id)?.artifacts.length) ?? 0;
+  const rail = !phone && artifacts > 0 && path.split("/").length === 3;
+  const off = line === "offline" || line === "trying";
+  const shut = usePart((s) => s.gate !== undefined);
+  // Behind the way in nothing can be reached, by a keyboard or a screen reader either.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    for (const e of box.current?.querySelectorAll<HTMLElement>(
+      ":scope > :is(.side, .main, .tabs, .fab)",
+    ) ?? [])
+      e.inert = shut;
+  }, [shut]);
   const is = nightOf(look ?? chosen, night);
   useEffect(() => {
-    document.documentElement.dataset.night = is;
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", is === "1" ? "#0e1225" : "#eceef6");
+    paint(is === "1");
   }, [is]);
+  useEffect(() => {
+    if (chosen !== undefined && look === undefined) keepLook(chosen);
+  }, [chosen]);
   return (
     <div
       class={[
         "app",
         phone ? "ph" : "",
         phone && detail(path) ? "detail" : "",
-        off ? "fadec off" : "",
+        off ? "off" : "",
         asleep ? "zz" : "",
         warned ? "warned" : "",
         rail ? "rail" : "",
       ].join(" ")}
       data-night={is}
+      ref={box}
     >
       {phone ? null : <Sidebar path={path} />}
       <main class="main">
-        {off ? <Offline since={span(now - seen).replace(/ min$/, " minutes")} /> : null}
         <div class="views">
           {shown.map((p) => (
             <div class={`view ${p.as}`} key={p.id} inert={p.as === "leave" || p.as.endsWith("out")}>
-              {page(p.path)}
+              <Broken at={p.path}>{page(p.path)}</Broken>
             </div>
           ))}
         </div>
       </main>
       {phone ? <Tabs path={path} /> : null}
       <Warning />
-      <LinePill line={line} />
+      <Away line={line} seen={seen} />
       <Power />
     </div>
   );
@@ -371,32 +470,43 @@ export function Power({ editor }: { editor?: () => void }): JSX.Element | null {
   const power = usePart((s) => s.power);
   const gate = usePart((s) => s.gate);
   const { backend, phone } = useUi();
+  const known = usePart((s) => s.seen > 0 || s.power.state !== "unknown");
   const [stay, keep] = useState(false);
-  const was = useRef(power.state);
+  const [was, saw] = useState(power.state);
   const wake = (): void => {
     void backend.act({ do: "wake" });
   };
-  // Ready stands for a moment, and then the app comes through it.
-  useEffect(() => {
-    const from = was.current;
-    was.current = power.state;
-    if (from !== "waking" || power.state !== "awake") return;
-    keep(true);
-    return after(1700 + 480, () => {
-      keep(false);
-    });
-  }, [power.state]);
+  // Ready stands for a moment, and then the app comes through it. Known while this is drawn: one
+  // frame without the screen would begin it anew.
+  if (was !== power.state) {
+    saw(power.state);
+    keep(was === "waking" && power.state === "awake");
+  }
+  useEffect(
+    () =>
+      stay
+        ? later(1700 + 480, () => {
+            keep(false);
+          })
+        : undefined,
+    [stay],
+  );
   const last = useRef(power.wake);
   if (power.wake !== undefined) last.current = power.wake;
   if (gate !== undefined) return <Gate at={gate} />;
+  if (!known) return <OnItsWay />;
   if (power.mismatch !== undefined) return <Mismatch {...power.mismatch} />;
   if (power.state === "waking" && power.wake !== undefined)
-    return <PowerUp wake={power.wake} retry={wake} editor={editor !== undefined} />;
+    return (
+      <div class="opens still9" key="up">
+        <PowerUp wake={power.wake} retry={wake} editor={editor !== undefined} />
+      </div>
+    );
   if (power.state === "stopping" && power.down !== undefined)
     return <GoingDown down={power.down} wake={wake} />;
   if (stay && last.current !== undefined)
     return (
-      <div class="opens">
+      <div class="opens" key="up">
         <PowerUp wake={{ ...last.current, phase: 5, part: 0 }} retry={wake} />
       </div>
     );

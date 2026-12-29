@@ -3,9 +3,11 @@
 package api_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,7 +18,9 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +34,7 @@ import (
 	"github.com/prabhask5/devbox/internal/sys"
 	"github.com/prabhask5/devbox/tests/fakes/authenticator"
 	"github.com/prabhask5/devbox/tests/fakes/push"
+	"github.com/prabhask5/devbox/tests/go/described"
 )
 
 const (
@@ -97,6 +102,9 @@ type world struct {
 	clock    *sys.FakeClock
 	web      *httptest.Server
 	inner    *http.ServeMux
+	file     string
+	db       *sql.DB
+	close    func()
 }
 
 func start(t *testing.T) *world {
@@ -105,30 +113,65 @@ func start(t *testing.T) *world {
 	w.services = &push.Services{T: t, Sender: dev}
 	w.box = &box{power: devapi.Power{State: "asleep", Since: 5}, inner: httptest.NewServer(w.inner)}
 	t.Cleanup(w.box.inner.Close)
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.db"), api.Schema)
+	w.file = filepath.Join(t.TempDir(), "gateway.db")
+	w.web = httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { w.api.ServeHTTP(rw, r) }))
+	w.open()
+	t.Cleanup(func() {
+		w.web.CloseClientConnections()
+		w.close()
+		w.web.Close()
+	})
+	return w
+}
+
+// open starts the API on the world's database, as the gateway does.
+func (w *world) open() {
+	w.t.Helper()
+	db, err := store.Open(w.t.Context(), w.file, api.Schema)
 	if err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
-	w.api, err = api.New(t.Context(), api.Options{
+	w.db = db
+	w.api, err = api.New(w.t.Context(), api.Options{
 		DB: db, Clock: w.clock, Log: slog.New(slog.DiscardHandler), Devbox: w.box, Version: "2.0.0",
 		Timings: api.Timings{Beat: 50 * time.Millisecond, Again: 5 * time.Millisecond, Longest: 20 * time.Millisecond, Answer: 2 * time.Second, Look: 10 * time.Millisecond, Push: 5 * time.Millisecond}, Web: w.services,
 	})
 	if err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
 	w.api.SetUp(&api.Setup{Party: "example.com", Places: []api.Place{{Host: dev, Code: code}, {Host: "dev.home", Code: "code.home"}}})
-	w.web = httptest.NewTLSServer(w.api)
 	ctx, stop := context.WithCancel(context.Background())
 	over := make(chan struct{})
 	go func() { w.api.Run(ctx); close(over) }()
-	t.Cleanup(func() {
-		w.web.CloseClientConnections()
+	w.close = func() {
 		stop()
 		<-over
-		w.web.Close()
 		_ = db.Close()
-	})
-	return w
+	}
+}
+
+// again is a restart of the gateway.
+func (w *world) again() {
+	w.close()
+	w.open()
+}
+
+func (w *world) sql(query string, args ...any) {
+	w.t.Helper()
+	if _, err := w.db.ExecContext(w.t.Context(), query, args...); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// dump is everything the database's files hold.
+func (w *world) dump() string {
+	files, _ := filepath.Glob(w.file + "*")
+	var all strings.Builder
+	for _, f := range files {
+		data, _ := os.ReadFile(f)
+		all.Write(data)
+	}
+	return all.String()
 }
 
 // browser is one of the user's: it keeps cookies by host, and says where its pages are from.
@@ -138,6 +181,7 @@ type browser struct {
 	agent  string
 	origin string
 	host   string
+	token  string
 }
 
 func (w *world) browser(agent string) *browser {
@@ -178,6 +222,9 @@ func (b *browser) raw(method, path string, body any) (int, []byte, http.Header) 
 	if b.origin != "" {
 		req.Header.Set("Origin", b.origin)
 	}
+	if b.token != "" {
+		req.Header.Set("Authorization", "Bearer "+b.token)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -187,6 +234,12 @@ func (b *browser) raw(method, path string, body any) (int, []byte, http.Header) 
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
+	// What the sessions answer here is this suite's own devrexd's.
+	if resp.StatusCode == http.StatusOK && resp.Header.Get("Content-Type") == "application/json" && !strings.HasPrefix(path, "sessions") {
+		if err := described.Check(method, path, data); err != nil {
+			b.w.t.Error(err)
+		}
+	}
 	return resp.StatusCode, data, resp.Header
 }
 
@@ -209,13 +262,24 @@ func with(more map[string]any, k string, v any) map[string]any {
 	return more
 }
 
-// arrive brings a browser in as `devbox passkey` does, and returns its passkey.
-func (b *browser) arrive(key string) *authenticator.Device {
+const code6 = "135790"
+
+// chooses brings a browser in as `devbox passcode` does: with a link, and a passcode.
+func (b *browser) chooses(key, passcode string) {
 	b.w.t.Helper()
 	if err := b.w.api.AddLink(b.w.t.Context(), hash(key), b.w.clock.Now().Add(time.Hour)); err != nil {
 		b.w.t.Fatal(err)
 	}
-	b.want(200, "POST", "auth/link/"+key, nil)
+	if g := gate(b.want(200, "POST", "auth/link/"+key, nil)); g != "first" {
+		b.w.t.Fatalf("the link opens %q", g)
+	}
+	b.want(200, "PUT", "auth/passcode", map[string]string{"passcode": passcode})
+}
+
+// arrive brings a browser in, and adds a passkey, which it returns.
+func (b *browser) arrive(key string) *authenticator.Device {
+	b.w.t.Helper()
+	b.chooses(key, code6)
 	device := authenticator.New(authenticator.ES256, "example.com", "https://"+dev)
 	ask := b.want(200, "GET", "auth/passkey", nil)
 	challenge := ask["challenge"].(string)
@@ -229,39 +293,69 @@ func (b *browser) use(d *authenticator.Device) (int, map[string]any) {
 	return b.do("POST", "auth/passkey", with(d.Use(challenge), "challenge", challenge))
 }
 
+func problem(v map[string]any) string {
+	p, _ := v["error"].(map[string]any)
+	if text, _ := p["message"].(string); text == "" {
+		return "without a sentence"
+	}
+	s, _ := p["code"].(string)
+	return s
+}
+
 func gate(v map[string]any) string {
 	g, _ := v["gate"].(map[string]any)
 	s, _ := g["is"].(string)
 	return s
 }
 
-func TestTheFirstPasskeyIsMadeFromTheServersLink(t *testing.T) {
+func TestTheServersLinkOpensThePageWhereAPasscodeIsChosen(t *testing.T) {
 	w := start(t)
 	b := w.browser(mac)
 	if g := gate(b.want(200, "GET", "me", nil)); g != "setup" {
-		t.Fatalf("before there is a passkey the gate is %q", g)
+		t.Fatalf("before there is a way in the gate is %q", g)
 	}
+	b.want(401, "PUT", "auth/passcode", map[string]string{"passcode": code6})
 	b.want(401, "PUT", "auth/passkey", map[string]any{})
 	d := b.arrive("KEY")
-	if v := b.want(200, "GET", "me", nil); gate(v) != "" || v["device"] == "" {
+	if v := b.want(200, "GET", "me", nil); gate(v) != "" || v["device"] == "" || v["choose"] == true {
 		t.Fatalf("not signed in: %v", v)
 	}
 	if s := b.want(200, "GET", "auth/link/KEY", nil)["state"]; s != "used" {
 		t.Fatalf("the server hears the link is %v", s)
 	}
-	// Another browser: the link is over, the passkey opens.
+	// Another browser: the link is over; the passcode opens, and so does the passkey.
 	other := w.browser(ios)
 	other.want(410, "POST", "auth/link/KEY", nil)
-	if g := gate(other.want(200, "GET", "me", nil)); g != "out" {
-		t.Fatalf("the gate is %q", g)
+	is := other.want(200, "GET", "me", nil)["gate"].(map[string]any)
+	if is["is"] != "out" || is["passkey"] != true || is["passcode"] != true || is["digits"] != 6.0 {
+		t.Fatalf("the gate is %v", is)
 	}
 	if status, v := other.use(d); status != 200 {
 		t.Fatalf("the passkey does not open: %d %v", status, v)
 	}
+	third := w.browser(mac)
+	third.want(200, "POST", "auth/passcode", map[string]string{"passcode": code6})
 	devices := other.want(200, "GET", "devices", nil)["list"].([]any)
-	if len(devices) != 3 || devices[0].(map[string]any)["name"] != "iPhone" || devices[0].(map[string]any)["here"] != true {
+	if first := devices[0].(map[string]any); len(devices) != 3 || first["name"] != "iPhone" || first["here"] != true || first["how"] != "Safari, passkey" || first["kind"] != "phone" {
 		t.Fatalf("devices: %v", devices)
 	}
+	if keys := other.want(200, "GET", "auth/passkeys", nil)["list"].([]any); len(keys) != 1 || keys[0].(map[string]any)["name"] != "Mac" {
+		t.Fatalf("passkeys: %v", keys)
+	}
+}
+
+func TestALinkFromSettingsLetsOneMoreDeviceIn(t *testing.T) {
+	w := start(t)
+	b := w.browser(mac)
+	b.arrive("KEY")
+	link := b.want(200, "POST", "devices", nil)["url"].(string)
+	key := link[strings.LastIndex(link, "/")+1:]
+	p := w.browser(ios)
+	if v := p.want(200, "POST", "auth/link/"+key, nil); gate(v) != "" {
+		t.Fatalf("it opens %v", v)
+	}
+	p.want(200, "GET", "devices", nil)
+	w.browser(ios).want(410, "POST", "auth/link/"+key, nil)
 }
 
 func TestALinkOpensOnceAndForTenMinutes(t *testing.T) {
@@ -299,37 +393,12 @@ func TestAPasskeyAnswersOneChallengeOnce(t *testing.T) {
 	}
 }
 
-func TestFiveWrongPINsLockItFor15Minutes(t *testing.T) {
-	w := start(t)
-	b := w.browser(mac)
-	b.arrive("KEY")
-	b.want(400, "PUT", "auth/pin", map[string]string{"pin": "12345"})
-	b.want(200, "PUT", "auth/pin", map[string]string{"pin": "123456"})
-	p := w.browser(ios)
-	p.host, p.origin = "dev.home", "https://dev.home"
-	if v := p.want(200, "GET", "me", nil); v["gate"].(map[string]any)["pin"] != true || v["gate"].(map[string]any)["passkey"] == true {
-		t.Fatalf("at home there is the PIN only: %v", v)
-	}
-	p.want(409, "GET", "auth/passkey", nil)
-	for range 5 {
-		p.want(401, "POST", "auth/pin", map[string]string{"pin": "000000"})
-		w.clock.Advance(20 * time.Second)
-	}
-	p.want(423, "POST", "auth/pin", map[string]string{"pin": "123456"})
-	w.clock.Advance(15 * time.Minute)
-	p.want(200, "POST", "auth/pin", map[string]string{"pin": "123456"})
-	if v := p.want(200, "GET", "me", nil); gate(v) != "" {
-		t.Fatalf("not in: %v", v)
-	}
-	b.want(200, "DELETE", "auth/pin", nil)
-}
-
 func TestTriesFromOneAddressAreLimited(t *testing.T) {
 	w := start(t)
 	b := w.browser(mac)
 	last := 0
 	for range 8 {
-		last, _ = b.do("POST", "auth/pin", map[string]string{"pin": "000000"})
+		last, _ = b.do("POST", "auth/link/NONE", nil)
 	}
 	if last != 429 {
 		t.Fatalf("the eighth try in a minute: %d", last)
@@ -380,7 +449,7 @@ func TestTheEditorsAddressGetsACookieOfItsOwnByATicket(t *testing.T) {
 		x.want(200, "GET", "power", nil)
 		x.want(202, "POST", "power/wake", nil)
 	}
-	for path, method := range map[string]string{"sessions": "GET", "devices": "GET", "settings": "PATCH", "power/sleep": "POST", "auth/link/x": "GET", "auth/pin": "DELETE"} {
+	for path, method := range map[string]string{"sessions": "GET", "devices": "GET", "settings": "PATCH", "power/sleep": "POST", "auth/link/x": "GET", "auth/passcode": "PUT"} {
 		at.want(404, method, path, nil)
 		cross.want(403, method, path, nil)
 	}
@@ -442,7 +511,7 @@ func TestThePowerIsAPersonsAndSaysWhose(t *testing.T) {
 func TestSomebodySignedOutIsNotToldWhatRuns(t *testing.T) {
 	w := start(t)
 	w.box.mu.Lock()
-	w.box.power = devapi.Power{State: "waking", Wake: &devapi.Wake{Repos: []devapi.RepoSync{{Name: "secret-plans"}}, Error: "disk secret", Detail: "x"}}
+	w.box.power = devapi.Power{State: "waking", Wake: &devapi.Wake{Took: []int64{}, Each: []int64{}, Repos: []devapi.RepoSync{{Name: "secret-plans"}}, Error: "disk secret", Detail: "x"}}
 	w.box.mu.Unlock()
 	_, data, _ := w.browser(ios).raw("GET", "power", nil)
 	if bytes.Contains(data, []byte("secret")) {
@@ -450,75 +519,119 @@ func TestSomebodySignedOutIsNotToldWhatRuns(t *testing.T) {
 	}
 }
 
-func (b *browser) live(after string) *websocket.Conn {
-	b.w.t.Helper()
-	c, resp, err := websocket.Dial(b.w.t.Context(), "wss://"+b.host+"/api/v1/live?after="+after, &websocket.DialOptions{
-		HTTPClient: b.c, HTTPHeader: http.Header{"Origin": {b.origin}},
-	})
-	if err != nil {
-		b.w.t.Fatalf("no live line: %v %v", err, resp)
-	}
-	b.w.t.Cleanup(func() { _ = c.CloseNow() })
-	return c
+// stream is the live stream as a client reads it.
+type stream struct {
+	t    *testing.T
+	in   *bufio.Reader
+	stop context.CancelFunc
+	line string // what "ready" called it
 }
 
-func next(t *testing.T, c *websocket.Conn, skip ...string) devapi.Event {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+type told struct {
+	Event string
+	ID    string
+	devapi.Change
+	Line  string
+	Again bool
+}
+
+func (b *browser) live(after string) *stream {
+	b.w.t.Helper()
+	ctx, stop := context.WithCancel(b.w.t.Context())
+	b.w.t.Cleanup(stop)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+b.host+"/api/v1/live?after="+after, nil)
+	if b.token != "" {
+		req.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	resp, err := b.c.Do(req)
+	if err != nil {
+		b.w.t.Fatal(err)
+	}
+	b.w.t.Cleanup(func() { _ = resp.Body.Close() })
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		b.w.t.Fatalf("no live stream: %s %v", resp.Status, resp.Header)
+	}
+	return &stream{t: b.w.t, in: bufio.NewReader(resp.Body), stop: stop}
+}
+
+// read is the next thing it says, a comment with its text as the event; ok is false at its end.
+func (s *stream) read() (e told, ok bool) {
 	for {
-		_, data, err := c.Read(ctx)
+		line, err := s.in.ReadString('\n')
 		if err != nil {
-			t.Fatalf("the line ended: %v", err)
+			return e, false
 		}
-		var e devapi.Event
-		if err := json.Unmarshal(data, &e); err != nil {
-			t.Fatal(err)
+		switch line = strings.TrimSuffix(line, "\n"); {
+		case line == "" && e.Event != "":
+			return e, true
+		case strings.HasPrefix(line, ": "):
+			e.Event = line
+		case strings.HasPrefix(line, "event: "):
+			e.Event = line[7:]
+		case strings.HasPrefix(line, "id: "):
+			e.ID = line[4:]
+		case strings.HasPrefix(line, "data: "):
+			if err := json.Unmarshal([]byte(line[6:]), &e); err != nil {
+				s.t.Fatal(err)
+			}
 		}
-		skipped := false
-		for _, s := range skip {
-			skipped = skipped || e.Kind == s
+	}
+}
+
+func (s *stream) next(skip ...string) told {
+	s.t.Helper()
+	over := time.AfterFunc(5*time.Second, s.stop)
+	defer over.Stop()
+	for {
+		e, ok := s.read()
+		if !ok {
+			s.t.Fatal("the stream ended")
 		}
-		if !skipped {
+		if e.Event == "ready" {
+			s.line = e.Line
+		}
+		if !slices.Contains(skip, e.Event) {
 			return e
 		}
 	}
 }
 
-func TestTheLiveLine(t *testing.T) {
+const beat = ": beat"
+
+func TestTheLiveStream(t *testing.T) {
 	w := start(t)
 	b := w.browser(mac)
 	b.arrive("KEY")
 	c := b.live("")
-	ready := next(t, c)
-	if ready.Kind != "ready" || ready.N == 0 {
+	ready := c.next()
+	if ready.Event != "ready" || ready.N == 0 || !ready.Again || ready.Line == "" {
 		t.Fatalf("first came %+v", ready)
 	}
-	if e := next(t, c); e.Kind != "beat" || e.N != ready.N {
+	if e := c.next(); e.Event != beat {
 		t.Fatalf("then %+v", e)
 	}
 	w.box.set("waking")
 	w.api.PowerChanged()
 	w.api.PowerChanged() // the same again is not said again
-	w.api.Say("doc", "x")
-	power := next(t, c, "beat")
-	if power.Kind != "power" || power.N != ready.N+1 {
+	w.api.Say("artifact", map[string]string{"id": "x"})
+	power := c.next(beat)
+	if power.Event != "change" || power.Kind != "power" || power.N != ready.N+1 || power.ID != jsonN(power.N) || !slices.Contains(power.Names, "power") {
 		t.Fatalf("%+v", power)
 	}
-	if e := next(t, c, "beat"); e.Kind != "doc" {
+	if e := c.next(beat); e.Kind != "artifact" || !slices.Equal(e.Names, []string{"artifacts", "artifacts/x"}) {
 		t.Fatalf("%+v", e)
 	}
-	_ = c.CloseNow()
-	// It was away: it gets what it missed, then "ready".
+	c.stop()
+	// It was away: "ready" says from where, and it gets what it missed.
 	c = b.live(jsonN(power.N))
-	if e := next(t, c); e.Kind != "doc" || e.N != power.N+1 {
+	if e := c.next(); e.Event != "ready" || e.N != power.N || e.Again {
 		t.Fatalf("%+v", e)
 	}
-	if e := next(t, c); e.Kind != "ready" {
+	if e := c.next(beat); e.Kind != "artifact" || e.N != power.N+1 {
 		t.Fatalf("%+v", e)
 	}
 	c = b.live("7")
-	if e := next(t, c); e.Kind != "reset" {
+	if e := c.next(); e.Event != "ready" || !e.Again {
 		t.Fatalf("away for too long: %+v", e)
 	}
 	if n := w.box.dials; n != 0 {
@@ -540,36 +653,23 @@ func TestARemovedDevicesLineEndsWithinASecond(t *testing.T) {
 		t.Fatal(status)
 	}
 	c := p.live("")
-	next(t, c)
+	c.next()
 	id := p.want(200, "GET", "me", nil)["device"].(string)
 	began := time.Now()
 	b.want(200, "DELETE", "devices/"+id, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	var err error
-	for err == nil {
-		_, _, err = c.Read(ctx)
+	for ok := true; ok; {
+		_, ok = c.read()
 	}
-	if websocket.CloseStatus(err) != 4001 || time.Since(began) > time.Second {
-		t.Fatalf("%v after %s", err, time.Since(began))
+	if time.Since(began) > time.Second {
+		t.Fatalf("it ended after %s", time.Since(began))
 	}
+	p.want(401, "GET", "live", nil)
 	if g := gate(p.want(200, "GET", "me", nil)); g != "removed" {
 		t.Fatalf("the gate is %q", g)
 	}
 	if g := gate(p.want(200, "GET", "me", nil)); g != "out" {
 		t.Fatalf("then it is %q", g)
 	}
-}
-
-func TestTheOnlyWayInIsNotRemoved(t *testing.T) {
-	w := start(t)
-	b := w.browser(mac)
-	b.arrive("KEY")
-	list := b.want(200, "GET", "devices", nil)["list"].([]any)
-	key := list[1].(map[string]any)["id"].(string)
-	b.want(409, "DELETE", "devices/"+key, nil)
-	b.want(200, "PUT", "auth/pin", map[string]string{"pin": "123456"})
-	b.want(200, "DELETE", "devices/"+key, nil)
 }
 
 func TestASignInHolds30DaysAndIsRenewed(t *testing.T) {
@@ -598,7 +698,7 @@ func TestDevrexdAnswersThroughTheGateway(t *testing.T) {
 	})
 	b := w.browser(mac)
 	b.arrive("KEY")
-	if v := b.want(503, "GET", "sessions", nil); v["code"] != "asleep" {
+	if v := b.want(503, "GET", "sessions", nil); problem(v) != "asleep" {
 		t.Fatalf("never seen, and asleep: %v", v)
 	}
 	w.box.set("awake")
@@ -613,13 +713,13 @@ func TestDevrexdAnswersThroughTheGateway(t *testing.T) {
 	if status != 200 || string(bytes.TrimSpace(data)) != `["one"]` || h.Get("X-Devbox-As-Of") != jsonN(at) {
 		t.Fatalf("as it stood: %d %s %v", status, data, h)
 	}
-	if v := b.want(503, "POST", "sessions/x/messages", map[string]string{}); v["code"] != "asleep" {
+	if v := b.want(503, "POST", "sessions/x/messages", map[string]string{}); problem(v) != "asleep" {
 		t.Fatalf("%v", v)
 	}
 	// It is awake, and devrexd is not there.
 	w.box.set("awake")
 	w.box.inner.Close()
-	if v := b.want(502, "GET", "load", nil); v["code"] != "line" {
+	if v := b.want(502, "GET", "load", nil); problem(v) != "line" {
 		t.Fatalf("%v", v)
 	}
 }
@@ -640,17 +740,17 @@ func TestDevrexdsEventsJoinTheLine(t *testing.T) {
 	b := w.browser(mac)
 	b.arrive("KEY")
 	c := b.live("")
-	next(t, c)
+	c.next()
 	w.box.set("awake")
 	w.api.PowerChanged()
-	if e := next(t, c, "beat"); e.Kind != "power" {
+	if e := c.next(beat); e.Kind != "power" {
 		t.Fatalf("%+v", e)
 	}
-	up := next(t, c, "beat")
-	if up.Kind != "box" || string(up.V) != `{"up":true}` {
+	up := c.next(beat)
+	if up.Kind != "box" || string(up.V) != `{"up":true}` || !slices.Contains(up.Names, "sessions") {
 		t.Fatalf("%+v", up)
 	}
-	if e := next(t, c, "beat"); e.Kind != "session" || e.N != up.N+1 {
+	if e := c.next(beat); e.Kind != "session" || e.N != up.N+1 {
 		t.Fatalf("%+v", e)
 	}
 	if got := w.box.done(); got != "active: typing in a terminal" {
@@ -694,7 +794,7 @@ func TestSettingsAreKeptAndOnlyWhatTheyAre(t *testing.T) {
 	b := w.browser(mac)
 	b.arrive("KEY")
 	v := b.want(200, "GET", "settings", nil)
-	if v["pin"] != false || v["version"] != "2.0.0" || v["look"] != "system" {
+	if v["passcode"] != true || v["digits"] != 6.0 || v["version"] != "2.0.0" || v["look"] != "system" {
 		t.Fatalf("%v", v)
 	}
 	b.want(200, "PATCH", "settings", map[string]any{"look": "day", "quiet": map[string]any{"on": false, "from": "23:00", "to": "06:00", "zone": "Europe/Vienna"}})

@@ -5,9 +5,12 @@ import type { Begin } from "../context.ts";
 import { usePart, useUi } from "../context.ts";
 import { AGENT, few, size } from "../text.ts";
 import type { AgentKind } from "../types.ts";
-import { Models } from "../pages/composer.tsx";
 import { ScheduleSheet } from "../pages/sheets.tsx";
+import { signInTo } from "../pages/signin.tsx";
 import { Avatar, ICON } from "./icons.tsx";
+import { startsWith } from "./model.tsx";
+import type { Picked } from "./model.tsx";
+import { Mood } from "./mood.tsx";
 import { Overlay } from "./kit.tsx";
 
 const KINDS: AgentKind[] = ["cc", "cx", "oc", "tm"];
@@ -50,25 +53,27 @@ export function NewSession({
 }
 
 function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
-  const { backend, go, toast, sheet, phone } = useUi();
+  const ui = useUi();
+  const { backend, go, toast, refused, sheet } = ui;
   const load = usePart((s) => s.load);
   const settings = usePart((s) => s.settings);
   const power = usePart((s) => s.power.state);
   const asleep = power === "asleep" || power === "stopped";
-  const { doc } = o;
+  const { artifact } = o;
   const [kind, take] = useState<AgentKind>(() => {
     if (o.terminal === true) return "tm";
     const a = settings?.start.agent;
     return a === undefined || a === "last" ? (last().agent ?? "cc") : a;
   });
   const [text, type] = useState(
-    o.text ?? (doc === undefined ? "" : `Read the ${doc.title}, then build the first step.`),
+    o.text ??
+      (artifact === undefined ? "" : `Read the ${artifact.title}, then build the first step.`),
   );
   const [repo, choose] = useState(last().repo ?? "");
   const [branch, on] = useState<string>();
-  const [model, set] = useState<{ model: string; effort: string }>();
+  const [picked, set] = useState<Picked>();
   const [plan, planning] = useState(false);
-  const [menu, open] = useState<"model" | "branch">();
+  const [looks, look] = useState(false);
   const [images, attach] = useState<{ src: string; id: string }[]>([]);
   const [branches, know] = useState<string[]>([]);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -79,21 +84,15 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
   const repos = settings?.repos ?? [];
   const place = repo === "" ? (repos[0]?.name ?? "") : repo;
   useEffect(() => {
-    if (menu !== "branch" || place === "") return;
+    if (!looks || place === "") return;
     backend.read<string[]>(`repos/${place}/branches`).then(know, () => {
       know([]);
     });
-  }, [menu, place]);
+  }, [looks, place]);
   const mine = settings?.agents.find((a) => a.kind === kind);
   const models = mine?.models ?? [];
-  const start = settings?.start;
   const out = kind !== "tm" && mine?.signedIn === false;
-  const at = model ?? {
-    model: models.some((m) => m.name === start?.model)
-      ? (start?.model ?? "")
-      : (models[0]?.name ?? ""),
-    effort: start?.effort ?? "",
-  };
+  const at = picked ?? (kind === "tm" ? { model: "", effort: "" } : startsWith(settings, kind));
   const full = load !== undefined && load.room <= 0;
   const free = load === undefined ? 0 : load.memory.total - inUse(load);
   const fit = asleep
@@ -105,18 +104,6 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
         : load !== undefined && load.room < 2
           ? `Its own copy of the repo. Room for ${few(load.room)} more`
           : "Its own copy of the repo";
-  const signIn = (): void => {
-    backend.act({ do: "set", key: `agent.${kind}`, value: "signin" }).then(
-      ({ id }) => {
-        if (id === undefined) return;
-        close();
-        go(id, "swap");
-      },
-      (e: unknown) => {
-        toast(e instanceof Error ? e.message : "devbox did not answer");
-      },
-    );
-  };
   const send = (): void => {
     try {
       localStorage.setItem(LAST, JSON.stringify({ agent: kind, repo: place }));
@@ -132,23 +119,24 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
           repo: place,
           text: kind === "tm" ? "" : text.trim(),
           ...(branch === undefined ? {} : { branch }),
-          ...(doc === undefined ? {} : { doc: doc.id }),
-          ...(kind === "tm" ? {} : at),
+          ...(artifact === undefined ? {} : { artifact: artifact.id }),
+          ...(at.model === "" ? {} : { model: at.model }),
+          ...(at.effort === "" ? {} : { effort: at.effort }),
           ...(plan ? { plan } : {}),
           ...(images.length === 0 ? {} : { images: images.map((i) => i.id) }),
         },
       })
       .then(
         ({ id }) => {
-          // From a doc the user goes with it; otherwise it lands in the list.
-          if (id !== undefined && doc !== undefined) go(`/sessions/${id}`);
+          // From an artifact the user goes with it; otherwise it lands in the list.
+          if (id !== undefined && artifact !== undefined) go(`/sessions/${id}`);
         },
-        (e: unknown) => {
-          toast(e instanceof Error ? e.message : "The session did not start");
+        () => {
+          refused();
         },
       );
     close();
-    if (doc === undefined) go("/sessions", "swap");
+    if (artifact === undefined) go("/sessions", "swap");
   };
   return (
     <>
@@ -212,10 +200,10 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
         </div>
       )}
       <div class="chips opts8" style={kind === "tm" ? { marginTop: "12px" } : {}}>
-        {doc === undefined ? null : (
+        {artifact === undefined ? null : (
           <span class="chip dc">
-            {ICON.doc}
-            {doc.title}
+            {ICON.artifact}
+            {artifact.title}
           </span>
         )}
         <label class="chip pickc">
@@ -243,10 +231,10 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
               aria-label="Branch"
               value={branch ?? ""}
               onPointerDown={() => {
-                open("branch");
+                look(true);
               }}
               onFocus={() => {
-                open("branch");
+                look(true);
               }}
               onChange={(e) => {
                 on(e.currentTarget.value === "" ? undefined : e.currentTarget.value);
@@ -263,29 +251,7 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
         )}
         {kind === "tm" ? null : (
           <>
-            <span class="menuw">
-              {menu === "model" ? (
-                <Models
-                  models={models}
-                  model={at.model}
-                  effort={at.effort}
-                  set={(m, effort) => {
-                    set({ model: m, effort });
-                  }}
-                />
-              ) : null}
-              <button
-                type="button"
-                class="chip"
-                aria-expanded={menu === "model"}
-                onClick={() => {
-                  open(menu === "model" ? undefined : "model");
-                }}
-              >
-                {ICON.model}
-                {[at.model, at.effort.toLowerCase()].filter(Boolean).join(", ")}
-              </button>
-            </span>
+            {out ? null : <Mood models={models} value={at} set={set} />}
             <button
               type="button"
               class={`chip ${plan ? "on" : ""}`}
@@ -296,7 +262,7 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
             >
               {ICON.plan}Plan
             </button>
-            {doc !== undefined ? null : (
+            {artifact !== undefined ? null : (
               <button
                 type="button"
                 class="chip"
@@ -304,13 +270,10 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
                   close();
                   sheet(
                     (shut) => (
-                      <>
-                        {phone ? <div class="grab" /> : null}
-                        <ScheduleSheet
-                          close={shut}
-                          first={{ agent: kind, text, repo: place, ...at }}
-                        />
-                      </>
+                      <ScheduleSheet
+                        close={shut}
+                        first={{ agent: kind, text, repo: place, ...at }}
+                      />
                     ),
                     "New session, later",
                     500,
@@ -325,7 +288,18 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
       </div>
       <div class="shf">
         <span class="fit">{out ? `${AGENT[kind]} isn't signed in yet` : fit}</span>
-        <button type="button" class="btn p" data-start onClick={out ? signIn : send}>
+        <button
+          type="button"
+          class="btn p"
+          data-start
+          onClick={
+            out
+              ? () => {
+                  signInTo(ui, kind);
+                }
+              : send
+          }
+        >
           {out ? "Sign in" : asleep ? "Power up" : full ? "Start anyway" : "Start"}
         </button>
       </div>

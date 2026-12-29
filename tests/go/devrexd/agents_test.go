@@ -63,9 +63,7 @@ func TestAnAgentWorks(t *testing.T) {
 			c = h.chat(id)
 			return len(c.Files) == 1 && c.Files[0].Path == "new.txt" && c.Files[0].Fresh && c.Files[0].Added == 1
 		})
-		if len(c.Models) == 0 || c.Model == "" {
-			t.Errorf("models: %+v, on %q", c.Models, c.Model)
-		}
+		h.until("its models", 20e9, func() bool { c = h.chat(id); return len(c.Models) > 0 && c.Model != "" })
 		// A second message, and a third while it works.
 		h.must(http.MethodPost, "sessions/"+id+"/messages", map[string]any{"id": "m2", "text": "slow 100\nsay one two three four five six seven eight nine ten eleven twelve\nrun sleep 1\nsay the second is done"}, nil)
 		h.stands(id, devapi.Working)
@@ -278,8 +276,8 @@ func TestTheModelChanges(t *testing.T) {
 		h := start(t)
 		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "say hello"})
 		h.stands(id, devapi.Idle)
-		c := h.chat(id)
-		to := c.Models[1]
+		h.until("its models", 20e9, func() bool { return len(h.chat(id).Models) > 1 })
+		to := h.chat(id).Models[1]
 		h.must(http.MethodPost, "sessions/"+id+"/model", map[string]any{"model": to.Name, "effort": "Low"}, nil)
 		h.send(id, "m2", "say hello again")
 		h.until("the answer", 40e9, func() bool { return said(h.chat(id), "say", "hello again") })

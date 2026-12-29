@@ -548,7 +548,7 @@ type owner struct {
 	key string // the editor's cookie
 }
 
-// signIn makes the first passkey and a ticket for the editor, once.
+// signIn chooses the passcode and makes a ticket for the editor, once.
 func (h *harness) signIn() *owner {
 	h.t.Helper()
 	if h.owner != nil {

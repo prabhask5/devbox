@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 
 	"github.com/prabhask5/devbox/internal/devapi"
 )
@@ -15,9 +16,12 @@ import (
 var defaults = map[string]string{
 	"notify": `{"needs":"now","system":"now"}`,
 	"quiet":  `{"on":true,"from":"22:00","to":"07:00","zone":"UTC"}`,
-	"start":  `{"agent":"last","model":"","effort":""}`,
-	"keys":   `["esc","tab","ctrl","←","↑","↓","→","/"]`,
-	"look":   `"system"`,
+	"start":  `{"agent":"last"}`,
+	// What a new session of each agent starts with; "" is what the agent takes by itself.
+	"models":  `{"cc":"","cx":"","oc":""}`,
+	"efforts": `{"cc":"","cx":"","oc":""}`,
+	"keys":    `["esc","tab","ctrl","←","↑","↓","→","/"]`,
+	"look":    `"system"`,
 }
 
 // setting reads one of the settings into v.
@@ -55,12 +59,13 @@ func (a *API) getSettings(w http.ResponseWriter, r *http.Request, _ *visitor) {
 		a.failed(w, r, err)
 		return
 	}
-	hash, _, err := a.pinState(r.Context())
+	code, err := a.passcode(r.Context())
 	if err != nil {
 		a.failed(w, r, err)
 		return
 	}
-	all["pin"], _ = json.Marshal(hash != "")
+	all["passcode"], _ = json.Marshal(code.hash != "")
+	all["digits"], _ = json.Marshal(code.digits)
 	all["version"], _ = json.Marshal(a.o.Version)
 	devapi.Write(w, http.StatusOK, all)
 }
@@ -86,6 +91,13 @@ func (a *API) setSettings(w http.ResponseWriter, r *http.Request, _ *visitor) {
 	devapi.Write(w, http.StatusOK, struct{}{})
 }
 
+// words are the ones a setting can be, where it is one of a few.
+var words = map[string]*regexp.Regexp{
+	"notify": regexp.MustCompile(`^(now|batched|off)$`),
+	"start":  regexp.MustCompile(`^(last|cc|cx|oc)$`),
+	"look":   regexp.MustCompile(`^(system|night|day)$`),
+}
+
 // fits says whether a value is of the same kind as the setting's own: an object with the same
 // fields, a list of words, a word.
 func fits(key string, value json.RawMessage) bool {
@@ -106,7 +118,7 @@ func fits(key string, value json.RawMessage) bool {
 					return false
 				}
 			default:
-				if s, ok := m[k].(string); !ok || len(s) > 200 {
+				if s, ok := m[k].(string); !ok || len(s) > 200 || !known(key, s) {
 					return false
 				}
 			}
@@ -125,6 +137,11 @@ func fits(key string, value json.RawMessage) bool {
 		return true
 	default:
 		s, ok := given.(string)
-		return ok && len(s) <= 40
+		return ok && known(key, s)
 	}
+}
+
+func known(key, word string) bool {
+	re := words[key]
+	return re == nil || re.MatchString(word)
 }

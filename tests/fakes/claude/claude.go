@@ -38,8 +38,19 @@ type program struct {
 // Main is its command line.
 func Main(args []string) int {
 	if len(args) > 1 && args[0] == "auth" && args[1] == "status" {
+		home, _ := os.UserHomeDir()
+		if _, err := os.Stat(filepath.Join(home, "signed-out")); err == nil {
+			fmt.Println(`{"loggedIn":false}`)
+			return 1
+		}
 		fmt.Println(`{"loggedIn":true,"subscriptionType":"max"}`)
 		return 0
+	}
+	if len(args) > 1 && args[0] == "auth" && args[1] == "login" {
+		return login()
+	}
+	if len(args) > 0 && args[0] == "-p" {
+		return offers()
 	}
 	f := flag.NewFlagSet("claude", flag.ContinueOnError)
 	_ = f.Bool("dangerously-skip-permissions", false, "")
@@ -100,6 +111,40 @@ func Main(args []string) int {
 		p.turn(text)
 	}
 	p.hook("SessionEnd", map[string]any{"reason": "exit"})
+	return 0
+}
+
+// login is `claude auth login`: the page's address, and a code from it on the next line.
+func login() int {
+	fmt.Print("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.example.com/oauth/authorize?code=true&FAKE\nPaste code here if prompted > ")
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	if strings.TrimSpace(line) != "FAKE#code" {
+		fmt.Println("Couldn't log in: That code wasn't accepted. Sign in again to get a new code.")
+		return 1
+	}
+	home, _ := os.UserHomeDir()
+	_ = os.Remove(filepath.Join(home, "signed-out"))
+	fmt.Println("Login successful.")
+	return 0
+}
+
+// offers is what it says to its SDK's first question, before it asks any model.
+func offers() int {
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	if !strings.Contains(line, `"subtype":"initialize"`) {
+		return 2
+	}
+	efforts := []string{"low", "medium", "high", "xhigh", "max"}
+	one := func(value, resolved, name, about string, efforts []string) map[string]any {
+		return map[string]any{"value": value, "resolvedModel": resolved, "displayName": name, "description": about, "supportedEffortLevels": efforts}
+	}
+	data, _ := json.Marshal(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": "1", "response": map[string]any{"models": []any{
+		one("default", "claude-opus-5-6", "Default (recommended)", "Use the default model (currently Opus 5.6) · $4/$20 per Mtok", efforts),
+		one("opus", "claude-opus-5-6", "Opus", "Opus 5.6 · For complex work and everyday tasks · $4/$20 per Mtok", efforts),
+		one("sonnet", "claude-sonnet-5-6", "Sonnet", "Sonnet 5.6 · Most efficient for simpler tasks · $2/$10 per Mtok", efforts),
+		one("haiku", "claude-haiku-5-5", "Haiku", "Haiku 5.5 · Fastest for quick answers", nil),
+	}}}})
+	fmt.Println(string(data))
 	return 0
 }
 

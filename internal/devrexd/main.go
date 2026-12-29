@@ -48,7 +48,7 @@ func Main(version string, args []string) int {
 		if len(args) == 2 {
 			return MCP(args[1])
 		}
-	case "doc":
+	case "artifact", "doc":
 		return docCLI(args[1:])
 	case "ask":
 		return askCLI(args[1:])
@@ -63,7 +63,7 @@ func Main(version string, args []string) int {
 			return Check(args[1], args[2])
 		}
 	}
-	fmt.Fprintln(os.Stderr, "usage: devrexd [session | hook | relay | mcp | doc | ask | show | schedule | machine | check]")
+	fmt.Fprintln(os.Stderr, "usage: devrexd [session | hook | relay | mcp | artifact | ask | show | schedule | machine | check]")
 	return 2
 }
 
@@ -144,16 +144,16 @@ func session1() (string, error) {
 	return "", errors.New("this works in a session of DevRex's only")
 }
 
-const docHelp = `usage:
-  devbox doc list                               names, repositories, last change, open comments
-  devbox doc read <name>                        the markdown, and its version
-  devbox doc new <name> [--plan]                starts one from the markdown on standard input
-  devbox doc edit <name> --old <text> --new <text> [--all]   replaces a passage
-  devbox doc edit <name>                        replaces passages: blocks on standard input, as
+const artifactHelp = `usage:
+  devbox artifact list                               names, repositories, last change, open comments
+  devbox artifact read <name>                        the markdown, and its version
+  devbox artifact new <name> [--plan]                starts one from the markdown on standard input
+  devbox artifact edit <name> --old <text> --new <text> [--all]   replaces a passage
+  devbox artifact edit <name>                        replaces passages: blocks on standard input, as
                                                 <<<<<<< OLD … ======= … >>>>>>> NEW
-  devbox doc comments <name>                    what the user sent, each with its element
-  devbox doc resolve <name> <id> --note <text>  closes one, with a short reply
-  devbox doc image <name> <file>                stores a picture, and prints its markdown
+  devbox artifact comments <name>                    what the user sent, each with its element
+  devbox artifact resolve <name> <id> --note <text>  closes one, with a short reply
+  devbox artifact image <name> <file>                stores a picture, and prints its markdown
 `
 
 // planShape is what a plan starts from. What does not fit is left out.
@@ -176,13 +176,13 @@ const planShape = `## Goal
 
 func docCLI(args []string) int {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
-		fmt.Print(docHelp)
+		fmt.Print(artifactHelp)
 		return 0
 	}
 	do := args[0]
-	f := flag.NewFlagSet("devbox doc", flag.ContinueOnError)
-	f.Usage = func() { fmt.Fprint(os.Stderr, docHelp) }
-	var a docAsk
+	f := flag.NewFlagSet("devbox artifact", flag.ContinueOnError)
+	f.Usage = func() { fmt.Fprint(os.Stderr, artifactHelp) }
+	var a artifactAsk
 	plan := f.Bool("plan", false, "")
 	f.StringVar(&a.Old, "old", "", "")
 	f.StringVar(&a.New, "new", "", "")
@@ -204,7 +204,7 @@ func docCLI(args []string) int {
 		a.Name = names[0]
 	}
 	if do != "list" && a.Name == "" {
-		fmt.Fprint(os.Stderr, docHelp)
+		fmt.Fprint(os.Stderr, artifactHelp)
 		return 2
 	}
 	stdin := func() string {
@@ -231,13 +231,13 @@ func docCLI(args []string) int {
 		}
 	case "resolve":
 		if len(names) < 2 {
-			fmt.Fprint(os.Stderr, docHelp)
+			fmt.Fprint(os.Stderr, artifactHelp)
 			return 2
 		}
 		a.ID = names[1]
 	case "image":
 		if len(names) < 2 {
-			fmt.Fprint(os.Stderr, docHelp)
+			fmt.Fprint(os.Stderr, artifactHelp)
 			return 2
 		}
 		a.File, _ = filepath.Abs(names[1])
@@ -245,7 +245,7 @@ func docCLI(args []string) int {
 	var got struct {
 		Text string `json:"text"`
 	}
-	if err := asks("/doc/"+do, a, &got); err != nil {
+	if err := asks("/artifact/"+do, a, &got); err != nil {
 		return complain(err)
 	}
 	fmt.Print(got.Text)

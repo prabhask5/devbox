@@ -11,7 +11,7 @@ devbox up [--domain example.com] [--dotfiles git@github.com:you/dotfiles] [optio
 devbox status            one screen: the devbox, the gateway, routing, last wake and sleep, health, versions
 devbox doctor            every check, with the fix for each one that fails
 devbox doctor --fix      then fixes what devbox can, asking before anything that is not safe
-devbox passkey           the link that makes a passkey, which signs you in to DevRex (devrex.md)
+devbox passcode          the link to choose the passcode that opens DevRex (devrex.md)
 devbox update [--release <tag>] [--dry-run] [--yes]   install the newest release, and go back if it fails (updates.md)
 devbox down [--dry-run] [--yes]           remove what `up` made; the devbox is kept unless you type its name when asked
 ```
@@ -28,11 +28,11 @@ devbox wake [--now <unix seconds>]        after a wake: set the clock, then sync
 devbox maintain [--force]                 upgrade packages, Rex, code-server and agents, if due (updates.md)
 devbox clean [--dry-run] [--worktrees] [--keep <path>]   remove what closed terminals made, keep caches under their limits (sleep-and-wake.md)
 devbox undo [<number>]                 bring back what the cleanup took away; alone, list it (sync.md)
-devbox doc | ask | show | schedule | machine   what agents use to reach you and to run heavy work elsewhere (devrex.md)
+devbox artifact | ask | show | schedule | machine   what agents use to reach you and to run heavy work elsewhere (devrex.md)
 devbox dotfiles check [<dir>] [--deep] [--offline] [--json]   what is wrong with your dotfiles, one line each; exits 1 if anything (dotfiles.md)
 ```
 
-`status`, `doctor`, `passkey`, `update`, `sync`, `busy`, `wake` and `maintain` take `--json`. That output is stable: other tools read it, the gateway among them.
+`status`, `doctor`, `passcode`, `update`, `sync`, `busy`, `wake` and `maintain` take `--json`. That output is stable: other tools read it, the gateway among them.
 
 `devbox busy --json` is one line: `{"busy": true, "idle_secs": 0, "reasons": [{"comm": "claude", "kind": "terminal", "pid": 4242, "tty": "pts/3"}], "v": 1}`. A reason's `kind` is `terminal`, `background`, `process` or `load`. `idle_secs` counts from the last time it was busy, by the devbox's uptime. `programs` has what can be stopped, each with its `id`, `name`, `dir`, `terminal`, `age_secs`, `rss_kb` and whether it is an `agent`, and `alerts` the times of your dotfiles' `[alerts]`. When it cannot tell what runs it prints nothing and exits with 2.
 
@@ -67,7 +67,7 @@ The first time, they come one after the other ("2 of 4"). Each says what it is, 
 | Routing | writes a Traefik dynamic file that routes DevRex's host name and the editor's to the gateway, with the TLS settings of an existing router for the same host. `--routing none` prints what to route instead |
 | Firewall | lets Traefik's network reach the gateway's HTTP port, and nothing else, through your firewall manager (`--firewall ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
 | Verify | asks `https://dev.<domain>/api/v1/health` through the public path. A problem of the gateway's (its config, Incus, its key in the devbox) fails it; what the devbox went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not. When it fails, the steps before it are in place, `moi devbox` still makes its DNS record and monitor, and a server behind Cloudflare Access is named as such, with the two paths to leave open ([devrex.md](devrex.md#behind-cloudflare-access)) |
-| Passkey | when there is none yet: shows the link that makes one, and waits for it; without a terminal it names the command |
+| Passcode | when there is none yet: shows the link to choose one, and waits for it; without a terminal it names the command |
 
 Options:
 
@@ -131,7 +131,7 @@ Removes what `up` made on the server, and puts nothing back. It shows the list f
 | `/etc/devbox/devbox.toml`, `gateway.toml` and `dev.json` | |
 | the user `devbox-gateway` | |
 
-What is kept is what a later `devbox up` needs to bring DevRex and the editor back as they were: the same passkeys, settings and schedules.
+What is kept is what a later `devbox up` needs to bring DevRex and the editor back as they were: the same passcode, passkeys, settings and schedules.
 
 Then it asks about the devbox's VM, with everything on it: "Type devbox to delete it:", or Enter to keep it. Only the name deletes it. `--yes` and a run without a terminal keep the devbox; `--dry-run` shows the list and asks nothing. A devbox that is kept is an ordinary Incus instance, and a later `devbox up` uses it again. A devbox that sleeps is not woken by `down`: a metrics agent stays in it, and the list says so. There it answers nobody without the hub's private key.
 
@@ -148,7 +148,7 @@ Each fix says where to type it, on the server or in the devbox, and the whole co
 | `/etc/devbox/devbox.toml` | the server's config, below: what `devbox up` set up and how |
 | `/etc/devbox/gateway.toml` | what the gateway reads, written by `up` from `devbox.toml`, below |
 | `/etc/devbox/dev.json` | DevRex's address, and the editor's beside it, written by `up` |
-| `/etc/devbox/passkey.json` | the hash of the link `devbox passkey` made, while it holds |
+| `/etc/devbox/passcode.json` | the hash of the link `devbox passcode` made, while it holds |
 | `/etc/devbox/resize.json` | another size for the devbox, which the gateway gives it at its next sleep ([above](#another-size)). Root's, mode 0640 |
 | `/var/lib/devbox/gateway/` | the gateway's state: `gateway.db` (DevRex's sign-ins, settings, schedules and the last lists it showed), wake history, the last stop, traffic of the last hour, and `ssh/` (the key it reaches the devbox with) |
 | `/var/lib/devbox/provisioned.json` | what `up` installed into the devbox, so an unchanged run installs nothing |
@@ -262,7 +262,7 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | `~/.config/systemd/user/devbox-context.*` | the context service and its timer |
 | `~/.config/systemd/user/devrexd.service`, `~/.local/lib/devbox/devrexd/` | devrexd, which runs DevRex's sessions; the gateway brings it in at a wake |
 | `~/work/<session>/` | a session's own copy of its repository |
-| `~/artifacts/` | your docs, a git repository |
+| `~/artifacts/` | your artifacts, a git repository |
 | `~/.config/systemd/user/devbox-sync.*`, `devbox-clean.*`, `devbox-docker-proxy.service` | the hourly sync, the cleanup of sessions, and each terminal's Docker socket |
 | `~/.local/state/devbox/sessions/` | a record and a directory per terminal ([sleep-and-wake.md](sleep-and-wake.md#what-a-session-leaves)); `clean.json`, `clean.log`, `drift.json` beside it |
 | `~/.config/devbox/AGENTS.md`, `~/.local/share/devbox/` | the machine instructions every agent reads, `qa` and devbox's skills, and the agent kits in `kits/<name>` ([dotfiles.md](dotfiles.md)) |

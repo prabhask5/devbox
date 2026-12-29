@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { Backend, Problem } from "./backend.ts";
 import type {
   Chat,
-  Docs,
+  ArtifactList,
   Ended,
   Gate,
   LineState,
@@ -26,13 +26,15 @@ export interface State {
   link?: string;
   sessions?: Session[];
   load?: Load;
-  docs?: Docs;
+  artifacts?: ArtifactList;
   history?: Ended[];
   settings?: Settings;
   schedules?: Schedule[];
   /** What devbox did in the last days, newest first. */
   log?: PowerNote[];
   chats: Record<string, Chat>;
+  /** What could not be read the last time it was asked for, by its path in the API. */
+  failed?: Record<string, Problem>;
 }
 
 export const EMPTY: State = {

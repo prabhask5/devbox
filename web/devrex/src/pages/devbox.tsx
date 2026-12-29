@@ -4,30 +4,30 @@ import { inUse } from "../backend.ts";
 import { useNow, usePart, useUi } from "../context.ts";
 import { Mech } from "../mech/Mech.tsx";
 import { reduced, usePresence } from "../motion.ts";
-import { clock, gib, size, span, wholeGib } from "../text.ts";
+import { clock, few, gib, size, span, wholeGib } from "../text.ts";
 import type { Load } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
+import { Eyes } from "../ui/eyes.tsx";
 import { colourOf } from "../ui/gauge.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import { Block, Head, Page, Roll, Section, ShapeCard, ShapeHead } from "../ui/kit.tsx";
-import { useAsk } from "./sheets.tsx";
 
 export function Devbox(): JSX.Element {
   const { phone, backend } = useUi();
   const load = usePart((s) => s.load);
   useEffect(() => backend.need("load", "log"), []);
   return (
-    <Page ready={load !== undefined} shape={<Shape phone={phone} />}>
+    <Page ready={load !== undefined} of={["load"]} shape={<Shape phone={phone} />}>
       {load === undefined ? null : <Full load={load} />}
     </Page>
   );
 }
 
 function Full({ load }: { load: Load }): JSX.Element {
-  const { phone, backend, toast, begin } = useUi();
+  const { phone, backend, toast, refused, begin, ask } = useUi();
   const power = usePart((s) => s.power);
   const log = usePart((s) => s.log) ?? [];
   const now = useNow();
-  const ask = useAsk();
   const { total, parts } = load.memory;
   const used = inUse(load);
   const free = total - used;
@@ -39,19 +39,18 @@ function Full({ load }: { load: Load }): JSX.Element {
       ? "It sleeps only when you put it to sleep."
       : `It sleeps ${span(power.after).replace(/ min$/, " minutes")} after ${last} stops.`;
   const rest = (): void => {
-    const sleep = (): void => {
-      backend.act({ do: "sleep" }).catch((e: unknown) => {
-        toast(e instanceof Error ? e.message : "devbox stays awake");
-      });
-    };
     const busy = load.keeping.map((k) => k.name);
-    if (busy.length === 0 && load.awake === undefined) sleep();
+    if (busy.length === 0 && load.awake === undefined)
+      backend.act({ do: "sleep" }).catch(() => {
+        refused();
+      });
     else
       ask({
-        title: "Put devbox to sleep",
-        text: `${[...(load.awake === undefined ? [] : [load.awake.replace(/\.$/, "")]), ...busy].join(", ")}. It is frozen with its memory, and goes on after the wake.`,
-        yes: "Put to sleep",
-        go: sleep,
+        title: "Put devbox to sleep?",
+        about: `${[...(load.awake === undefined ? [] : [load.awake.replace(/\.$/, "")]), ...busy].join(", ")}. It is frozen with its memory, and goes on after the wake.`,
+        verb: "Put it to sleep",
+        mild: true,
+        do: () => backend.act({ do: "sleep" }),
       });
   };
   return (
@@ -146,16 +145,22 @@ function Full({ load }: { load: Load }): JSX.Element {
             type="button"
             class="btn"
             onClick={() => {
-              stop(load.keeping.map((k) => k.id));
-              backend.act({ do: "stop-rest" }).then(
-                () => {
-                  toast("Stopped, except agents", { tick: true });
+              const all = load.keeping.filter((k) => k.agent !== true);
+              ask({
+                title: `Stop ${few(all.length)} programs?`,
+                about: `${all.map((k) => k.name).join(", ")}. Agents go on.`,
+                verb: "Stop them",
+                do: async () => {
+                  stop(all.map((k) => k.id));
+                  try {
+                    await backend.act({ do: "stop-rest" });
+                    toast("Stopped, except agents");
+                  } catch (e) {
+                    stop([]);
+                    throw e;
+                  }
                 },
-                () => {
-                  stop([]);
-                  toast("Not everything stopped");
-                },
-              );
+              });
             }}
           >
             Stop everything except agents
@@ -182,33 +187,26 @@ function Full({ load }: { load: Load }): JSX.Element {
                 class="btn w"
                 disabled={stopping.includes(k.id)}
                 onClick={() => {
-                  const go = (): void => {
-                    stop((l) => [...l, k.id]);
-                    backend.act({ do: "stop", keeper: k.id }).then(
-                      () => {
-                        toast(k.bytes > 0 ? `Stopped, ${size(k.bytes)} back` : "Stopped", {
-                          tick: true,
-                          ms: 2000,
-                        });
-                      },
-                      () => {
+                  ask({
+                    title: `Stop ${k.name.replace(/^The /, "the ")}?`,
+                    about:
+                      k.agent === true
+                        ? "Its agent is at work. What it does now ends; its session stays open."
+                        : "It ends now, and does not start again by itself.",
+                    verb: "Stop it",
+                    do: async () => {
+                      stop((l) => [...l, k.id]);
+                      try {
+                        await backend.act({ do: "stop", keeper: k.id });
+                      } catch (e) {
                         stop((l) => l.filter((x) => x !== k.id));
-                        toast("It did not stop");
-                      },
-                    );
-                  };
-                  if (k.agent === true)
-                    ask({
-                      title: `Stop ${k.name}`,
-                      text: "Its agent is at work. What it does now ends; its session stays open.",
-                      yes: "Stop it",
-                      danger: true,
-                      go,
-                    });
-                  else go();
+                        throw e;
+                      }
+                    },
+                  });
                 }}
               >
-                {stopping.includes(k.id) ? <span class="spin" /> : "Stop"}
+                {stopping.includes(k.id) ? <Eyes mood="work" /> : "Stop"}
               </button>
               {k.kept === true || k.agent === true ? null : (
                 <button
@@ -216,7 +214,7 @@ function Full({ load }: { load: Load }): JSX.Element {
                   class="btn"
                   onClick={() => {
                     backend.act({ do: "keep", keeper: k.id }).catch(() => {
-                      toast("It was not kept");
+                      refused();
                     });
                   }}
                 >
@@ -227,11 +225,12 @@ function Full({ load }: { load: Load }): JSX.Element {
           </div>
         ))}
         {keepers.length === 0 ? (
-          <div class="srow">
-            <div>
-              <small>Only agents at work. {sleeps("the last one")}</small>
-            </div>
-          </div>
+          <Empty
+            small
+            scene="sweep"
+            title="Nothing is left running"
+            about={`Only agents at work. ${sleeps("the last one")}`}
+          />
         ) : null}
       </div>
       {log.length === 0 ? null : (

@@ -12,5 +12,5 @@
   remove the user devbox-gateway
 and would keep:
   the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
-  /var/lib/devbox/gateway: the gateway's key for the devbox, your passkeys, and what DevRex keeps
+  /var/lib/devbox/gateway: the gateway's key for the devbox, your passcode and passkeys, and what DevRex keeps
   /var/lib/devbox/changes.jsonl: every change devbox made here, which `devbox log` shows

@@ -42,7 +42,7 @@ func (g *Gateway) readDev() {
 		g.devHost.Store(nil)
 		return
 	}
-	defer g.readPasskeyLink()
+	defer g.readLinks()
 	var file DevFile
 	if json.Unmarshal(data, &file) != nil || file.V != 1 || file.Host == "" {
 		return

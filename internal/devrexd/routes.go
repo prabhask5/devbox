@@ -1,9 +1,19 @@
 package devrexd
 
+import "net/http"
+
+// Patterns are its paths, for the API's description.
+func Patterns() []string {
+	var all []string
+	(&Daemon{artifacts: &artifacts{}}).routes(func(pattern string, _ func(http.ResponseWriter, *http.Request) error) {
+		all = append(all, pattern)
+	})
+	return all
+}
+
 // routes are the paths of the API without /api/v1/, as the gateway passes them on; `events`,
 // `ready`, `hook` and what the commands in a session use are only here.
-func (d *Daemon) routes() {
-	h := d.handle
+func (d *Daemon) routes(h func(pattern string, f func(w http.ResponseWriter, r *http.Request) error)) {
 	h("GET /ready", d.ready)
 	h("GET /events", d.events)
 	h("POST /gateway/{id}", d.fromGateway)
@@ -50,7 +60,10 @@ func (d *Daemon) routes() {
 	h("POST /awake/{id}/keep", d.keepKeeper)
 
 	h("GET /agents", d.agents)
+	h("GET /agents/{kind}/in", d.signingIn)
 	h("POST /agents/{kind}/in", d.signIn)
+	h("PUT /agents/{kind}/in", d.signAnswer)
+	h("DELETE /agents/{kind}/in", d.signCancel)
 	h("GET /connections", d.connections)
 	h("POST /connections", d.connect)
 	h("GET /connections/back", d.connectBack)
@@ -61,23 +74,24 @@ func (d *Daemon) routes() {
 	h("POST /repos/sync", d.sync)
 	h("GET /repos/{repo}/branches", d.branches)
 
-	s := d.docs
-	h("GET /docs", s.list)
-	h("POST /docs", s.fresh)
-	h("GET /docs/{id}", s.one)
-	h("PATCH /docs/{id}", s.patch)
-	h("DELETE /docs/{id}", s.bin)
-	h("POST /docs/{id}/restore", s.bin)
-	h("PUT /docs/{id}/blocks/{block}", s.edit)
-	h("POST /docs/{id}/blocks/{block}/hold", s.hold)
-	h("DELETE /docs/{id}/blocks/{block}/hold", s.hold)
-	h("GET /docs/{id}/versions/{n}", s.old)
-	h("POST /docs/{id}/versions/{n}/restore", s.restore)
-	h("POST /docs/{id}/comments", s.comment)
-	h("POST /docs/{id}/comments/send", s.sendComments)
-	h("DELETE /docs/{id}/comments/{comment}", s.uncomment)
-	h("POST /docs/{id}/comments/{comment}/reply", s.reply)
-	h("GET /docs/images/{name}", s.picture)
-	h("POST /doc/{do}", s.command)
+	s := d.artifacts
+	h("GET /artifacts", s.list)
+	h("POST /artifacts", s.fresh)
+	h("GET /artifacts/{id}", s.one)
+	h("PATCH /artifacts/{id}", s.patch)
+	h("DELETE /artifacts/{id}", s.bin)
+	h("POST /artifacts/{id}/restore", s.bin)
+	h("PUT /artifacts/{id}/blocks/{block}", s.edit)
+	h("POST /artifacts/{id}/blocks/{block}/hold", s.hold)
+	h("DELETE /artifacts/{id}/blocks/{block}/hold", s.hold)
+	h("GET /artifacts/{id}/versions/{n}", s.old)
+	h("POST /artifacts/{id}/versions/{n}/restore", s.restore)
+	h("POST /artifacts/{id}/comments", s.comment)
+	h("POST /artifacts/{id}/comments/send", s.sendComments)
+	h("DELETE /artifacts/{id}/comments/{comment}", s.uncomment)
+	h("POST /artifacts/{id}/comments/{comment}/reply", s.reply)
+	h("GET /artifacts/images/{name}", s.picture)
+	h("GET /docs/images/{name}", s.picture) // where the markdown of older artifacts has its pictures
+	h("POST /artifact/{do}", s.command)
 	h("POST /schedule/{do}", d.scheduleBy)
 }

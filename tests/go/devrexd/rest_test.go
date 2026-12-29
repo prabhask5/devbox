@@ -104,7 +104,11 @@ func TestAPlainTerminal(t *testing.T) {
 		defer h.mu.Unlock()
 		return slices.ContainsFunc(h.events, func(e devapi.Event) bool { return e.Kind == "typed" })
 	})
-	again.types("\x03exit\r")
+	// opencode's npm package names its Linux program so; nobody has to read it.
+	again.types("\x03cd " + t.TempDir() + " && cp $(command -v sleep) nap.exe && ./nap.exe 30\r")
+	h.until("a program's name", 10e9, func() bool { return h.session(id).Status == "Running nap" })
+	again.types("\x03")
+	again.types("exit\r")
 	select {
 	case <-again.ended:
 	case <-time.After(10 * time.Second):
@@ -128,6 +132,15 @@ func TestAPageComesToABusyTerminal(t *testing.T) {
 	for _, want := range []string{"line-1-end", "line-2000-end", "line-3999-end", "line-4000-end"} {
 		if n := strings.Count(text, want); n != 1 {
 			t.Errorf("%s is there %d times", want, n)
+		}
+	}
+}
+
+func TestWhatIsNotThereIsSaidAsEverythingElse(t *testing.T) {
+	h := start(t)
+	for _, at := range [][2]string{{"GET", "sessions/x/nowhere"}, {"PATCH", "sessions"}, {"PUT", "agents"}} {
+		if err := h.call(at[0], at[1], map[string]string{}, nil); err == nil || !strings.Contains(err.Error(), "There is nothing at this address.") {
+			t.Errorf("%s %s: %v", at[0], at[1], err)
 		}
 	}
 }
@@ -175,7 +188,7 @@ func TestTwoSessionsDoNotNoticeEachOther(t *testing.T) {
 
 func TestWhatASessionChangedAndLoses(t *testing.T) {
 	h := start(t)
-	id := h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "edit README.md app App\nwrite docs/new.md hello\nrun git add -A && git commit -qm Work\nwrite left.txt x\nsay done"})
+	id := h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "edit README.md app App\nwrite artifacts/new.md hello\nrun git add -A && git commit -qm Work\nwrite left.txt x\nsay done"})
 	h.stands(id, devapi.Idle)
 	var got struct {
 		Files  []devapi.FileDiff `json:"files"`
@@ -186,7 +199,7 @@ func TestWhatASessionChangedAndLoses(t *testing.T) {
 	for _, f := range got.Files {
 		names = append(names, f.Path)
 	}
-	if !slices.Equal(names, []string{"README.md", "docs/new.md", "left.txt"}) || got.Pushed {
+	if !slices.Equal(names, []string{"README.md", "artifacts/new.md", "left.txt"}) || got.Pushed {
 		t.Fatalf("changes: %+v", got)
 	}
 	if lines := got.Files[0].Lines; len(lines) != 3 || lines[1] != (devapi.DiffLine{"-", "# app"}) || lines[2] != (devapi.DiffLine{"+", "# App"}) {
@@ -202,7 +215,7 @@ func TestWhatASessionChangedAndLoses(t *testing.T) {
 	}
 	var found []devapi.Found
 	h.must(http.MethodGet, "find?session="+id+"&q=new", nil, &found)
-	if len(found) == 0 || found[0].Kind != "file" || found[0].Value != "@docs/new.md" || found[0].Where != "docs" {
+	if len(found) == 0 || found[0].Kind != "file" || found[0].Value != "@artifacts/new.md" || found[0].Where != "artifacts" {
 		t.Errorf("find: %+v", found)
 	}
 	branch := h.session(id).Branch
@@ -210,7 +223,7 @@ func TestWhatASessionChangedAndLoses(t *testing.T) {
 	repo := filepath.Join(h.home, "code", "app")
 	h.until("its branch to go", 20e9, func() bool { return !strings.Contains(command(t, repo, "git", "branch", "--list"), branch) })
 	var ids []string
-	h.must(http.MethodGet, "history?q="+url.QueryEscape("docs/new hello"), nil, &ids)
+	h.must(http.MethodGet, "history?q="+url.QueryEscape("artifacts/new hello"), nil, &ids)
 	h.must(http.MethodGet, "history?q="+url.QueryEscape("README.md commit"), nil, &ids)
 	if !slices.Equal(ids, []string{id}) {
 		t.Errorf("the search found %v", ids)
@@ -327,7 +340,7 @@ func TestAPictureInAMessage(t *testing.T) {
 	})
 }
 
-// Docs
+// Artifacts
 
 type docView struct {
 	ID       string           `json:"id"`
@@ -348,40 +361,40 @@ type docView struct {
 	Sessions []struct{ ID string } `json:"sessions"`
 }
 
-func (h *harness) doc(id string) docView {
+func (h *harness) artifact(id string) docView {
 	h.t.Helper()
 	var d docView
-	h.must(http.MethodGet, "docs/"+id, nil, &d)
+	h.must(http.MethodGet, "artifacts/"+id, nil, &d)
 	return d
 }
 
 func TestADocFromAnAgent(t *testing.T) {
 	each(t, func(t *testing.T, agent string) {
 		h := start(t)
-		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: `run printf '## Goal\n\nMake it fast.\n\n## Steps\n\n- [ ] Measure\n- [ ] Fix\n' | devbox doc new Speed plan` + "\nsay Wrote it"})
+		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: `run printf '## Goal\n\nMake it fast.\n\n## Steps\n\n- [ ] Measure\n- [ ] Fix\n' | devbox artifact new Speed plan` + "\nsay Wrote it"})
 		h.stands(id, devapi.Idle)
 		s := h.session(id)
-		if s.Doc != "speed-plan" {
-			t.Fatalf("no doc opens beside the session: %+v\n%s", s, h.chat(id))
+		if s.Artifact != "speed-plan" {
+			t.Fatalf("no artifact opens beside the session: %+v\n%s", s, h.chat(id))
 		}
-		d := h.doc("speed-plan")
+		d := h.artifact("speed-plan")
 		if d.Title != "Speed plan" || len(d.Blocks) != 6 || d.Blocks[4]["t"] != "task" || d.Versions[0].By != agent || d.Versions[0].Note != "First draft" || len(d.Sessions) != 1 {
-			t.Fatalf("the doc: %+v", d)
+			t.Fatalf("the artifact: %+v", d)
 		}
 		// The user comments; the agent changes it and closes the comment.
 		goal := d.Blocks[2]["id"]
-		h.must(http.MethodPost, "docs/speed-plan/comments", map[string]any{"id": "c1", "block": goal, "words": "fast", "text": "How fast?"}, nil)
-		if n := h.doc("speed-plan").Notes; len(n) != 1 || n[0].State != "draft" {
+		h.must(http.MethodPost, "artifacts/speed-plan/comments", map[string]any{"id": "c1", "block": goal, "words": "fast", "text": "How fast?"}, nil)
+		if n := h.artifact("speed-plan").Notes; len(n) != 1 || n[0].State != "draft" {
 			t.Errorf("a comment waits to be sent: %+v", n)
 		}
-		h.must(http.MethodPost, "docs/speed-plan/comments/send", map[string]string{"to": id}, nil)
+		h.must(http.MethodPost, "artifacts/speed-plan/comments/send", map[string]string{"to": id}, nil)
 		h.stands(id, devapi.Idle)
 		if c := h.chat(id); strings.Count(c.String(), "How fast?") != 1 || strings.Contains(c.String(), "I commented") {
 			t.Errorf("the comment in the chat:\n%s", c)
 		}
-		h.send(id, "m2", `run devbox doc edit speed-plan --old 'Make it fast.' --new 'Make it 120 fps.' && devbox doc resolve speed-plan c1 --note 'Said how fast'`+"\nsay Changed it")
+		h.send(id, "m2", `run devbox artifact edit speed-plan --old 'Make it fast.' --new 'Make it 120 fps.' && devbox artifact resolve speed-plan c1 --note 'Said how fast'`+"\nsay Changed it")
 		h.until("the change", 60e9, func() bool { return said(h.chat(id), "say", "Changed it") })
-		d = h.doc("speed-plan")
+		d = h.artifact("speed-plan")
 		if !strings.Contains(d.Markdown, "Make it 120 fps.") || d.Blocks[2]["id"] != goal || len(d.Versions) != 2 || d.Versions[1].Note != "Edited Goal" || d.Notes[0].State != "done" || d.Notes[0].Answer != "Said how fast" {
 			t.Errorf("after the change: %+v", d)
 		}
@@ -399,33 +412,33 @@ func (h *harness) cli(args ...string) (string, error) {
 
 func (h *harness) makeDoc(name, text string) {
 	h.t.Helper()
-	h.must(http.MethodPost, "doc/new", map[string]string{"name": name, "text": text}, nil)
+	h.must(http.MethodPost, "artifact/new", map[string]string{"name": name, "text": text}, nil)
 }
 
-// Two write in one doc at once: nothing of the user's is lost, and the agent is told.
+// Two write in one artifact at once: nothing of the user's is lost, and the agent is told.
 func TestTheElementSomebodyIsInIsTheirs(t *testing.T) {
 	h := start(t)
 	h.makeDoc("Rules", "# Rules\n\nOne.\n\nTwo.\n\nThree.\n")
-	d := h.doc("rules")
+	d := h.artifact("rules")
 	one := d.Blocks[1]["id"].(string)
-	h.must(http.MethodPut, "docs/rules/blocks/"+one, map[string]string{"markdown": "One, as I say it."}, nil)
-	out, err := h.cli("doc", "edit", "rules", "--old", "Two.", "--new", "Two, changed.")
+	h.must(http.MethodPut, "artifacts/rules/blocks/"+one, map[string]string{"markdown": "One, as I say it."}, nil)
+	out, err := h.cli("artifact", "edit", "rules", "--old", "Two.", "--new", "Two, changed.")
 	if err != nil || !strings.Contains(out, "Changed") {
 		t.Fatalf("another element: %v %s", err, out)
 	}
 	var said struct{ Text string }
-	h.must(http.MethodPost, "doc/edit", map[string]any{"name": "rules", "text": "# Rules\n\nOne, by the agent.\n\nTwo, again.\n\nThree.\n\nFour.\n"}, &said)
+	h.must(http.MethodPost, "artifact/edit", map[string]any{"name": "rules", "text": "# Rules\n\nOne, by the agent.\n\nTwo, again.\n\nThree.\n\nFour.\n"}, &said)
 	if !strings.Contains(said.Text, "One, as I say it.") {
 		t.Errorf("the agent was not told: %s", said.Text)
 	}
-	d = h.doc("rules")
+	d = h.artifact("rules")
 	if d.Markdown != "# Rules\n\nOne, as I say it.\n\nTwo, again.\n\nThree.\n\nFour.\n" || !slices.Equal(d.Kept, []string{one}) {
-		t.Errorf("the doc: %+v", d)
+		t.Errorf("the artifact: %+v", d)
 	}
-	if out, err := h.cli("doc", "edit", "rules", "--old", "not there", "--new", "x"); err == nil || !strings.Contains(out, "Read it again") {
+	if out, err := h.cli("artifact", "edit", "rules", "--old", "not there", "--new", "x"); err == nil || !strings.Contains(out, "Read it again") {
 		t.Errorf("a passage that is not there: %v %s", err, out)
 	}
-	if out, err := h.cli("doc", "new", "Rules"); err == nil || !strings.Contains(out, "already") {
+	if out, err := h.cli("artifact", "new", "Rules"); err == nil || !strings.Contains(out, "already") {
 		t.Errorf("a name in use: %v %s", err, out)
 	}
 }
@@ -433,7 +446,7 @@ func TestTheElementSomebodyIsInIsTheirs(t *testing.T) {
 func TestADocOnThePage(t *testing.T) {
 	h := start(t)
 	h.makeDoc("List", "# List\n\n- [ ] Milk\n- [x] Bread\n  - fresh\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```mermaid\ngraph LR\n  A[Phone] --> B[Gateway]:::g\n```\n\n```go\nx := 1\n\ny := 2\n```\n")
-	d := h.doc("list")
+	d := h.artifact("list")
 	kinds := []string{}
 	for _, b := range d.Blocks {
 		kinds = append(kinds, b["t"].(string))
@@ -443,55 +456,55 @@ func TestADocOnThePage(t *testing.T) {
 	}
 	was := d.Markdown
 	milk := d.Blocks[1]["id"].(string)
-	h.must(http.MethodPut, "docs/list/blocks/"+milk, map[string]bool{"done": true}, nil)
-	d = h.doc("list")
+	h.must(http.MethodPut, "artifacts/list/blocks/"+milk, map[string]bool{"done": true}, nil)
+	d = h.artifact("list")
 	if d.Markdown != strings.Replace(was, "- [ ] Milk", "- [x] Milk", 1) {
 		t.Errorf("a tick changed more than itself:\n%s", d.Markdown)
 	}
 	// Enter in the middle of an element makes two.
-	h.must(http.MethodPut, "docs/list/blocks/"+milk, map[string]string{"markdown": "- [x] Milk\n- [ ] Eggs"}, nil)
-	d = h.doc("list")
+	h.must(http.MethodPut, "artifacts/list/blocks/"+milk, map[string]string{"markdown": "- [x] Milk\n- [ ] Eggs"}, nil)
+	d = h.artifact("list")
 	if d.Blocks[1]["id"] != milk || d.Blocks[2]["md"] != "Eggs" || !strings.Contains(d.Markdown, "- [x] Milk\n- [ ] Eggs\n- [x] Bread\n  - fresh\n\n|") {
 		t.Errorf("two elements of one:\n%s", d.Markdown)
 	}
-	h.must(http.MethodPatch, "docs/list", map[string]string{"title": "Shopping"}, nil)
-	if d = h.doc("list"); d.Title != "Shopping" || !strings.HasPrefix(d.Markdown, "# Shopping\n") {
+	h.must(http.MethodPatch, "artifacts/list", map[string]string{"title": "Shopping"}, nil)
+	if d = h.artifact("list"); d.Title != "Shopping" || !strings.HasPrefix(d.Markdown, "# Shopping\n") {
 		t.Errorf("renamed: %+v", d)
 	}
 	// What the user types within a few minutes is one version for each place; an old one comes back
 	// on top.
 	n := len(d.Versions)
-	h.must(http.MethodPost, "docs/list/versions/1/restore", nil, nil)
-	if d = h.doc("list"); d.Markdown != was || d.Versions[len(d.Versions)-1].Note != "Version 1 again" || len(d.Versions) != n+1 {
+	h.must(http.MethodPost, "artifacts/list/versions/1/restore", nil, nil)
+	if d = h.artifact("list"); d.Markdown != was || d.Versions[len(d.Versions)-1].Note != "Version 1 again" || len(d.Versions) != n+1 {
 		t.Errorf("version 1 again: %+v", d.Versions)
 	}
 	var old docView
-	h.must(http.MethodGet, "docs/list/versions/2", nil, &old)
+	h.must(http.MethodGet, "artifacts/list/versions/2", nil, &old)
 	if !strings.Contains(old.Markdown, "[x] Milk") {
 		t.Errorf("version 2: %s", old.Markdown)
 	}
-	h.must(http.MethodDelete, "docs/list", nil, nil)
+	h.must(http.MethodDelete, "artifacts/list", nil, nil)
 	var all struct{ List, Bin []docView }
-	h.must(http.MethodGet, "docs", nil, &all)
+	h.must(http.MethodGet, "artifacts", nil, &all)
 	if len(all.List) != 0 || len(all.Bin) != 1 {
 		t.Errorf("after deleting it: %+v", all)
 	}
-	h.must(http.MethodPost, "docs/list/restore", nil, nil)
+	h.must(http.MethodPost, "artifacts/list/restore", nil, nil)
 	// Changed without devrexd: it shows, and its elements are the same ones.
-	milk = h.doc("list").Blocks[1]["id"].(string)
+	milk = h.artifact("list").Blocks[1]["id"].(string)
 	path := filepath.Join(h.home, "artifacts", "list.md")
 	data, _ := os.ReadFile(path)
 	h.write("artifacts/list.md", "Something first.\n\n"+string(data))
-	h.until("the change", 10e9, func() bool { return strings.HasPrefix(h.doc("list").Markdown, "Something first.") })
-	if d = h.doc("list"); d.Blocks[2]["id"] != milk {
+	h.until("the change", 10e9, func() bool { return strings.HasPrefix(h.artifact("list").Markdown, "Something first.") })
+	if d = h.artifact("list"); d.Blocks[2]["id"] != milk {
 		t.Errorf("its elements have new names: %v", d.Blocks)
 	}
 }
 
-// Docs go to GitHub by themselves, and a new devbox has them again.
+// Artifacts go to GitHub by themselves, and a new devbox has them again.
 func TestDocsAreKeptOnGitHub(t *testing.T) {
 	h := start(t)
-	far := filepath.Join(h.home, "github", "docs.git")
+	far := filepath.Join(h.home, "github", "artifacts.git")
 	command(t, h.home, "git", "init", "-q", "--bare", "-b", "main", far)
 	h.until("its repository", 10e9, func() bool {
 		return exec.Command("git", "-C", filepath.Join(h.home, "artifacts"), "rev-parse", "--git-dir").Run() == nil
@@ -503,14 +516,14 @@ func TestDocsAreKeptOnGitHub(t *testing.T) {
 		return err == nil && string(out) == "# Kept\n\nWords.\n"
 	})
 	var repos struct {
-		Docs *struct {
+		Artifacts *struct {
 			Name    string
 			Waiting int
-		} `json:"docsRepo"`
+		} `json:"artifactsRepo"`
 	}
 	h.until("nothing to wait", 10e9, func() bool {
 		h.must(http.MethodGet, "repos", nil, &repos)
-		return repos.Docs != nil && repos.Docs.Waiting == 0
+		return repos.Artifacts != nil && repos.Artifacts.Waiting == 0
 	})
 	// GitHub is not there for a while.
 	if err := os.Rename(far, far+".away"); err != nil {
@@ -521,7 +534,7 @@ func TestDocsAreKeptOnGitHub(t *testing.T) {
 		List    []docView
 		Waiting int
 	}
-	h.until("the page to say so", 20e9, func() bool { h.must(http.MethodGet, "docs", nil, &all); return all.Waiting > 0 })
+	h.until("the page to say so", 20e9, func() bool { h.must(http.MethodGet, "artifacts", nil, &all); return all.Waiting > 0 })
 	if err := os.Rename(far+".away", far); err != nil {
 		t.Fatal(err)
 	}
@@ -535,8 +548,8 @@ func TestDocsAreKeptOnGitHub(t *testing.T) {
 	command(t, filepath.Join(other.home, "artifacts"), "git", "fetch", "-q", "origin")
 	command(t, filepath.Join(other.home, "artifacts"), "git", "reset", "-q", "--hard", "origin/main")
 	other.open()
-	if d := other.doc("kept"); d.Title != "Kept" || d.Versions[0].Note != "First draft" {
-		t.Errorf("the doc on the new devbox: %+v", d)
+	if d := other.artifact("kept"); d.Title != "Kept" || d.Versions[0].Note != "First draft" {
+		t.Errorf("the artifact on the new devbox: %+v", d)
 	}
 }
 

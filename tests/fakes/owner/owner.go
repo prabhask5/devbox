@@ -1,5 +1,5 @@
-// Package owner signs in to a gateway as its owner does: with the link that `devbox passkey` prints
-// and a passkey, which a stand-in for the system's makes.
+// Package owner signs in to a gateway as its owner does: with the link that `devbox passcode` prints,
+// and the passcode they choose there.
 package owner
 
 import (
@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"github.com/prabhask5/devbox/internal/gateway"
-	"github.com/prabhask5/devbox/tests/fakes/authenticator"
 )
 
-// host is DevRex's address in the tests.
-const host = "dev.example.com"
+// host is DevRex's address in the tests, and Passcode what opens it.
+const (
+	host     = "dev.example.com"
+	Passcode = "246810"
+)
 
 // api asks DevRex's API as a page of its own does.
 func api(base, method, path string, body any, cookies ...*http.Cookie) (*http.Response, error) {
@@ -47,7 +49,7 @@ func Link(file, base string) (string, error) {
 	_, _ = rand.Read(link)
 	text := hex.EncodeToString(link)
 	sum := sha256.Sum256([]byte(text))
-	data, _ := json.Marshal(gateway.PasskeyLink{V: 1, Hash: hex.EncodeToString(sum[:]), Until: time.Now().Add(10 * time.Minute).UnixMilli()})
+	data, _ := json.Marshal(gateway.PasscodeLink{V: 1, Hash: hex.EncodeToString(sum[:]), Until: time.Now().Add(10 * time.Minute).UnixMilli()})
 	if err := os.WriteFile(file, data, 0o644); err != nil {
 		return "", err
 	}
@@ -65,7 +67,7 @@ func Link(file, base string) (string, error) {
 	return "", errors.New("the gateway did not take the link")
 }
 
-// SignIn makes a passkey and returns the cookie of who is in.
+// SignIn chooses the passcode and returns the cookie of who is in.
 func SignIn(file, base string) (string, error) {
 	link, err := Link(file, base)
 	if err != nil {
@@ -76,18 +78,7 @@ func SignIn(file, base string) (string, error) {
 		return "", err
 	}
 	_ = opened.Body.Close()
-	asked, err := api(base, http.MethodGet, "auth/passkey", nil)
-	if err != nil {
-		return "", err
-	}
-	defer asked.Body.Close()
-	var ask struct{ Challenge string }
-	if err := json.NewDecoder(asked.Body).Decode(&ask); err != nil {
-		return "", err
-	}
-	made := authenticator.New(authenticator.ES256, "example.com", "https://"+host).Create(ask.Challenge)
-	made["challenge"] = ask.Challenge
-	done, err := api(base, http.MethodPut, "auth/passkey", made, opened.Cookies()...)
+	done, err := api(base, http.MethodPut, "auth/passcode", map[string]string{"passcode": Passcode}, opened.Cookies()...)
 	if err != nil {
 		return "", err
 	}

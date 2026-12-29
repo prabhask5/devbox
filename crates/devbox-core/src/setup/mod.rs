@@ -25,7 +25,9 @@ mod earlier;
 pub mod files;
 pub mod host;
 mod inspect;
-pub mod passkey;
+pub mod passcode;
+/// Its name before; an embedder may still use it.
+pub use passcode as passkey;
 mod resize;
 pub mod sleep;
 mod steps;
@@ -174,7 +176,7 @@ pub struct UpOptions {
     pub dev_host: Option<String>,
     /// DevRex's address and the editor's under names of the house (`dev.home`, `code.home`), on a
     /// server whose embedder gives it some; `None` keeps the ones there are.
-    pub home: Option<Vec<passkey::HomeAddress>>,
+    pub home: Option<Vec<passcode::HomeAddress>>,
     /// Your program routes DevRex's address and the editor's itself, once the plan is agreed to (in
     /// `UpExtras::applied`). Without it, a server of devbox 1 stops here until DevRex's address leads
     /// to the gateway.
@@ -721,7 +723,7 @@ pub(crate) struct Desired {
     pub instance: String,
     pub code_host: String,
     /// Where DevRex is.
-    pub devrex: passkey::DevRex,
+    pub devrex: passcode::DevRex,
     pub address: String,
     /// The ports of code-server and sshd in the VM.
     pub ports: [u16; 2],

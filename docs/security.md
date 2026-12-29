@@ -6,7 +6,7 @@ devbox puts a machine with your code, your credentials and your agents on the in
 
 | Surface | Reachable from | Protected by |
 |---|---|---|
-| DevRex (`dev.<domain>`) | the internet, through your Traefik; the listener itself only from Traefik's network | A passkey, or a PIN where none works. Without one it gives the app's own files, the demo, which holds nothing of yours, and the health, which holds no secrets |
+| DevRex (`dev.<domain>`) | the internet, through your Traefik; the listener itself only from Traefik's network | A passcode, or a passkey. Without one it gives the app's own files, the demo, which holds nothing of yours, and the health, which holds no secrets |
 | The editor (`code.<domain>`) | the same | The same sign-in. Without it only the static files of code-server's release and what browsers fetch without cookies (manifest, icon, health) are served, by a plain read |
 | A machine of GitHub's that a session uses | nothing of devbox's | It does not reach the devbox or the server, and nothing listens for it. `standards machine` ([standards](https://github.com/prabhask5/standards)) sends it the session's copy of the repository without what git ignores, and the commands, through the standards dashboard; only its owner sees them there. No secret belongs in a command |
 | The devbox: code-server, sshd | the gateway only; the server firewall allows nothing else in | code-server's own password, which the gateway logs in with and nobody is asked for; for sshd, the gateway's key, accepted only from the server's bridge address |
@@ -17,9 +17,11 @@ devbox puts a machine with your code, your credentials and your agents on the in
 
 ## Signing in
 
-- **A passkey** ([WebAuthn](https://www.w3.org/TR/webauthn-3/)) is made on your device and bound to your domain, so a look-alike page gets nothing. The first one needs the link that `devbox passkey` prints as root on the server: it works once, for ten minutes, and only its hash is kept.
-- **A PIN** is optional, stored as an argon2id hash (64 MiB, 3 passes), and locks for 15 minutes after five wrong tries.
-- **The cookie** is random, `HttpOnly`, `Secure` and for one address only; the server keeps its hash. It lasts 30 days from its last use. The editor's address gets its own through a ticket that works once. *Settings, Devices, Remove* ends one at once, and a new sign-in is a notification.
+- **The passcode** has 6 to 12 digits and is stored as an argon2id hash (64 MiB, 3 passes). After five wrong ones in a row, whoever typed them, none is looked at for 30 seconds, then for twice as long each time, an hour at most; that holds through a restart, and locks out nobody who is signed in. So a stranger gets a few dozen tries a day at a million numbers or more; a longer passcode makes that hopeless. Choosing the first one needs the link that `devbox passcode` prints as root on the server: it works once, for ten minutes, and only its hash is kept. Changing it needs the one there is.
+- **A passkey** ([WebAuthn](https://www.w3.org/TR/webauthn-3/)) is optional. It is made on your device and bound to your domain, so a look-alike page gets nothing.
+- **A token** of the API begins with `dr_`, does not run out and opens everything DevRex shows, so keep it like a passcode. The server keeps its hash. It can let nobody in and make no other token, and *Settings, API tokens, Stop it* ends it and what it has open at once.
+- **The lock** of a device keeps strangers out of a phone that lies around. It is the page's own and no defence against somebody who takes the phone apart; what it compares with is 600,000 rounds of PBKDF2 of the passcode, kept on that device.
+- **The cookie** is random, `HttpOnly`, `Secure` and for one address only; the server keeps its hash. It lasts 30 days from its last use. The editor's address gets its own through a ticket that works once. *Settings, Devices, Sign out* ends one at once, and a new sign-in is a notification.
 - **A request that changes something** must come from the page itself (its `Origin`) or carry a token, so another site cannot send it from your browser.
 - code-server keeps a random password of its own, made in the devbox and readable by its user alone. The gateway reads it over its SSH connection, logs in to code-server with it and keeps the session in its memory: code-server's session cookie never reaches a browser, and one that a browser sends is dropped. So a container in the devbox that reaches code-server's port meets a login, and when the gateway cannot log in, code-server's own login is what the user sees, never an open editor.
 

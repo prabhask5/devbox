@@ -19,7 +19,6 @@ import (
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/passkey"
-	"github.com/prabhask5/devbox/internal/password"
 )
 
 // How long each way in holds.
@@ -29,8 +28,6 @@ const (
 	challengeFor = 5 * time.Minute
 	linkFor      = 10 * time.Minute
 	ticketFor    = time.Minute
-	pinTries     = 5
-	pinLockedFor = 15 * time.Minute
 	challenges   = 1000 // asked for at once, from anywhere
 )
 
@@ -39,14 +36,16 @@ const (
 	cookieLink = "devbox_link"
 )
 
-// visitor is somebody who is signed in.
+// visitor is somebody who is signed in, or a program with a token of the API.
 type visitor struct {
-	device string
+	device string // or the token's id, which begins with tokenID
 	hash   string // of the token
 	host   string
 	until  time.Time
-	cookie bool
 }
+
+// isProgram says whether it came with a token of the API and not with a device's cookie.
+func (v *visitor) isProgram() bool { return strings.HasPrefix(v.device, tokenID) }
 
 func token() string {
 	b := make([]byte, 32)
@@ -70,15 +69,15 @@ func bearer(r *http.Request) string {
 
 // visitor is who makes a request, or nil. A cookie counts only at the name it was set for.
 func (a *API) visitor(r *http.Request) *visitor {
-	key, host, cookie := bearer(r), "", false
-	if key == "" {
-		c, err := r.Cookie(cookieIn)
-		if err != nil {
-			return nil
-		}
-		key, host, cookie = c.Value, httpx.RequestHost(r), true
+	if key := bearer(r); key != "" {
+		return a.program(r.Context(), key)
 	}
-	v := &visitor{hash: digest(key), host: host, cookie: cookie}
+	c, err := r.Cookie(cookieIn)
+	if err != nil {
+		return nil
+	}
+	host := httpx.RequestHost(r)
+	v := &visitor{hash: digest(c.Value), host: host}
 	v.device, v.until = a.in.find(v.hash+" "+host, func() (device string, until int64, err error) {
 		err = a.db.QueryRowContext(r.Context(), `SELECT device, until FROM tokens WHERE hash = ? AND host = ?`, v.hash, host).Scan(&device, &until)
 		return device, until, err
@@ -135,12 +134,20 @@ func (s *signIns) forget() {
 	s.all = nil
 }
 
-// SignedIn says whether a request, at DevRex's address or the editor's, is somebody's who is in.
-func (a *API) SignedIn(r *http.Request) bool { return a.visitor(r) != nil }
+// SignedIn says whether a request, at DevRex's address or the editor's, is somebody's who is in. A
+// token opens the API and not the editor.
+func (a *API) SignedIn(r *http.Request) bool {
+	v := a.visitor(r)
+	return v != nil && !v.isProgram()
+}
 
 // seen notes that a device was here, and renews its sign-in once a day.
 func (a *API) seen(w http.ResponseWriter, r *http.Request, v *visitor) {
 	now := a.now()
+	if v.isProgram() {
+		_, _ = a.db.ExecContext(r.Context(), `UPDATE api_tokens SET seen = ?1 WHERE id = ?2 AND seen < ?1 - 60000`, now.UnixMilli(), strings.TrimPrefix(v.device, tokenID))
+		return
+	}
 	_, _ = a.db.ExecContext(r.Context(), `UPDATE devices SET seen = ?1 WHERE id = ?2 AND seen < ?1 - 60000`, now.UnixMilli(), v.device)
 	if v.until.Sub(now) > signedInFor-renewAfter {
 		return
@@ -150,9 +157,6 @@ func (a *API) seen(w http.ResponseWriter, r *http.Request, v *visitor) {
 		return
 	}
 	a.in.forget()
-	if !v.cookie {
-		return
-	}
 	if c, err := r.Cookie(cookieIn); err == nil {
 		httpx.SetCookie(w, cookieIn, c.Value, signedInFor)
 	}
@@ -169,7 +173,7 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, how string, key []b
 	defer tx.Rollback() //nolint:errcheck // after a commit it does nothing
 	// The same browser signing in again is not another device.
 	fresh := true
-	if v := a.visitor(r); v != nil {
+	if v := a.visitor(r); v != nil && !v.isProgram() {
 		id, fresh = v.device, false
 		_, err = tx.ExecContext(r.Context(), `UPDATE devices SET how = ?, passkey = ?, seen = ? WHERE id = ?`, how, key, now.UnixMilli(), id)
 	} else {
@@ -189,7 +193,7 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, how string, key []b
 	httpx.SetCookie(w, cookieIn, secret, signedInFor)
 	a.Say("device", map[string]string{"id": id, "what": "added", "name": name})
 	if fresh {
-		a.Notify(Notice{Kind: NoticeSystem, Title: "New sign-in", Body: name + " signed in to DevRex. If that was not you, remove it in Settings.", Path: "/settings", Tag: "device-" + id})
+		a.Notify(Notice{Kind: NoticeSystem, Title: "New sign-in", Body: name + " signed in to DevRex. If that was not you, sign it out in Settings.", Path: "/settings/devices", Tag: "device-" + id, knows: id})
 	}
 	return nil
 }
@@ -239,35 +243,25 @@ func (a *API) hasPasskey(ctx context.Context) (yes bool, err error) {
 	return yes, err
 }
 
-// pinState is whether there is a PIN, and until when it is locked (0: it is not).
-func (a *API) pinState(ctx context.Context) (hash string, locked int64, err error) {
-	err = a.db.QueryRowContext(ctx, `SELECT hash, locked FROM pin`).Scan(&hash, &locked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", 0, nil
-	}
-	if locked <= a.now().UnixMilli() {
-		locked = 0
-	}
-	return hash, locked, err
-}
-
 // gate is what stands before the app for somebody who is not in.
 func (a *API) gate(r *http.Request) (*devapi.Gate, error) {
-	pin, locked, err := a.pinState(r.Context())
+	code, err := a.passcode(r.Context())
 	if err != nil {
 		return nil, err
 	}
 	if a.linkIn(r) != "" {
-		return &devapi.Gate{Is: "first", PIN: pin != ""}, nil
+		return &devapi.Gate{Is: "first"}, nil
 	}
 	any, err := a.hasPasskey(r.Context())
 	if err != nil {
 		return nil, err
 	}
-	if !any && pin == "" {
+	if !any && code.hash == "" {
 		return &devapi.Gate{Is: "setup"}, nil
 	}
-	return &devapi.Gate{Is: "out", Passkey: any && a.party(httpx.RequestHost(r)), PIN: pin != "", Locked: locked}, nil
+	return &devapi.Gate{
+		Is: "out", Passkey: any && a.party(httpx.RequestHost(r)), Passcode: code.hash != "", Digits: code.digits, Wait: seconds(code.waits(a.now())),
+	}, nil
 }
 
 // party says whether a passkey may be used at host: a passkey is bound to one domain.
@@ -290,6 +284,17 @@ func (a *API) getMe(w http.ResponseWriter, r *http.Request) {
 	if v := a.visitor(r); v != nil {
 		a.seen(w, r, v)
 		me.Device = v.device
+		if !v.isProgram() {
+			choose, err := a.toChoose(r.Context())
+			if err != nil {
+				a.failed(w, r, err)
+				return
+			}
+			me.Choose = choose
+		}
+	} else if bearer(r) != "" {
+		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, "This token is no good any more. Make another in Settings, API tokens.")
+		return
 	} else {
 		gate, err := a.gate(r)
 		if err != nil {
@@ -315,7 +320,7 @@ func (a *API) allowed(w http.ResponseWriter, r *http.Request) bool {
 	if a.tries.Allow(httpx.ClientAddress(r), a.now()) {
 		return true
 	}
-	devapi.Refuse(w, http.StatusTooManyRequests, devapi.CodeLocked, "Too many tries. Wait a minute.")
+	devapi.RefuseFor(w, http.StatusTooManyRequests, devapi.CodeWait, "Too many tries. Wait a minute.", time.Minute)
 	return false
 }
 
@@ -339,7 +344,7 @@ func read[T any](w http.ResponseWriter, r *http.Request) (v T, ok bool) {
 func (a *API) askPasskey(w http.ResponseWriter, r *http.Request) {
 	p, _, _ := a.Place(httpx.RequestHost(r))
 	if !a.party(p.Host) {
-		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, "Passkeys don't work at this address. Use the PIN.")
+		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, "Passkeys don't work at this address. Use your passcode.")
 		return
 	}
 	rows, err := a.db.QueryContext(r.Context(), `SELECT id FROM passkeys`)
@@ -369,7 +374,7 @@ func (a *API) askPasskey(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	if full {
-		devapi.Refuse(w, http.StatusTooManyRequests, devapi.CodeLocked, "Too many tries. Wait a few minutes.")
+		devapi.RefuseFor(w, http.StatusTooManyRequests, devapi.CodeWait, "Too many tries. Wait a few minutes.", challengeFor)
 		return
 	}
 	devapi.Write(w, http.StatusOK, map[string]any{
@@ -434,13 +439,8 @@ func (a *API) enter(w http.ResponseWriter, r *http.Request, how string, key []by
 	devapi.Write(w, http.StatusOK, devapi.Me{Version: a.o.Version})
 }
 
-// makePasskey keeps a new passkey, for somebody who is in or who opened a link.
-func (a *API) makePasskey(w http.ResponseWriter, r *http.Request) {
-	link := a.linkIn(r)
-	if a.visitor(r) == nil && link == "" {
-		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, "The link is over. Run `devbox passkey` on your server for a new one.")
-		return
-	}
+// makePasskey keeps a new passkey, for somebody who is in.
+func (a *API) makePasskey(w http.ResponseWriter, r *http.Request, _ *visitor) {
 	body, ok := read[struct {
 		Challenge string `json:"challenge"`
 		passkey.Made
@@ -461,87 +461,63 @@ func (a *API) makePasskey(w http.ResponseWriter, r *http.Request) {
 		a.failed(w, r, err)
 		return
 	}
-	if link != "" {
-		if _, err := a.db.ExecContext(r.Context(), `UPDATE links SET used = ? WHERE hash = ?`, now, link); err != nil {
-			a.failed(w, r, err)
-			return
-		}
-		clearCookie(w, cookieLink)
-	}
-	a.enter(w, r, browser(r.UserAgent())+", passkey", key.ID)
+	a.Say("passkey", nil)
+	devapi.Write(w, http.StatusOK, struct{}{})
 }
 
-func (a *API) usePIN(w http.ResponseWriter, r *http.Request) {
-	if !a.allowed(w, r) {
-		return
-	}
-	body, ok := read[struct {
-		PIN string `json:"pin"`
-	}](w, r)
-	if !ok {
-		return
-	}
-	a.tries.Verifying.Lock()
-	defer a.tries.Verifying.Unlock()
-	hash, locked, err := a.pinState(r.Context())
+func (a *API) getPasskeys(w http.ResponseWriter, r *http.Request, _ *visitor) {
+	rows, err := a.db.QueryContext(r.Context(), `SELECT id, name, made, seen FROM passkeys ORDER BY made`)
 	if err != nil {
 		a.failed(w, r, err)
 		return
 	}
-	if locked != 0 {
-		devapi.Refuse(w, http.StatusLocked, devapi.CodeLocked, "Five wrong tries. The PIN works again in 15 minutes; a passkey works now.")
-		return
-	}
-	if good, _ := password.Verify(hash, body.PIN); hash == "" || !good {
-		now := a.now()
-		_, err := a.db.ExecContext(r.Context(), `UPDATE pin SET locked = CASE WHEN wrong + 1 >= ?1 THEN ?2 ELSE 0 END, wrong = CASE WHEN wrong + 1 >= ?1 THEN 0 ELSE wrong + 1 END`, pinTries, now.Add(pinLockedFor).UnixMilli())
-		if err != nil {
+	defer rows.Close() //nolint:errcheck // read to its end below
+	list := []devapi.Passkey{}
+	for rows.Next() {
+		var id []byte
+		var k devapi.Passkey
+		if err := rows.Scan(&id, &k.Name, &k.Made, &k.Seen); err != nil {
 			a.failed(w, r, err)
 			return
 		}
-		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeRefused, "That is not the PIN.")
-		return
+		k.ID = base64.RawURLEncoding.EncodeToString(id)
+		list = append(list, k)
 	}
-	if _, err := a.db.ExecContext(r.Context(), `UPDATE pin SET wrong = 0, locked = 0`); err != nil {
+	if err := rows.Err(); err != nil {
 		a.failed(w, r, err)
 		return
 	}
-	a.enter(w, r, browser(r.UserAgent())+", PIN", nil)
+	devapi.Write(w, http.StatusOK, list)
 }
 
-func (a *API) setPIN(w http.ResponseWriter, r *http.Request, _ *visitor) {
-	body, ok := read[struct {
-		PIN string `json:"pin"`
-	}](w, r)
-	if !ok {
+func (a *API) dropPasskey(w http.ResponseWriter, r *http.Request, _ *visitor) {
+	id, err := base64.RawURLEncoding.DecodeString(r.PathValue("id"))
+	if err != nil {
+		devapi.Refuse(w, http.StatusNotFound, devapi.CodeGone, "That passkey is gone already.")
 		return
 	}
-	if len(body.PIN) != 6 || strings.Trim(body.PIN, "0123456789") != "" {
-		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, "A PIN is six digits.")
-		return
-	}
-	hash, err := password.Hash(body.PIN)
-	if err == nil {
-		_, err = a.db.ExecContext(r.Context(), `INSERT INTO pin (one, hash) VALUES (1, ?1) ON CONFLICT (one) DO UPDATE SET hash = ?1, wrong = 0, locked = 0`, hash)
-	}
+	code, err := a.passcode(r.Context())
 	if err != nil {
 		a.failed(w, r, err)
 		return
 	}
-	a.Say("settings", nil)
-	devapi.Write(w, http.StatusOK, struct{}{})
-}
-
-func (a *API) dropPIN(w http.ResponseWriter, r *http.Request, _ *visitor) {
-	if _, err := a.db.ExecContext(r.Context(), `DELETE FROM pin`); err != nil {
+	if code.hash == "" {
+		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, "Choose a passcode first: this passkey may be your only way in.")
+		return
+	}
+	if _, err := a.db.ExecContext(r.Context(), `DELETE FROM passkeys WHERE id = ?`, id); err != nil {
 		a.failed(w, r, err)
 		return
 	}
-	a.Say("settings", nil)
+	a.Say("passkey", nil)
 	devapi.Write(w, http.StatusOK, struct{}{})
 }
 
-// AddLink keeps a one-time link, by its hash: `devbox passkey` on the server makes the key and
+// deviceLink begins the kept hash of a link that lets one more device in; any other one opens the
+// page where a passcode is chosen.
+const deviceLink = "in."
+
+// AddLink keeps a one-time link, by its hash: `devbox passcode` on the server makes the key and
 // shows it, and the gateway never sees it before it is opened.
 func (a *API) AddLink(ctx context.Context, hash string, until time.Time) error {
 	if limit := a.now().Add(linkFor); until.After(limit) {
@@ -572,21 +548,31 @@ func (a *API) linkState(w http.ResponseWriter, r *http.Request) {
 	devapi.Write(w, http.StatusOK, map[string]string{"state": state})
 }
 
-// openLink ties a link to the browser that opens it first; another gets nothing from it.
+// openLink ties a link to the browser that opens it first; another gets nothing from it. One that
+// was made to let a device in does that now.
 func (a *API) openLink(w http.ResponseWriter, r *http.Request) {
 	if !a.allowed(w, r) {
 		return
 	}
-	now := a.now().UnixMilli()
+	now, hash := a.now().UnixMilli(), digest(r.PathValue("key"))
+	res, err := a.db.ExecContext(r.Context(), `UPDATE links SET opened = ?1, used = ?1 WHERE hash = ?2 AND used = 0 AND until >= ?1`, now, deviceLink+hash)
+	if err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n != 0 {
+		a.enter(w, r, browser(r.UserAgent())+", link", nil)
+		return
+	}
 	secret := token()
-	res, err := a.db.ExecContext(r.Context(), `UPDATE links SET opened = ?1, holder = ?3 WHERE hash = ?2 AND opened = 0 AND until >= ?1`, now, digest(r.PathValue("key")), digest(secret))
+	res, err = a.db.ExecContext(r.Context(), `UPDATE links SET opened = ?1, holder = ?3 WHERE hash = ?2 AND opened = 0 AND until >= ?1`, now, hash, digest(secret))
 	if err != nil {
 		a.failed(w, r, err)
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		if a.linkIn(r) == "" {
-			devapi.Refuse(w, http.StatusGone, devapi.CodeGone, "This link was used, or is older than 10 minutes. Run `devbox passkey` on your server for a new one.")
+			devapi.Refuse(w, http.StatusGone, devapi.CodeGone, "This link was used, or is older than ten minutes. Run `devbox passcode` on your server for a new one.")
 			return
 		}
 	} else {
@@ -677,6 +663,37 @@ func (a *API) signOut(w http.ResponseWriter, r *http.Request, v *visitor) {
 	if err := a.remove(r.Context(), v.device); err != nil {
 		a.failed(w, r, err)
 		return
+	}
+	clearCookie(w, cookieIn)
+	devapi.Write(w, http.StatusOK, struct{}{})
+}
+
+// signOutAll signs every device out, this one too. Tokens go on working.
+func (a *API) signOutAll(w http.ResponseWriter, r *http.Request, _ *visitor) {
+	rows, err := a.db.QueryContext(r.Context(), `SELECT id FROM devices`)
+	if err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	defer rows.Close() //nolint:errcheck // read to its end below
+	var all []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			a.failed(w, r, err)
+			return
+		}
+		all = append(all, id)
+	}
+	if err := rows.Err(); err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	for _, id := range all {
+		if err := a.remove(r.Context(), id); err != nil {
+			a.failed(w, r, err)
+			return
+		}
 	}
 	clearCookie(w, cookieIn)
 	devapi.Write(w, http.StatusOK, struct{}{})

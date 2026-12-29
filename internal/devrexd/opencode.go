@@ -142,6 +142,10 @@ func (c *openCode) start(ctx context.Context, p *plan, first message, resume boo
 
 func (c *openCode) request(ctx context.Context, method, path string, v any) (*http.Request, error) {
 	k := c.s.now()
+	return openCodeRequest(ctx, fmt.Sprintf("http://%s:%d", c.s.d.o.World.Address(k.Net), k.Port), k.Secret, method, path, v)
+}
+
+func openCodeRequest(ctx context.Context, base, secret, method, path string, v any) (*http.Request, error) {
 	var in io.Reader
 	if v != nil {
 		data, err := json.Marshal(v)
@@ -150,11 +154,11 @@ func (c *openCode) request(ctx context.Context, method, path string, v any) (*ht
 		}
 		in = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://%s:%d%s", c.s.d.o.World.Address(k.Net), k.Port, path), in)
+	req, err := http.NewRequestWithContext(ctx, method, base+path, in)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+k.Secret)))
+	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("opencode:"+secret)))
 	if v != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -177,6 +181,10 @@ func (c *openCode) call(ctx context.Context, method, path string, v, into any) e
 	if err != nil {
 		return problem{http.StatusBadGateway, devapi.CodeLine, "opencode is still starting. Try again in a moment."}
 	}
+	return openCodeAnswer(resp, into)
+}
+
+func openCodeAnswer(resp *http.Response, into any) error {
 	defer resp.Body.Close() //nolint:errcheck // read to its end
 	if resp.StatusCode/100 != 2 {
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, 400))
@@ -306,47 +314,24 @@ func (c *openCode) enter(ctx context.Context) error {
 }
 
 func (c *openCode) offers(ctx context.Context) {
-	var got struct {
-		Providers []struct {
-			ID     string `json:"id"`
-			Name   string `json:"name"`
-			Models map[string]struct {
-				Name     string                     `json:"name"`
-				Variants map[string]json.RawMessage `json:"variants"`
-			} `json:"models"`
-		} `json:"providers"`
-		Default map[string]string `json:"default"`
-	}
+	var got openCodeModelList
 	if c.call(ctx, http.MethodGet, "/config/providers", nil, &got) != nil {
 		return
 	}
-	models := []devapi.Model{}
-	for _, p := range got.Providers {
-		for id, m := range p.Models {
-			o := devapi.Model{ID: p.ID + "/" + id, Name: cmp.Or(m.Name, id), About: p.Name, Efforts: []string{}}
-			for _, v := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
-				if _, ok := m.Variants[v]; ok {
-					o.Efforts = append(o.Efforts, title(v))
-				}
-			}
-			models = append(models, o)
-		}
+	var config struct {
+		Model string `json:"model"`
 	}
-	sortModels(models)
+	_ = c.call(ctx, http.MethodGet, "/config", nil, &config)
+	models := got.models(config.Model)
 	c.mu.Lock()
 	c.models = models
 	c.mu.Unlock()
 	c.s.chat.meta(map[string]any{"models": models})
 	c.s.d.offered(devapi.OpenCode, models)
 	if c.s.now().Model == "" {
-		var config struct {
-			Model string `json:"model"`
-		}
-		if c.call(ctx, http.MethodGet, "/config", nil, &config) == nil && config.Model != "" {
-			for _, m := range models {
-				if m.ID == config.Model {
-					c.s.chat.meta(map[string]any{"model": m.Name})
-				}
+		for _, m := range models {
+			if m.Default {
+				c.s.chat.meta(map[string]any{"model": m.Name})
 			}
 		}
 	}
@@ -593,7 +578,7 @@ func (c *openCode) tool(p ocPart) {
 	switch p.Tool {
 	case "bash":
 		t.Name, t.Arg = "Run", squeeze(arg("command"))
-		if s, ok := docStep(t); ok {
+		if s, ok := artifactStep(t); ok {
 			t = s
 		}
 	case "read", "edit", "write", "patch", "apply_patch":
@@ -894,7 +879,7 @@ func (c *openCode) as(v map[string]any) map[string]any {
 		}
 	}
 	if k.Effort != "" {
-		v["variant"] = strings.ToLower(k.Effort)
+		v["variant"] = effortWord(k.Effort)
 	}
 	return v
 }

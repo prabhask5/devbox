@@ -17,7 +17,7 @@ func FuzzNoStrangerWakesTheVM(f *testing.F) {
 	f.Add("POST", "code.example.com", "/api/v1/power/wake", "devbox_in=FAKE", "", "", "{}")
 	f.Add("POST", "dev.example.com", "/api/v1/power/wake", "devbox_in=FAKE", "", "https://dev.example.com", "")
 	f.Add("POST", "dev.example.com", "/api/v1/auth/pin", "", "dev.example.com", "https://dev.example.com", `{"pin":"000000"}`)
-	f.Add("PUT", "dev.example.com", "/api/v1/auth/passkey", "devbox_link=FAKE", "", "https://dev.example.com", `{"challenge":"x"}`)
+	f.Add("PUT", "dev.example.com", "/api/v1/auth/passcode", "devbox_link=FAKE", "", "https://dev.example.com", `{"passcode":"246810"}`)
 	f.Add("GET", "code.example.com", "/api/v1/auth/ticket/FAKE", "", "", "", "")
 	f.Add("GET", "devbox.example.com", "/setup", "", "", "", "")
 	f.Add("DELETE", "CODE.EXAMPLE.COM:443", "/%2e%2e/api/v1/power/wake?next=//evil.example", "a=b; devbox_in=x", "", "", "")

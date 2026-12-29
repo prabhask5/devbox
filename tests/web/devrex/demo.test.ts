@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, test } from "vitest";
-import { CATALOG } from "@devbox/devrex/demo/catalog.ts";
+import { goesBack, measure, partOf, partsOf } from "@devbox/devrex/demo/parts.ts";
+import { boxAt, cornerAt, farAt, partAt, pieces } from "@devbox/devrex/demo/line.ts";
 import { isDemo, twin } from "@devbox/devrex/demo/on.ts";
 import { words } from "@devbox/devrex/motion.ts";
 import { ago, day, short, size, span, when } from "@devbox/devrex/text.ts";
@@ -43,11 +44,11 @@ test("how long ago is said as a list and as a sentence say it", () => {
 });
 
 test("a changed sentence is told by its words, and what stays is said once", () => {
-  expect(words("PIN: three tries, then locked", "PIN: five tries, then locked")).toEqual([
-    { op: " ", text: "PIN: " },
+  expect(words("Lock: three tries, then wait", "Lock: five tries, then wait")).toEqual([
+    { op: " ", text: "Lock: " },
     { op: "-", text: "three " },
     { op: "+", text: "five " },
-    { op: " ", text: "tries, then locked" },
+    { op: " ", text: "tries, then wait" },
   ]);
   const twice = words("a b c", "b c d e");
   expect(
@@ -64,10 +65,64 @@ test("a changed sentence is told by its words, and what stays is said once", () 
   ).toBe("b c d e");
 });
 
-test("every moment of the demo has a name of its own, and says what to look at", () => {
-  expect(new Set(CATALOG.map((m) => m.id)).size).toBe(CATALOG.length);
-  for (const m of CATALOG) {
-    expect(m.title, m.id).not.toBe("");
-    expect(m.note, m.id).not.toBe("");
+const STEPS = [
+  { part: "One", says: "a" },
+  { says: "b" },
+  { part: "Two", says: "c" },
+  { part: "Three", says: "d" },
+];
+
+test("a journey is cut into its parts, and its line by how long they take", () => {
+  const parts = partsOf(STEPS);
+  expect(parts).toEqual([
+    { name: "One", from: 0, to: 2 },
+    { name: "Two", from: 2, to: 3 },
+    { name: "Three", from: 3, to: 4 },
+  ]);
+  expect([0, 1, 2, 3].map((s) => partOf(parts, s))).toEqual([0, 0, 1, 2]);
+  const { ends, far, into } = measure(parts, [1000, 2000, 1000, 6000]);
+  expect(ends).toEqual([0.3, 0.4, 1]);
+  expect(far(1, 1000)).toBeCloseTo(0.2);
+  expect(far(1, 99_000), "a step that takes longer never runs into the next one").toBeCloseTo(0.3);
+  expect(into(1, 500)).toBe(1500);
+  expect(into(2, 500)).toBe(500);
+});
+
+test("back is a music player's: the one before only in the first three seconds", () => {
+  expect(goesBack(2999)).toBe(true);
+  expect(goesBack(3000)).toBe(false);
+});
+
+test("the line lies along the foot of the bar, and is the outline of the ring", () => {
+  const shape = {
+    bar: { x: 8, y: 8, w: 386, h: 108 },
+    ring: { x: 346, y: 8, w: 48, h: 48 },
+    corner: 18,
+  };
+  expect(boxAt(shape, 0)).toEqual(shape.bar);
+  expect(boxAt(shape, 1)).toEqual(shape.ring);
+  expect([cornerAt(shape, 0), cornerAt(shape, 1)]).toEqual([18, 24]);
+  const points = (d: string): number[][] =>
+    d
+      .slice(1)
+      .split("L")
+      .map((p) => p.split(" ").map(Number));
+  const open = pieces(shape, 0, [0.25, 1], 0.5);
+  expect(open).toHaveLength(2);
+  expect(new Set(points(open[0]?.all ?? "").map((p) => p[1])).size, "straight").toBe(1);
+  expect(open[0]?.done, "the first part has been").toBe(open[0]?.all);
+  expect(open[1]?.done).not.toBe("");
+  expect(pieces(shape, 0, [0.25, 1], 0.1)[1]?.done, "and not yet the second").toBe("");
+  for (const [x = 0, y = 0] of points(pieces(shape, 1, [1], 1)[0]?.all ?? ""))
+    expect(Math.hypot(x - 370, y - 32)).toBeCloseTo(19, 0);
+  // Half way it stays within what it is the line of.
+  const half = boxAt(shape, 0.5);
+  for (const [x = 0, y = 0] of points(pieces(shape, 0.5, [1], 1)[0]?.all ?? "")) {
+    expect(x).toBeGreaterThanOrEqual(half.x);
+    expect(x).toBeLessThanOrEqual(half.x + half.w);
+    expect(y).toBeLessThanOrEqual(half.y + half.h);
   }
+  expect(farAt(shape, 8 + 193)).toBeCloseTo(0.5);
+  expect(farAt(shape, -50)).toBe(0);
+  expect([0.1, 0.25, 0.99, 1].map((f) => partAt([0.25, 1], f))).toEqual([0, 1, 1, 1]);
 });

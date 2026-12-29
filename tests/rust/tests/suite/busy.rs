@@ -2438,7 +2438,7 @@ fn devboxs_hooks_stay_out_of_devrexs_sessions() {
 fn devrexs_commands_say_that_it_is_not_here() {
     let system = vm();
     for words in [
-        &["doc", "new", "--plan", "A plan"][..],
+        &["artifact", "new", "--plan", "A plan"][..],
         &["ask", "Which?", "A", "--many"],
         &["show", "a.png"],
     ] {

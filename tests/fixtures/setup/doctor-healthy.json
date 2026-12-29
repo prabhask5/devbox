@@ -73,7 +73,7 @@
       "title": "The gateway is healthy, asked through the public host"
     },
     {
-      "detail": "a passkey is made",
+      "detail": "a passcode is chosen",
       "id": "passkey",
       "result": "ok",
       "title": "Somebody can sign in to DevRex"

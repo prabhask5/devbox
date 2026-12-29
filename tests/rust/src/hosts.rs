@@ -209,13 +209,13 @@ pub fn host() -> FakeSystem {
             if !config.contains("header = \"Host: dev.") {
                 None
             } else if config.contains("/api/v1/me\"") {
-                let gate = if NO_PASSKEY.with(std::cell::Cell::get) { "setup" } else { "out" };
+                let gate = if NOBODY_IN.with(std::cell::Cell::get) { "setup" } else { "out" };
                 printed(&format!(r#"{{"gate":{{"is":"{gate}"}},"signedIn":false}}"#))
             } else if config.contains("/api/v1/auth/link/") {
                 // What became of the link, one answer after the other; then the last one again.
                 let state = LINK.with_borrow_mut(|link| if link.len() > 1 { link.remove(0) } else { link.first().copied().unwrap_or("gone") });
                 if state == "used" {
-                    NO_PASSKEY.set(false);
+                    NOBODY_IN.set(false);
                 }
                 printed(&format!(r#"{{"state":"{state}"}}"#))
             } else {
@@ -354,8 +354,8 @@ pub fn agent(system: &FakeSystem, agent: Agent) -> Arc<Mutex<Agent>> {
 
 thread_local! {
     /// Whether nobody can sign in to DevRex yet.
-    pub static NO_PASSKEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// What the gateway says of the link of `devbox passkey`, in the order it is asked.
+    pub static NOBODY_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What the gateway says of the link of `devbox passcode`, in the order it is asked.
     pub static LINK: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 

@@ -53,10 +53,10 @@ func (c *codex) start(_ context.Context, p *plan, first message, resume bool) er
 		"--enable", "default_mode_request_user_input", "-c", fmt.Sprintf(`projects.%q.trust_level="trusted"`, k.Dir),
 	}
 	if k.Model != "" {
-		options = append(options, "-c", fmt.Sprintf("model=%q", k.Model))
+		options = append(options, "-c", fmt.Sprintf("model=%q", modelID(c.s.d.models(devapi.Codex), k.Model)))
 	}
 	if k.Effort != "" {
-		options = append(options, "-c", fmt.Sprintf("model_reasoning_effort=%q", strings.ToLower(k.Effort)))
+		options = append(options, "-c", fmt.Sprintf("model_reasoning_effort=%q", effortWord(k.Effort)))
 	}
 	for name, argv := range p.servers {
 		args, _ := json.Marshal(argv[1:])
@@ -308,7 +308,6 @@ type codexError struct {
 	Info    json.RawMessage `json:"codexErrorInfo"`
 }
 
-// offers asks what models there are.
 // trust has Codex run the hooks the user's own configuration registers: devbox's, their dotfiles'
 // and the kits'. Codex runs a new one only once somebody said yes to it in its /hooks, a question
 // nobody sees here. A repository's own hooks are left for the user to trust.
@@ -342,36 +341,18 @@ func (c *codex) trust(ctx context.Context) {
 	}
 }
 
+// offers asks what models there are.
 func (c *codex) offers(ctx context.Context) {
-	var got struct {
-		Data []struct {
-			Model   string `json:"model"`
-			Name    string `json:"displayName"`
-			About   string `json:"description"`
-			Hidden  bool   `json:"hidden"`
-			Default bool   `json:"isDefault"`
-			Efforts []struct {
-				Name string `json:"reasoningEffort"`
-			} `json:"supportedReasoningEfforts"`
-			Effort string `json:"defaultReasoningEffort"`
-		} `json:"data"`
-	}
+	var got codexModelList
 	if c.call(ctx, "model/list", struct{}{}, &got) != nil {
 		return
 	}
-	models := []devapi.Model{}
-	k := c.s.now()
-	for _, m := range got.Data {
-		if m.Hidden {
-			continue
-		}
-		o := devapi.Model{ID: m.Model, Name: cmp.Or(m.Name, m.Model), About: strings.TrimSuffix(m.About, "."), Efforts: []string{}}
-		for _, e := range m.Efforts {
-			o.Efforts = append(o.Efforts, title(e.Name))
-		}
-		models = append(models, o)
-		if m.Default && k.Model == "" {
-			c.s.chat.meta(map[string]any{"model": o.Name, "effort": title(m.Effort)})
+	models := got.models()
+	if c.s.now().Model == "" {
+		for _, m := range models {
+			if m.Default {
+				c.s.chat.meta(map[string]any{"model": m.Name, "effort": m.Effort})
+			}
 		}
 	}
 	c.mu.Lock()
@@ -509,7 +490,7 @@ func (c *codex) item(it codexItem, over bool) {
 		c.s.chat.put(devapi.Item{ID: it.ID, K: "say", Text: it.Text, Streaming: !over})
 	case "commandExecution":
 		t := devapi.Tool{ID: it.ID, Name: "Run", Arg: short(bare(it.Command), 200)}
-		if s, ok := docStep(t); ok {
+		if s, ok := artifactStep(t); ok {
 			t = s
 		}
 		if over {
@@ -933,7 +914,7 @@ func (c *codex) model(ctx context.Context, model, effort string) error {
 		params["model"] = modelID(models, model)
 	}
 	if effort != "" {
-		params["effort"] = strings.ToLower(effort)
+		params["effort"] = effortWord(effort)
 	}
 	return c.call(ctx, "thread/settings/update", params, nil)
 }

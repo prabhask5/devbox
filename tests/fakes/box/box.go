@@ -31,7 +31,7 @@ func Program(args []string) (code int, done bool) {
 	switch args[0] {
 	case "fake-claude":
 		return claude.Main(args[1:]), true
-	case "session", "hook", "relay", "mcp", "doc", "ask", "show", "schedule", "machine":
+	case "session", "hook", "relay", "mcp", "artifact", "ask", "show", "schedule", "machine":
 		return devrexd.Main("test", args), true
 	}
 	return 0, false

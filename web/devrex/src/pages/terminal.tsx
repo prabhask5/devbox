@@ -6,6 +6,8 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { TerminalLine } from "../backend.ts";
 import { usePart, useUi } from "../context.ts";
+import { ICON } from "../ui/icons.tsx";
+import { fingers, letters } from "./fingers.ts";
 
 const THEME = {
   background: "#090c1a",
@@ -55,13 +57,13 @@ export function Terminal({
 }: {
   session: string;
   on: boolean;
-  /** How it moves now, beside the chat and the doc. */
+  /** How it moves now, beside the chat and the artifact. */
   as?: string;
   /** The search over what scrolled by is open. */
   find?: boolean;
   found?: () => void;
 }): JSX.Element {
-  const { backend, phone } = useUi();
+  const { backend, phone, toast } = useUi();
   const keys = usePart((s) => s.settings?.keys) ?? ["esc", "tab", "ctrl", "↑", "↓", "|", "~", "/"];
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Xterm>(undefined);
@@ -71,6 +73,8 @@ export function Terminal({
   const [up, live] = useState(true);
   const [ctrl, hold] = useState(false);
   const [find, look] = useState("");
+  /** What a finger selected, until it is copied or left. */
+  const [picked, pick] = useState<string>();
   const held = useRef(false);
   held.current = ctrl;
   useEffect(() => {
@@ -83,7 +87,7 @@ export function Terminal({
     const t = new Xterm({
       theme: THEME,
       fontFamily: '"JetBrains Mono Variable","JetBrains Mono",ui-monospace,monospace',
-      fontSize: phone ? 12 : 13,
+      fontSize: phone ? letters(12) : 13,
       lineHeight: 1.45,
       cursorBlink: true,
       cursorInactiveStyle: "block",
@@ -141,6 +145,17 @@ export function Terminal({
         l.resize(cols, rows);
       }
     };
+    const touch = phone
+      ? fingers(t, el, {
+          size: fit,
+          selected: pick,
+          tapped: () => {
+            t.clearSelection();
+            pick(undefined);
+            t.focus();
+          },
+        })
+      : undefined;
     const o = new ResizeObserver(fit);
     o.observe(el);
     void document.fonts.ready.then(() => {
@@ -150,6 +165,7 @@ export function Terminal({
     return () => {
       clearTimeout(card);
       o.disconnect();
+      touch?.();
       l.close();
       t.dispose();
     };
@@ -194,6 +210,45 @@ export function Terminal({
           />
         </div>
       ) : null}
+      {picked === undefined ? null : (
+        <div class="picked9">
+          <button
+            type="button"
+            class="btn p"
+            data-local
+            onPointerDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={() => {
+              void navigator.clipboard.writeText(picked).catch(() => undefined);
+              term.current?.clearSelection();
+              pick(undefined);
+              toast("Copied");
+            }}
+          >
+            {ICON.copy}Copy
+          </button>
+          <button
+            type="button"
+            class="btn"
+            onPointerDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={() => {
+              term.current?.clearSelection();
+              pick(undefined);
+              navigator.clipboard.readText().then(
+                (text) => {
+                  term.current?.paste(text);
+                },
+                () => undefined,
+              );
+            }}
+          >
+            Paste
+          </button>
+        </div>
+      )}
       {phone ? (
         <div class="keys">
           {keys.map((k) => (

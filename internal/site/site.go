@@ -9,7 +9,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"embed"
+	"fmt"
 	"html"
+	"image"
+	"image/color"
+	"image/png"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -23,11 +27,10 @@ import (
 var built embed.FS
 
 // policy lets the page load only its own files and talk only to its own address. Styles may be
-// inline because the app moves things by setting them. The demo shows the phone in a window of its own,
-// so the app may stand in a page of its own address and in no other.
+// inline because the app moves things by setting them. It stands in no other page.
 const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
 	"img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; " +
-	"base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'self'"
+	"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // Handler serves the app.
 type Handler struct {
@@ -58,6 +61,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	base := "/"
 	if rest, ok := strings.CutPrefix(name, "demo"); ok && (rest == "" || rest[0] == '/') {
 		base, name = "/demo/", strings.TrimPrefix(rest, "/")
+	}
+	if size, ok := strings.CutPrefix(name, "launch/"); ok {
+		launch(w, size)
+		return
 	}
 	if info, err := fs.Stat(h.files, name); err != nil || info.IsDir() || name == "index.html" {
 		if strings.HasPrefix(name, "assets/") {
@@ -92,8 +99,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch name {
 	case "index.html":
 		body = at(base, body)
+		if base != "/" {
+			body = demo(body)
+		}
 	case "manifest.webmanifest":
 		body = bytes.ReplaceAll(body, []byte(`: "/`), []byte(`: "`+base))
+		if base != "/" {
+			body = demo(body)
+		}
+	case "sw.js":
+		// The demo's worker lives under /demo/, and its first page is /demo.
+		if base != "/" {
+			header.Set("Service-Worker-Allowed", "/demo")
+		}
 	}
 	if compresses(name) {
 		header.Set("Vary", "Accept-Encoding")
@@ -110,6 +128,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // and that one path can be left open where a sign-in stands in front of the rest.
 func at(base string, page []byte) []byte {
 	return bytes.ReplaceAll(page, []byte(`="./`), []byte(`="`+base))
+}
+
+// demo names the page and the app it can be kept as, so that the two are told apart on a Home Screen.
+func demo(page []byte) []byte {
+	for _, name := range [][2]string{
+		{"<title>DevRex</title>", "<title>DevRex demo</title>"},
+		{`content="DevRex"`, `content="DevRex demo"`},
+		{`name": "DevRex"`, `name": "DevRex demo"`},
+	} {
+		page = bytes.ReplaceAll(page, []byte(name[0]), []byte(name[1]))
+	}
+	return page
+}
+
+// launch draws what an iPhone shows from the tap on the icon until the page is there: the ground the
+// opening begins on, in the size the page asked for ("1206x2622.png").
+func launch(w http.ResponseWriter, size string) {
+	var wide, high int
+	if _, err := fmt.Sscanf(size, "%dx%d.png", &wide, &high); err != nil || wide < 1 || high < 1 || wide > 4096 || high > 4096 {
+		http.Error(w, "no such size", http.StatusNotFound)
+		return
+	}
+	ground := color.Palette{color.RGBA{R: 0x8f, G: 0xe8, B: 0xcf, A: 0xff}}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	_ = png.Encode(w, image.NewPaletted(image.Rect(0, 0, wide, high), ground))
 }
 
 // slot is where the page learns which address its API is at, when that is not its own.

@@ -1,22 +1,32 @@
 import { render } from "preact";
-import { roomForKeyboard } from "./keyboard.ts";
 import { enterDemo, demoOn, isDemo, twin } from "./demo/on.ts";
+import { opens } from "./opening.ts";
 import "./styles/fonts.css";
 import "./styles/app.css";
 import "./styles/real.css";
+import "./styles/parts.css";
+import { launchImage, paintFirst, roomForKeyboard, wholeScreen } from "./viewport.ts";
 
 const root = document.getElementById("app");
+paintFirst();
 roomForKeyboard();
+wholeScreen();
 // At the editor's address this page stands in for the editor, and there is no demo.
 const api = document.querySelector<HTMLMetaElement>('meta[name="devrex-api"]')?.content ?? "";
 const to = api === "" ? twin(location.pathname, demoOn()) : undefined;
 if (to !== undefined) location.replace(to + location.search + location.hash);
 else if (root !== null && api === "" && isDemo(location.pathname)) {
   enterDemo();
-  void import("./demo/Demo.tsx").then(({ default: Demo }) => {
-    render(<Demo />, root);
+  opens("/demo");
+  launchImage("/demo");
+  void import("./demo/Demo.tsx").then(({ default: start }) => {
+    start(root);
   });
 } else if (root !== null) {
+  if (api === "") {
+    opens("");
+    launchImage("");
+  }
   void Promise.all([import("./pages/front.tsx"), asked()]).then(([{ Front }, at]) => {
     render(<Front api={at} beside={api !== ""} />, root);
   });

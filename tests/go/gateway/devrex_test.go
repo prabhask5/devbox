@@ -16,7 +16,6 @@ import (
 
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/gateway"
-	"github.com/prabhask5/devbox/tests/fakes/authenticator"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
 
@@ -70,14 +69,14 @@ func (h *harness) types() {
 	}
 }
 
-// signedIn makes the first passkey from `devbox passkey`'s link, and returns what signs a
-// request in at DevRex's address.
+// signedIn chooses a passcode with `devbox passcode`'s link, and returns what signs a request in
+// at DevRex's address.
 func (h *harness) signedIn() requestOption {
 	h.t.Helper()
 	const key = "FAKE-link-key"
 	sum := sha256.Sum256([]byte(key))
-	link, _ := json.Marshal(gateway.PasskeyLink{V: 1, Hash: hex.EncodeToString(sum[:]), Until: h.now().Add(10 * time.Minute).UnixMilli()})
-	h.writeFile(filepath.Join(h.configDir, "passkey.json"), string(link), 0o644)
+	link, _ := json.Marshal(gateway.PasscodeLink{V: 1, Hash: hex.EncodeToString(sum[:]), Until: h.now().Add(10 * time.Minute).UnixMilli()})
+	h.writeFile(filepath.Join(h.configDir, "passcode.json"), string(link), 0o644)
 	from := func(r *http.Request) {
 		r.Header.Set("Origin", "https://"+devHost)
 		r.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh) Version/26.0 Safari/605.1.15")
@@ -91,14 +90,9 @@ func (h *harness) signedIn() requestOption {
 		return opened.code == 200
 	})
 	holder := cookieFrom(h.t, opened, "devbox_link")
-	var ask struct{ Challenge string }
-	h.get(devHost, "/api/v1/auth/passkey").json(h.t, &ask)
-	made := authenticator.New(authenticator.ES256, "example.com", "https://"+devHost).Create(ask.Challenge)
-	made["challenge"] = ask.Challenge
-	body, _ := json.Marshal(made)
-	done := h.do("PUT", devHost, "/api/v1/auth/passkey", string(body), from, jsonBody, cookie(holder))
+	done := h.do("PUT", devHost, "/api/v1/auth/passcode", `{"passcode":"246810"}`, from, jsonBody, cookie(holder))
 	if done.code != 200 {
-		h.t.Fatalf("no passkey: %d %s", done.code, done.body)
+		h.t.Fatalf("no passcode: %d %s", done.code, done.body)
 	}
 	in := cookieFrom(h.t, done, "devbox_in")
 	return func(r *http.Request) { from(r); r.Header.Add("Cookie", in) }
@@ -111,8 +105,8 @@ func (h *harness) power(in requestOption) devapi.Power {
 	return p
 }
 
-func TestThePasskeyFileMatchesItsContract(t *testing.T) {
-	matchesContract[gateway.PasskeyLink](t, readContract(t, "passkey.json"))
+func TestThePasscodeFileMatchesItsContract(t *testing.T) {
+	matchesContract[gateway.PasscodeLink](t, readContract(t, "passcode.json"))
 }
 
 func TestPowerUpFromDevRex(t *testing.T) {
@@ -227,4 +221,15 @@ func TestAPageOfDevRexNeverKeepsItAwakeAndTypingDoes(t *testing.T) {
 	if now := idle(); now < before {
 		t.Fatalf("reading restarted the countdown: %d after %d", now, before)
 	}
+}
+
+// An embedder of the release before writes its link where it always did.
+func TestALinkUnderItsNameFromBeforeIsTaken(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	sum := sha256.Sum256([]byte("FAKE-old"))
+	link, _ := json.Marshal(gateway.PasscodeLink{V: 1, Hash: hex.EncodeToString(sum[:]), Until: h.now().Add(10 * time.Minute).UnixMilli()})
+	h.writeFile(filepath.Join(h.configDir, "passkey.json"), string(link), 0o644)
+	eventually(t, "the link to be taken", func() bool {
+		return h.get(devHost, "/api/v1/auth/link/FAKE-old").body == `{"state":"new"}`+"\n"
+	})
 }

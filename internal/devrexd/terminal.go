@@ -607,7 +607,7 @@ func (s *session) since(word string, up int64) int64 {
 
 // problems are what health says of devrexd's own, word for word.
 func (d *Daemon) problems() []string {
-	all := d.docs.ill()
+	all := d.artifacts.ill()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.mismatch != 0 {

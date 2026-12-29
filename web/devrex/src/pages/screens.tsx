@@ -4,6 +4,7 @@ import { useNow, usePart, useUi } from "../context.ts";
 import { useLive } from "../store.ts";
 import { AGENT, plural } from "../text.ts";
 import type { FileDiff, Shot, Shots } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
 import { ICON } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
 import { DiffLines } from "./chat.tsx";
@@ -43,7 +44,7 @@ function useEscape(to: string): void {
 
 /** Every screen a session changed, as its agent photographed them. */
 export function Screens({ id }: { id: string }): JSX.Element {
-  const { backend, phone, go, toast } = useUi();
+  const { backend, phone, go, toast, refused } = useUi();
   const now = useNow();
   const title = titleOf(id);
   const { value } = useLive<Shots>(backend, `sessions/${id}/screens`);
@@ -68,11 +69,11 @@ export function Screens({ id }: { id: string }): JSX.Element {
         ask(true);
         backend.act({ do: "shots", session: id }).then(
           () => {
-            toast("Asked its agent to take them again", { tick: true });
+            toast("Asked its agent to take them again");
           },
           () => {
             ask(false);
-            toast("devbox did not take that");
+            refused();
           },
         );
       }}
@@ -81,7 +82,7 @@ export function Screens({ id }: { id: string }): JSX.Element {
     </button>
   );
   return (
-    <Page ready={value !== undefined} shape={<Shape />}>
+    <Page ready={value !== undefined} of={[`sessions/${id}/screens`]} shape={<Shape />}>
       <Head
         title="Screens"
         back={back}
@@ -102,9 +103,11 @@ export function Screens({ id }: { id: string }): JSX.Element {
         <Choice options={["Day", "Night"]} value={light} pick={lit} />
       </div>
       {list.length === 0 ? (
-        <div class="emp it">
-          <p>No picture is like that. Its agent takes them when a change shows on a screen.</p>
-        </div>
+        <Empty
+          scene="camera"
+          title="No such picture"
+          about="Its agent takes them when a change shows on a screen."
+        />
       ) : (
         <div class="shg it">
           {list.map((x) => (
@@ -138,7 +141,7 @@ export function Screens({ id }: { id: string }): JSX.Element {
 
 /** One picture: how it is, how it was, and what to say about a spot of it. */
 export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element {
-  const { backend, phone, toast } = useUi();
+  const { backend, phone, toast, refused } = useUi();
   const { value } = useLive<Shots>(backend, `sessions/${id}/screens`);
   const agent = usePart((s) => s.sessions?.find((x) => x.id === id)?.agent) ?? "cc";
   const x = value?.list.find((s) => s.id === shot);
@@ -148,7 +151,7 @@ export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element 
   const back = { to: `/sessions/${id}/screens`, label: "Screens" };
   useEscape(back.to);
   return (
-    <Page ready={value !== undefined} shape={<Shape />}>
+    <Page ready={value !== undefined} of={[`sessions/${id}/screens`]} shape={<Shape />}>
       <Head
         title={x === undefined ? "Screen" : `${x.name}, ${x.phone ? "phone" : "computer"}`}
         back={back}
@@ -162,9 +165,11 @@ export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element 
             })}
       />
       {x === undefined ? (
-        <div class="emp it">
-          <p>That picture is not kept any more.</p>
-        </div>
+        <Empty
+          scene="camera"
+          title="That picture is gone"
+          about="Its agent took newer ones, or it was kept for as long as they are."
+        />
       ) : (
         <div class={`vw it ${x.phone ? "p" : ""}`}>
           <Compare
@@ -199,7 +204,7 @@ export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element 
                       id: crypto.randomUUID(),
                     })
                     .catch(() => {
-                      toast("It was not saved");
+                      refused();
                     });
                 }}
               />
@@ -211,10 +216,10 @@ export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element 
                 onClick={() => {
                   backend.act({ do: "spots-send", session: id }).then(
                     () => {
-                      toast(`Sent to ${AGENT[agent]}`, { tick: true });
+                      toast(`Sent to ${AGENT[agent]}`);
                     },
                     () => {
-                      toast("devbox did not take the comments");
+                      refused();
                     },
                   );
                 }}
@@ -370,7 +375,7 @@ export function Changes({ id }: { id: string }): JSX.Element {
   const files = value?.files ?? [];
   const shown = open ?? files.slice(0, 1).map((f) => f.path);
   return (
-    <Page ready={value !== undefined} shape={<Shape />}>
+    <Page ready={value !== undefined} of={[`sessions/${id}/changes`]} shape={<Shape />}>
       <Head
         title="Changes"
         back={{ to: `/sessions/${id}`, label: title }}
@@ -386,9 +391,11 @@ export function Changes({ id }: { id: string }): JSX.Element {
             })}
       />
       {files.length === 0 ? (
-        <div class="emp it">
-          <p>It has changed nothing yet.</p>
-        </div>
+        <Empty
+          scene="search"
+          title="Nothing is changed yet"
+          about="Every file its agent touches shows here, line by line."
+        />
       ) : null}
       {files.map((f) => {
         const on = shown.includes(f.path);

@@ -53,7 +53,7 @@ fn every_host_command_needs_root() {
         &["update", "--dry-run"],
         &["status"],
         &["doctor"],
-        &["passkey"],
+        &["passcode"],
     ] {
         assert!(matches!(decide(&system, args, &[]), Ok(Decision::Sudo(_))), "{args:?}");
     }

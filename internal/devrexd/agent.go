@@ -32,11 +32,11 @@ type agent interface {
 
 // message is what the user says to an agent.
 type message struct {
-	id     string
-	text   string
-	images []string // files on devbox
-	plan   bool
-	doc    string
+	id       string
+	text     string
+	images   []string // files on devbox
+	plan     bool
+	artifact string
 }
 
 // What devbox adds to a message for the agent, which no page shows.
@@ -45,11 +45,11 @@ var aside = regexp.MustCompile(`(?s)\n*<devbox>.*?</devbox>\s*`)
 // words is the message as the agent gets it.
 func (m message) words() string {
 	text := m.text
-	if m.doc != "" {
-		text += "\n\n<devbox>\nThis is about a doc: read it first with `devbox doc read " + m.doc + "`.\n</devbox>"
+	if m.artifact != "" {
+		text += "\n\n<devbox>\nThis is about an artifact: read it first with `devbox artifact read " + m.artifact + "`.\n</devbox>"
 	}
 	if m.plan {
-		text += "\n\n<devbox>\nMake a plan for this and nothing else yet: change no files. Write it as a doc with `devbox doc new --plan`, as the skill `docs` says, then stop and say in a sentence that it is ready.\n</devbox>"
+		text += "\n\n<devbox>\nMake a plan for this and nothing else yet: change no files. Write it as an artifact with `devbox artifact new --plan`, as the skill `artifacts` says, then stop and say in a sentence that it is ready.\n</devbox>"
 	}
 	return text
 }
@@ -64,18 +64,18 @@ func comment(b *strings.Builder, where, text string) {
 
 const onScreens = "I commented on the pictures of the screens:"
 
-var onDoc = regexp.MustCompile(`^I commented on the doc ("(?:[^"\\]|\\.)*"):$`)
+var onArtifact = regexp.MustCompile(`^I commented on the (?:artifact|doc) ("(?:[^"\\]|\\.)*"):$`)
 
-// commented has a message that is comments on a doc or on pictures stand in the chat as what they
+// commented has a message that is comments on an artifact or on pictures stand in the chat as what they
 // are: the agent's own record of the session has only the text they went to it as.
 func commented(it devapi.Item) devapi.Item {
 	if it.K != "you" {
 		return it
 	}
 	lines := strings.Split(it.Text, "\n")
-	doc := "your screens"
-	if m := onDoc.FindStringSubmatch(lines[0]); m != nil {
-		doc, _ = strconv.Unquote(m[1])
+	artifact := "your screens"
+	if m := onArtifact.FindStringSubmatch(lines[0]); m != nil {
+		artifact, _ = strconv.Unquote(m[1])
 	} else if lines[0] != onScreens {
 		return it
 	}
@@ -91,7 +91,7 @@ func commented(it devapi.Item) devapi.Item {
 	for i := range texts {
 		texts[i] = strings.TrimSpace(texts[i])
 	}
-	return devapi.Item{ID: it.ID, K: "comments", Doc: doc, Texts: texts}
+	return devapi.Item{ID: it.ID, K: "comments", Artifact: artifact, Texts: texts}
 }
 
 func (d *Daemon) say2(w http.ResponseWriter, r *http.Request, f func(s *session) error) error {

@@ -433,19 +433,19 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 		}
 		_, _ = io.WriteString(w, "ok")
 	})
-	// POST /link: what `devbox passkey` writes for the gateway. It answers with the link's path.
+	// POST /link: what `devbox passcode` writes for the gateway. It answers with the link's path.
 	control.HandleFunc("POST /link", func(w http.ResponseWriter, _ *http.Request) {
-		link, err := owner.Link(filepath.Join(dir, "etc", "passkey.json"), "http://"+*gatewayAddr.Load())
+		link, err := owner.Link(filepath.Join(dir, "etc", "passcode.json"), "http://"+*gatewayAddr.Load())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		_, _ = io.WriteString(w, "/link/"+link)
 	})
-	// POST /session: a browser that signed in with the passkey, as the cookie it has. The passkey is
-	// made with a link of `devbox passkey` by a stand-in for the system's.
+	// POST /session: a browser that signed in, as the cookie it has. The passcode is
+	// chosen with a link of `devbox passcode`.
 	control.HandleFunc("POST /session", func(w http.ResponseWriter, _ *http.Request) {
-		cookie, err := owner.SignIn(filepath.Join(dir, "etc", "passkey.json"), "http://"+*gatewayAddr.Load())
+		cookie, err := owner.SignIn(filepath.Join(dir, "etc", "passcode.json"), "http://"+*gatewayAddr.Load())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

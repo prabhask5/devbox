@@ -44,6 +44,7 @@ type Notice struct {
 	Body  string `json:"body"`
 	Path  string `json:"path"` // what a tap opens
 	Tag   string `json:"tag"`  // a later one with the same takes its place
+	knows string // the device it is about, whose user need not be told
 }
 
 const (
@@ -267,7 +268,7 @@ func (a *API) Notify(n Notice) {
 	if how == "off" {
 		return
 	}
-	if how == "batch" || n.Kind != NoticeNeeds && a.quiet(ctx) {
+	if how == "batched" || n.Kind != NoticeNeeds && a.quiet(ctx) {
 		data, _ := json.Marshal(n)
 		if _, err := a.db.ExecContext(ctx, `INSERT INTO notices (at, kind, body) VALUES (?, ?, ?)`, a.now().UnixMilli(), n.Kind, string(data)); err != nil {
 			a.log.Warn("a notification was not kept for later", "error", err)
@@ -325,7 +326,7 @@ func (a *API) flush(ctx context.Context) {
 	var kinds map[string]string
 	_ = a.setting(ctx, "notify", &kinds)
 	for kind, list := range all {
-		if quiet && kind != NoticeNeeds || kinds[kind] == "batch" && a.now().UnixMilli()-first[kind] < noticeEvery.Milliseconds() {
+		if quiet && kind != NoticeNeeds || kinds[kind] == "batched" && a.now().UnixMilli()-first[kind] < noticeEvery.Milliseconds() {
 			continue
 		}
 		if _, err := a.db.ExecContext(ctx, `DELETE FROM notices WHERE kind = ?`, kind); err != nil {
@@ -368,7 +369,7 @@ func summary(kind string, list []Notice) Notice {
 func (a *API) push(n Notice) {
 	ctx, done := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer done()
-	rows, err := a.db.QueryContext(ctx, `SELECT id, push FROM devices WHERE push <> ''`)
+	rows, err := a.db.QueryContext(ctx, `SELECT id, push FROM devices WHERE push <> '' AND id <> ?`, n.knows)
 	if err != nil {
 		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
 		return

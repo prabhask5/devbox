@@ -27,7 +27,7 @@ test("signed out and asleep there is the boot screen, and no page load wakes dev
 }) => {
   await devrex(page.request, false);
   await page.goto(`${EDITOR}/?folder=/home/dev/code`);
-  await expect(page.getByRole("button", { name: /passkey/ })).toBeVisible();
+  await expect(page.locator(".keypad")).toBeVisible();
   await expect(editor(page)).toHaveCount(0);
   await page.reload();
   expect((await incus(page.request)).status).toBe("Stopped");

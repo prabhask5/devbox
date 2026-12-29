@@ -115,39 +115,42 @@ func (g *Gateway) watchSave(ctx context.Context) {
 	g.mu.Unlock()
 }
 
-// passkeyFile is passkey.json, which `devbox passkey` writes in the config directory: the hash
-// of a one-time link's key, and until when it holds.
-const passkeyFile = "passkey.json"
+// linkFiles hold the hash of a one-time link's key, and until when it holds: `devbox passcode` writes
+// the first in the config directory, and an embedder that has not taken it over yet the second.
+var linkFiles = []string{"passcode.json", "passkey.json"}
 
-// PasskeyLink is passkey.json.
-type PasskeyLink struct {
+// PasscodeLink is passcode.json.
+type PasscodeLink struct {
 	V     int    `json:"v"`
 	Hash  string `json:"hash"`  // SHA-256 of the key, in hex
 	Until int64  `json:"until"` // Unix ms
 }
 
-func (g *Gateway) readPasskeyLink() {
+func (g *Gateway) readLinks() {
 	if g.api == nil {
 		return
 	}
-	data, err := g.fs.ReadFile(filepath.Join(g.opt.ConfigDir, passkeyFile))
-	if err != nil || string(data) == g.linkRead {
-		return
-	}
-	var link PasskeyLink
-	if json.Unmarshal(data, &link) != nil || link.V != 1 || len(link.Hash) != 64 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if until := time.UnixMilli(link.Until); until.After(g.now()) {
-		if err := g.api.AddLink(ctx, link.Hash, until); err != nil {
-			g.log.Warn("the link of `devbox passkey` was not taken", "error", err)
-			return
+	for _, name := range linkFiles {
+		data, err := g.fs.ReadFile(filepath.Join(g.opt.ConfigDir, name))
+		if err != nil || string(data) == g.linksRead[name] {
+			continue
 		}
-		g.log.Info("a one-time link of `devbox passkey` was taken")
+		var link PasscodeLink
+		if json.Unmarshal(data, &link) != nil || link.V != 1 || len(link.Hash) != 64 {
+			continue
+		}
+		if until := time.UnixMilli(link.Until); until.After(g.now()) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err := g.api.AddLink(ctx, link.Hash, until)
+			cancel()
+			if err != nil {
+				g.log.Warn("the link of `devbox passcode` was not taken", "error", err)
+				continue
+			}
+			g.log.Info("a one-time link of `devbox passcode` was taken")
+		}
+		g.linksRead[name] = string(data)
 	}
-	g.linkRead = string(data)
 }
 
 // The gateway as the API sees it.

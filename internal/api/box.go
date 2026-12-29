@@ -20,13 +20,16 @@ import (
 
 // boxParts are the parts of the API devrexd answers.
 var boxParts = []string{
-	"sessions", "uploads", "find", "docs", "history", "load", "awake", "agents", "connections", "repos", "shots",
+	"sessions", "uploads", "find", "artifacts", "docs", "history", "load", "awake", "agents", "connections", "repos", "shots",
 }
+
+// BoxParts are those, for the API's description.
+func BoxParts() []string { return boxParts }
 
 // lists are what is kept of devrexd's answers, so that a page opened while devbox sleeps shows
 // how it stood.
 var lists = map[string]bool{
-	"sessions": true, "docs": true, "history": true, "load": true, "agents": true, "connections": true, "repos": true,
+	"sessions": true, "artifacts": true, "history": true, "load": true, "agents": true, "connections": true, "repos": true,
 }
 
 // asOf says on a kept answer when it was true, in ms.
@@ -166,24 +169,6 @@ func (b *box) nudge(awake bool) {
 		case b.try <- struct{}{}:
 		default:
 		}
-	}
-}
-
-// connected waits for the line of devrexd's events, when devbox is awake, for as long as a page
-// is willing to wait for "ready".
-func (b *box) connected(ctx context.Context) {
-	b.mu.Lock()
-	up := b.up
-	b.mu.Unlock()
-	if b.a.o.Devbox.Power().State != "awake" {
-		return
-	}
-	wait := time.NewTimer(2 * time.Second)
-	defer wait.Stop()
-	select {
-	case <-up:
-	case <-wait.C:
-	case <-ctx.Done():
 	}
 }
 

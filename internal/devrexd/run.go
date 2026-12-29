@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -14,6 +16,16 @@ import (
 // terminal goes through one.
 type Runner interface {
 	Run(ctx context.Context, c Command) (string, error)
+	// Talk starts a program that is spoken with: line by line, until it ends or is ended.
+	Talk(ctx context.Context, c Command) (*Talk, error)
+}
+
+// Talk is a program under way. What it prints, wherever it prints it, comes from Out.
+type Talk struct {
+	In  io.WriteCloser
+	Out io.ReadCloser
+	// End ends it, and whatever it started; it returns once it is gone, with how it ended.
+	End func() error
 }
 
 // Command is a program to run.
@@ -58,6 +70,42 @@ func (s System) Run(ctx context.Context, c Command) (string, error) {
 		return out.String(), &Failure{Name: c.Args[0], Code: exit.ExitCode(), Said: lastLines(bad.String(), 3)}
 	}
 	return out.String(), err
+}
+
+// Talk implements [Runner].
+func (s System) Talk(ctx context.Context, c Command) (*Talk, error) {
+	ctx, stop := context.WithCancel(ctx)
+	cmd := exec.CommandContext(ctx, c.Args[0], c.Args[1:]...) //nolint:gosec // as in Run
+	cmd.Dir = c.Dir
+	cmd.Env = append(append(cmd.Environ(), s.Env...), c.Env...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	out, into := io.Pipe()
+	cmd.Stdout, cmd.Stderr = into, into
+	if err := cmd.Start(); err != nil {
+		stop()
+		return nil, err
+	}
+	var ended error
+	gone := make(chan struct{})
+	go func() {
+		ended = cmd.Wait()
+		_ = into.Close()
+		stop()
+		close(gone)
+	}()
+	return &Talk{In: in, Out: out, End: func() error {
+		stop()
+		_ = out.Close()
+		<-gone
+		return ended
+	}}, nil
 }
 
 func lastLines(s string, n int) string {

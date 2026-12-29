@@ -33,7 +33,7 @@ Build only what the task needs: no release or all-target builds just to check, n
 
 - **Ask** with your own tool for questions, or `devbox ask "<question>" "<answer you recommend>" "<answer>"…` when you have none: it reaches their phone and waits for the answer. Only for what is theirs to decide; go on with what does not depend on it.
 - **Show** what you built: `qa shots <route…>` after every change that shows on a screen, and again after each fix, puts every screen on DevRex, phone and computer, day and night, for them to comment on. `devbox show <file…>` puts a picture, a recording or a file in the chat.
-- **Write** a plan, a design or notes as a doc they read and comment on when they ask for one: the skill `docs`.
+- **Write** a plan, a design or notes as an artifact they read and comment on when they ask for one: the skill `artifacts`.
 - **Later** is `devbox schedule add "<what to do>" --at 08:00 --repeat weekdays`: each run is a session of its own, and wakes devbox. Never a crontab line, never a loop that waits.
 
 These are for sessions of DevRex; in a plain terminal, answer in the terminal.
