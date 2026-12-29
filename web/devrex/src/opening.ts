@@ -156,6 +156,7 @@ export function plays(over: () => void = () => undefined): () => void {
   let H = 0;
   let last = 0;
   let now = 0;
+  let spare = 1500;
   let id = 0;
   const draw = (): void => {
     x.clearRect(0, 0, W, H);
@@ -192,8 +193,13 @@ export function plays(over: () => void = () => undefined): () => void {
   // An app on an iPhone gets its whole height a moment after it began.
   addEventListener("resize", fit);
   const next = (time: number): void => {
-    // A page that is busy with its start holds it for a moment, and it goes on from there.
-    if (last > 0) now += Math.min(time - last, 60);
+    // A page that is busy with its start holds it for a moment, and it goes on from there. A machine
+    // that is slow all the time skips instead: it is over when it should be.
+    if (last > 0) {
+      const wait = Math.min(spare, Math.max(0, time - last - 60));
+      spare -= wait;
+      now += time - last - wait;
+    }
     last = time;
     if (now >= END) {
       end();
