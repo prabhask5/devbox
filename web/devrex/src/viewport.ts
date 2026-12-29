@@ -50,7 +50,9 @@ export function roomForKeyboard(): void {
     root.style.setProperty("--seen", `${String(Math.round(seen.height))}px`);
     root.style.setProperty("--above", `${String(Math.max(0, Math.round(seen.offsetTop)))}px`);
     root.dataset.keys = "";
-    if (!had) document.activeElement?.scrollIntoView({ block: "nearest" });
+    // The button that sends what is typed comes along.
+    const at = document.activeElement;
+    if (!had) (at?.closest("form") ?? at)?.scrollIntoView({ block: "nearest" });
   };
   seen.addEventListener("resize", fit);
   seen.addEventListener("scroll", fit);

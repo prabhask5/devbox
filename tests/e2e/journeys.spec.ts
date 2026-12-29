@@ -149,7 +149,7 @@ async function watch(page: Page): Promise<void> {
         ["aria-label", "placeholder", "title"].map((n) => e.getAttribute(n) ?? ""),
       );
       for (const e of app.querySelectorAll("textarea")) named.push(e.value);
-      const words = [(app.textContent ?? "").replace(/\s+/g, " "), ...named].join("\n");
+      const words = [app.textContent.replace(/\s+/g, " "), ...named].join("\n");
       const got = left.filter((x) => words.includes(x));
       left = left.filter((x) => !got.includes(x));
       saw("says", got);
@@ -190,7 +190,7 @@ async function plays(page: Page, i: number, name: string): Promise<string[]> {
     // One journey has a page that breaks: that it says where is right.
     if (
       m.type() === "error" &&
-      !(name === "When something is wrong" && /is not a function/.test(m.text()))
+      !(name === "When something is wrong" && m.text().includes("is not a function"))
     )
       wrong.add(`“${name}”: ${m.text()}`);
   });
@@ -253,7 +253,7 @@ test("a journey has four to eight parts, and the line is cut by how long they re
     for (const size of ["phone", "computer"] as const)
       expect(
         lengths[size][j.id]?.length,
-        `${j.id} on a ${size}: measure it again (tests/e2e/lengths.mjs)`,
+        `${j.id} on a ${size}: measure it again (tests/e2e/lengths.ts)`,
       ).toBe(j.steps);
   }
 });

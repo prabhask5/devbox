@@ -1,7 +1,6 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Refused } from "../net/http.ts";
-import { Eyes } from "./eyes.tsx";
 import { css } from "./kit.tsx";
 
 export const LEAST = 6;

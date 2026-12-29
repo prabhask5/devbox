@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "lengths": "node lengths.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

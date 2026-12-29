@@ -29,7 +29,7 @@ export const readingTime = (words: string): number => Math.min(4600, 1150 + word
 
 type Lengths = Record<"phone" | "computer", Record<string, number[]>>;
 const LENGTHS: Lengths = lengths;
-/** How long each step takes: as it was measured (lengths.mjs), and guessed for one that is newer. */
+/** How long each step takes: as it was measured (lengths.ts), and guessed for one that is newer. */
 export function lengthsOf(j: Journey, wide: boolean): number[] {
   const measured = LENGTHS[wide ? "computer" : "phone"][j.id] ?? [];
   const does = (s: Step): number =>

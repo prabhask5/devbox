@@ -417,6 +417,15 @@ function Frame({
   const artifacts = usePart((s) => s.sessions?.find((x) => x.id === id)?.artifacts.length) ?? 0;
   const rail = !phone && artifacts > 0 && path.split("/").length === 3;
   const off = line === "offline" || line === "trying";
+  const shut = usePart((s) => s.gate !== undefined);
+  // Behind the way in nothing can be reached, by a keyboard or a screen reader either.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    for (const e of box.current?.querySelectorAll<HTMLElement>(
+      ":scope > :is(.side, .main, .tabs, .fab)",
+    ) ?? [])
+      e.inert = shut;
+  }, [shut]);
   const is = nightOf(look ?? chosen, night);
   useEffect(() => {
     paint(is === "1");
@@ -436,6 +445,7 @@ function Frame({
         rail ? "rail" : "",
       ].join(" ")}
       data-night={is}
+      ref={box}
     >
       {phone ? null : <Sidebar path={path} />}
       <main class="main">

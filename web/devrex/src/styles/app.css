@@ -3740,7 +3740,6 @@ ins .w {
   opacity: 1;
 }
 
-
 .slpb {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;

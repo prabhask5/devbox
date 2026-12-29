@@ -2,7 +2,7 @@
 // is done in it stays done. Together they show every page, state, message and movement there is:
 // whoever adds one adds it to the story it belongs to (tests/e2e/journeys.spec.ts says what no
 // journey shows). A journey has four to eight parts, and each sentence has to fit into two lines of
-// the bar. After a change, its length is measured again (tests/e2e/lengths.mjs).
+// the bar. After a change, its length is measured again (tests/e2e/lengths.ts).
 import { plays } from "../opening.ts";
 import type { PowerNote } from "../types.ts";
 import { keepAsApp, newVersion } from "../ui/notices.ts";

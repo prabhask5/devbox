@@ -283,6 +283,7 @@ test("the keyboard goes anywhere, at once", async ({ page }) => {
 test("the passcode is changed with the one there is, and opens it; wrong ones wait", async ({
   page,
 }) => {
+  test.slow(); // each key is pressed as a finger does
   const said = quiet(page);
   await signedIn(page);
   await page.goto(`${DEV}/settings/passcode`);
@@ -312,6 +313,7 @@ test("the passcode is changed with the one there is, and opens it; wrong ones wa
 test("after five wrong passcodes none is looked at for half a minute, also in a new page", async ({
   page,
 }) => {
+  test.slow();
   await devrex(page.request, false);
   // Somebody has been here: there is a passcode, and nobody is in.
   await page.goto(DEV);

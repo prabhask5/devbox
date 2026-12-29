@@ -22,9 +22,15 @@ export function Front({ api, beside }: { api: string; beside: boolean }): JSX.El
     void backend.open();
     if (beside) return;
     // Once somebody is in, and had a look.
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const isIn = (): boolean =>
+      backend.store.state.line === "live" && backend.store.state.gate === undefined;
     return backend.store.on(() => {
-      if (backend.store.state.line === "live" && backend.store.state.gate === undefined)
-        setTimeout(offerHome, 8000);
+      if (isIn())
+        id ??= setTimeout(() => {
+          if (isIn()) offerHome();
+          else id = undefined;
+        }, 8000);
     });
   }, [backend]);
   useEffect(() => {

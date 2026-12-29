@@ -52,7 +52,7 @@ const rest = (ms: number): Promise<void> => new Promise((done) => setTimeout(don
 export class Player {
   playing: Playing | undefined;
   parts: Part[] = [];
-  /** What could not be done, how long each step took, and each jump: the tests and lengths.mjs look
+  /** What could not be done, how long each step took, and each jump: the tests and lengths.ts look
    * here. */
   readonly missed: string[] = [];
   readonly took: Record<string, number[]> = {};

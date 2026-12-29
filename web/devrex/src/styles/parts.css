@@ -461,6 +461,9 @@ html[data-keys] .fade {
   bottom: 24px;
   display: grid;
   justify-items: center;
+}
+.app.over > .slips,
+.slips {
   pointer-events: none;
 }
 .app:not(.ph) .slips {
@@ -478,6 +481,11 @@ html:has(.app.detail .comp) .ph .slips {
 }
 html:has(.app.detail :is(.vp.dv, .rdc)) .ph .slips {
   bottom: calc(var(--foot) + 70px);
+}
+/* never over the keys of a passcode */
+html:has(.app .keypad) .app.ph .slips {
+  top: calc(var(--top) + 8px);
+  bottom: auto;
 }
 html[data-keys] .ph .slips {
   bottom: 10px;
@@ -1786,6 +1794,16 @@ html[data-keys] .ph .slips {
 }
 .app[data-night="0"] .dots9 i.on {
   background: var(--acc);
+}
+.app[data-night="0"] .sheet .keys9 button:not(.bare, .held, :active) {
+  background: linear-gradient(#ffffff, #eef0f9);
+  color: var(--ink);
+  box-shadow:
+    inset 0 0 0 1px rgb(27 33 64 / 0.07),
+    0 3px 0 #d5d9ea;
+}
+.app[data-night="0"] .sheet .refusal {
+  color: #b3392c;
 }
 .app[data-night="0"] .full .dots9 i.on {
   background: #8fe8cf;

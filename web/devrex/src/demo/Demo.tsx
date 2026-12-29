@@ -22,7 +22,7 @@ import type { Push } from "./world.ts";
 
 declare global {
   interface Window {
-    /** The player, and how fast it goes: for the tests, and for lengths.mjs. */
+    /** The player, and how fast it goes: for the tests, and for lengths.ts. */
     journeys?: Player;
     journeysPace?: (to: number) => void;
   }
