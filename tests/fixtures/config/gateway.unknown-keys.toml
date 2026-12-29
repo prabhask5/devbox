@@ -4,8 +4,5 @@ flavour = "mint"
 [vm]
 address = "10.77.0.10"
 speed = 3
-[ssh]
-listen = ""
-# A table and a key this gateway does not know: the file still loads.
 [ntfy]
 wake = "rex"

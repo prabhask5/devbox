@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
 import { AGENT, gib, plural, span, wholeGib } from "../text.ts";
 import type { AgentKind, Settings as All, When } from "../types.ts";
-import { Avatar, Dot, ICON } from "../ui/icons.tsx";
+import { Avatar, ICON } from "../ui/icons.tsx";
 import { Choice, Head, Page, ShapeHead, Switch } from "../ui/kit.tsx";
 import { ListShape } from "./history.tsx";
 import { useAsk } from "./sheets.tsx";
@@ -12,7 +12,6 @@ const SECTIONS = [
   { id: "notifications", name: "Notifications", icon: ICON.clock },
   { id: "agents", name: "Agents", icon: ICON.sessions },
   { id: "connections", name: "Connections", icon: ICON.plug },
-  { id: "mac", name: "Your Mac", icon: ICON.mac },
   { id: "repositories", name: "Repositories", icon: ICON.branch },
   { id: "devices", name: "Devices", icon: ICON.key },
   { id: "devbox", name: "devbox", icon: ICON.bolt },
@@ -120,8 +119,6 @@ function brief(id: Id, all: All): string {
       return `${String(inn)} of ${String(all.agents.length)} signed in`;
     case "connections":
       return String(all.connections.length);
-    case "mac":
-      return all.mac === undefined ? "None" : all.mac.connected ? "Connected" : "Away";
     case "repositories":
       return `${String(all.repos.length)}${all.repos.some((r) => r.kept === true) ? "" : ", all current"}`;
     case "devices":
@@ -414,82 +411,6 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
           </div>
         </>
       );
-    case "mac":
-      return (
-        <>
-          {all.mac === undefined ? null : (
-            <Card title="Your Mac">
-              <Row
-                title={all.mac.name}
-                icon={ICON.mac}
-                about={
-                  <>
-                    <Dot state={all.mac.connected ? "run" : "idle"} />{" "}
-                    {all.mac.connected
-                      ? `Connected, ${all.mac.about}`
-                      : "Away. It connects by itself"}
-                  </>
-                }
-              >
-                <Btn
-                  press={() => {
-                    const { mac: _, ...rest } = all;
-                    void backend.act({ do: "set", key: "mac.remove", value: true });
-                    store.set({ settings: rest });
-                    toast("Your Mac was disconnected", { tick: true });
-                  }}
-                >
-                  Disconnect
-                </Btn>
-              </Row>
-              <Row
-                title="Agents may use it"
-                about="They build and try iPhone apps in the Simulator, in a copy of the repo"
-              >
-                <Switch
-                  label="Agents may use it"
-                  on={all.mac.agents}
-                  set={(agents) => {
-                    if (all.mac === undefined) return;
-                    set(
-                      "mac.agents",
-                      agents,
-                      { mac: { ...all.mac, agents } },
-                      `Saved. Agents may ${agents ? "" : "not "}use your Mac`,
-                    );
-                  }}
-                />
-              </Row>
-            </Card>
-          )}
-          {all.computers.length === 0 ? null : (
-            <Card title="Computers that can ssh devbox">
-              {all.computers.map((c) => (
-                <Row
-                  key={c.id}
-                  title={c.name}
-                  icon={ICON.key}
-                  about={c.seen === 0 ? "Not used yet" : `Used ${span(now - c.seen)} ago`}
-                >
-                  <Btn
-                    press={() => {
-                      set(
-                        "computer.remove",
-                        c.id,
-                        { computers: all.computers.filter((x) => x.id !== c.id) },
-                        `${c.name} was removed`,
-                      );
-                    }}
-                  >
-                    Remove
-                  </Btn>
-                </Row>
-              ))}
-            </Card>
-          )}
-          <Connect />
-        </>
-      );
     case "repositories":
       return <Repos all={all} />;
     case "devices":
@@ -716,62 +637,6 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
         </button>
       </div>
     </>
-  );
-}
-
-/** One line that lets a new computer in, once, for ten minutes. */
-function Connect(): JSX.Element {
-  const { backend, toast } = useUi();
-  const [line, know] = useState<string>();
-  useEffect(() => {
-    let on = true;
-    const ask = (): void => {
-      backend.act({ do: "set", key: "connect", value: true }).then(
-        ({ id }) => {
-          if (on) know(id);
-        },
-        () => {
-          if (on) know("");
-        },
-      );
-    };
-    ask();
-    const id = setInterval(ask, 9 * 60_000);
-    return () => {
-      on = false;
-      clearInterval(id);
-    };
-  }, []);
-  return (
-    <Card title="Connect a computer">
-      <div class="srow" style={{ padding: "14px 16px" }}>
-        <div>
-          <b>Paste this in its terminal</b>
-          <small>
-            It lets <code>ssh devbox</code> in and, on a Mac, connects it for agents. Works once,
-            for 10 minutes.
-          </small>
-          <button
-            type="button"
-            class="cp plain"
-            aria-label="Copy the line"
-            onClick={() => {
-              if (line === undefined || line === "") return;
-              navigator.clipboard.writeText(line).then(
-                () => {
-                  toast("Copied", { tick: true });
-                },
-                () => {
-                  toast("This browser does not let a page copy");
-                },
-              );
-            }}
-          >
-            {line === "" ? "devbox did not answer" : (line ?? "…")}
-          </button>
-        </div>
-      </div>
-    </Card>
   );
 }
 

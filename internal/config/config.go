@@ -27,7 +27,6 @@ type Gateway struct {
 	User     string  `json:"user"`     // the VM user, whom SSH logs in as
 	VM       VM      `json:"vm"`
 	HTTP     HTTP    `json:"http"`
-	SSH      SSH     `json:"ssh"`
 	Sleep    Sleep   `json:"sleep"`
 	Wake     Wake    `json:"wake"`
 	Monitor  Monitor `json:"monitor"`
@@ -53,13 +52,7 @@ type VM struct {
 // HTTP is the gateway's HTTP listener, which Traefik reaches and the internet does not.
 type HTTP struct {
 	Listen string  `json:"listen"`
-	Host   *string `json:"host,omitempty"` // the editor's public host name, shown in an SSH terminal during a wake
-}
-
-// SSH is the gateway's SSH listener, which faces the internet.
-type SSH struct {
-	Listen      string `json:"listen"`       // "" turns SSH off
-	WakeTimeout string `json:"wake_timeout"` // how long a connection waits for a wake
+	Host   *string `json:"host,omitempty"` // the editor's public host name, of its page
 }
 
 // SleepMode is how the VM is put to sleep.

@@ -263,7 +263,7 @@ func TestBinary(t *testing.T) {
 	}
 	dir := t.TempDir()
 	cmd := exec.Command(bin, "--config-dir", filepath.Join(dir, "etc"), "--state-dir", filepath.Join(dir, "state"),
-		"--incus-socket", filepath.Join(dir, "incus.sock"), "--listen", "127.0.0.1:0", "--ssh-listen", "off")
+		"--incus-socket", filepath.Join(dir, "incus.sock"), "--listen", "127.0.0.1:0")
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)

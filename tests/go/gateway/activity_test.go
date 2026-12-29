@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
@@ -139,7 +137,7 @@ func TestTheFloorAfterAWakeIsSaidWhenItIsWhatHoldsTheSleep(t *testing.T) {
 	}
 }
 
-// The editor's page wakes as `ssh devbox` does, by a button as that does by Enter. Chrome marks a
+// The editor's page wakes by a button. Chrome marks a
 // load its user began (Sec-Fetch-User: ?1); WebKit, every browser on iOS, never does. No page load
 // wakes the VM, with ?1, without it or without any fetch metadata: the page shows the button, and
 // the button wakes.
@@ -280,24 +278,6 @@ func TestTheFixtureOfASleepRequestIsReadAsTheCLIWritesIt(t *testing.T) {
 	}
 }
 
-func TestRefusedSSHConnectionsAreNeverActivity(t *testing.T) {
-	h := start(t, withFakeClock())
-	h.awake()
-	h.clock.Advance(10 * time.Minute)
-	stranger, _ := newKey(t)
-	for range 100 {
-		// Once: the harness's h.ssh retries a refusal for two seconds.
-		if client, err := ssh.Dial("tcp", h.sshAddr, h.clientConfig("dev", stranger)); err == nil {
-			_ = client.Close()
-			t.Fatal("a key nobody paired logged in")
-		}
-	}
-	settled()
-	if got := h.gatewayIdle(); got != 10*60000 {
-		t.Errorf("refused connections restarted the countdown: idle %d ms", got)
-	}
-}
-
 func TestTheSafetyNetTellsThePhoneOnceADayWhenNobodyIsThere(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.takesPushes()
@@ -330,19 +310,6 @@ func TestTheSafetyNetTellsThePhoneOnceADayWhenNobodyIsThere(t *testing.T) {
 	h.advance(time.Hour)
 	h.checked(r)
 	eventually(t, "the next day's push", func() bool { return len(safety()) == 2 })
-}
-
-func TestAWakeOverSSHSaysWhoseConnectionWokeIt(t *testing.T) {
-	h := start(t, stoppedVM(true))
-	client := h.mustSSH(h.pair())
-	defer client.Close()
-	wakeByKey(t, client)
-	if wake := h.wakeDone(); wake.Cause != "an SSH login (laptop)" || wake.Reason != "ssh" {
-		t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
-	}
-	if !hasDecision(h.decisions(), gateway.DecisionWake, "waking: an SSH login (laptop)") {
-		t.Errorf("decisions: %+v", h.decisions())
-	}
 }
 
 func TestDevboxSleepInTheVMReachesTheGatewayThroughBusy(t *testing.T) {
@@ -508,72 +475,6 @@ func TestTheVMIsToldWhenItSleeps(t *testing.T) {
 	idle := h.status().Idle
 	if idle == nil || idle.SleepsAt == nil {
 		t.Fatalf("the gateway does not know when it sleeps: %+v", idle)
-	}
-}
-
-// An editor's remote on a computer retries all day while the devbox sleeps. Were each held reconnect an
-// entry of its own, hundreds in a day would push the sleeps and wakes out of the history
-// `status --why` shows: one device's reconnects are one entry a sleep, which counts them and says
-// from when to when.
-func TestHeldReconnectsAreOneEntryASleepAndPushNoSleepOutOfTheHistory(t *testing.T) {
-	h := start(t, stoppedVM(true))
-	signer := h.pair()
-	count := func() (entries, total int) {
-		for _, d := range h.decisions() {
-			if d.Kind == gateway.DecisionHeld {
-				entries++
-				total += max(d.Count, 1)
-			}
-		}
-		return entries, total
-	}
-	// Each stays connected until the gateway has counted it: one that hangs up before its request
-	// was looked at was never held. The gateway serves 32 at a time, so a batch and the one before
-	// it, which is still hanging up, fit together.
-	held := func(n int) {
-		for batch := 0; batch < n; batch += 16 {
-			size := min(16, n-batch)
-			_, before := count()
-			clients := make(chan *ssh.Client, size)
-			for range size {
-				go func() {
-					client := h.mustSSH(signer)
-					if session, err := client.NewSession(); err == nil {
-						_ = session.Start("rex __internal dial-stdio")
-					}
-					clients <- client
-				}()
-			}
-			eventually(t, "the batch to be held", func() bool { _, total := count(); return total == before+size })
-			for range size {
-				_ = (<-clients).Close()
-			}
-		}
-	}
-	held(600)
-	eventually(t, "600 held reconnects", func() bool { _, total := count(); return total == 600 })
-	if entries, _ := count(); entries != 1 {
-		t.Fatalf("%d entries for one device in one sleep: %v", entries, h.decisions())
-	}
-	// A wake and a sleep, then the same device again: an entry of the new sleep.
-	<-h.gw.RequestWake("test", "a test")
-	h.wakeDone()
-	<-h.gw.Sleep("test", false)
-	held(3)
-	eventually(t, "the next sleep's entry", func() bool { entries, _ := count(); return entries == 2 })
-	slept := 0
-	for _, d := range h.decisions() {
-		if d.Kind == gateway.DecisionSlept {
-			slept++
-		}
-	}
-	if slept == 0 {
-		t.Errorf("the sleep is gone from the history: %v", h.decisions())
-	}
-	for _, d := range h.decisions() {
-		if d.Kind == gateway.DecisionHeld && d.Count == 600 && d.Until < d.At {
-			t.Errorf("the entry says no end: %+v", d)
-		}
 	}
 }
 

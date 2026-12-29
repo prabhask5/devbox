@@ -16,7 +16,7 @@ use crate::system::System;
 const BUNDLE: &str = "/var/lib/devbox-install";
 
 /// The files of the bundle that are the same for every VM: path in the bundle and content.
-const FILES: [(&str, &str); 16] = [
+const FILES: [(&str, &str); 15] = [
     ("install.sh", include_str!("../../vm/install.sh")),
     ("agents.sh", AGENTS_SCRIPT),
     ("packages.txt", include_str!("../../vm/packages.txt")),
@@ -33,7 +33,6 @@ const FILES: [(&str, &str); 16] = [
     ),
     ("root/devbox-root", include_str!("../../vm/root/devbox-root")),
     ("mac/mac", include_str!("../../vm/mac/mac")),
-    ("mac/bridge", include_str!("../../vm/mac/bridge")),
     ("code-server/settings.json", include_str!("../../vm/code-server/settings.json")),
     ("cloud-init.yaml.tmpl", CLOUD_INIT),
 ];
@@ -42,7 +41,7 @@ const FILES: [(&str, &str); 16] = [
 /// when only agents are missing.
 pub(crate) const AGENTS_SCRIPT: &str = include_str!("../../vm/agents.sh");
 
-/// The first-boot configuration of a new VM, with `{{user}}` and `{{ssh_keys}}` to fill in.
+/// The first-boot configuration of a new VM, with `{{user}}` to fill in.
 pub(crate) const CLOUD_INIT: &str = include_str!("../../vm/cloud-init.yaml.tmpl");
 
 /// Which build of `devbox` goes into the VM.
@@ -1107,18 +1106,4 @@ pub(crate) fn with_host_key(system: &dyn System, paths: &Paths, content: &[u8]) 
     // The keys of a section are in alphabetical order: this one goes before ssh_port.
     text.replacen("\nssh_port = ", &format!("\nssh_host_key = {key:?}\nssh_port = "), 1)
         .into_bytes()
-}
-
-/// Lets the user's own keys in through the gateway's SSH server, and remembers that it did.
-pub(crate) fn seed(system: &dyn System, paths: &Paths, lines: &[String]) -> Result<(), SetupError> {
-    let mut text = read(system, &paths.authorized_keys()).unwrap_or_default();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    for line in lines {
-        text.push_str(line);
-        text.push('\n');
-    }
-    super::ssh::write_authorized_keys(system, paths, &text)?;
-    remember(system, paths, |record| record["ssh"]["seeded"] = json!(true))
 }

@@ -1,4 +1,4 @@
-// Package gateway is the front door of a devbox: it proxies the editor to the VM, wakes the VM when someone arrives, puts it to sleep when idle, proxies SSH, and
+// Package gateway is the front door of a devbox: it proxies the editor to the VM, wakes the VM when someone arrives, puts it to sleep when idle, and
 // reports health.
 package gateway
 
@@ -45,10 +45,7 @@ type Timings struct {
 	Warn          time.Duration // an idle sleep is said this long before, on every terminal and the page; 0: never
 	// the VM up this long has not had its maintenance, which runs only before a sleep
 	MaintainMaxWait time.Duration
-	SSHPending      int           // SSH connections that may be in the middle of logging in at once
-	SSHHandshake    time.Duration // for a new SSH connection to finish its key exchange
-	SSHAuthIdle     time.Duration // between its attempts to log in, once that is done
-	API             api.Timings   // DevRex's own
+	API             api.Timings // DevRex's own
 }
 
 // DefaultTimings are the production values.
@@ -76,9 +73,6 @@ func DefaultTimings() Timings {
 		Warn:            60 * time.Second,
 		SaveWatch:       5 * time.Second,
 		MaintainMaxWait: 7 * 24 * time.Hour,
-		SSHPending:      128,
-		SSHHandshake:    10 * time.Second,
-		SSHAuthIdle:     20 * time.Second,
 		API:             api.DefaultTimings(),
 	}
 }
@@ -91,7 +85,6 @@ type Options struct {
 	Version     string // commit the binary was built from
 
 	HTTP net.Listener // serves the proxy and /__devbox/*
-	SSH  net.Listener // serves the SSH proxy; nil turns it off
 
 	FS      sys.FS
 	Disks   sys.Disks // the host's file systems, for the storage pool; nil is the real host
@@ -105,9 +98,6 @@ type Options struct {
 	Devrexd string
 	// Web is how DevRex reaches the internet: push services. Nil is directly.
 	Web http.RoundTripper
-	// Resolve looks a host name up, for the house's own address (sshtrust.go); nil is the
-	// system's resolver.
-	Resolve func(ctx context.Context, host string) ([]string, error)
 }
 
 // Gateway is one running gateway.
@@ -118,7 +108,7 @@ type Gateway struct {
 	fs    sys.FS
 	disks sys.Disks
 	log   *slog.Logger
-	sshd  atomic.Pointer[sshServer] // set by Run; nil when its keys could not be read or made
+	link  atomic.Pointer[vmLink] // set by Run; nil when its key could not be read or made
 
 	// Read on every request without locking.
 	loaded       atomic.Pointer[loaded]
@@ -155,7 +145,7 @@ type Gateway struct {
 	operations sync.WaitGroup // wakes and stops in progress
 
 	connMu sync.Mutex
-	conns  map[*trackedConn]struct{} // hijacked and SSH connections, closed when the VM stops
+	conns  map[*trackedConn]struct{} // hijacked connections, closed when the VM stops
 	// Proxied requests still being answered, ended when the VM stops: a stopped VM says nothing
 	// more, and an open event stream would otherwise wait for it in silence.
 	flights    map[uint64]context.CancelFunc
@@ -173,7 +163,6 @@ type Gateway struct {
 	stopDone  chan struct{} // closed when the stop in progress ends
 	// closed when the maintenance before a sleep ends; set while it runs
 	maintainDone chan struct{}
-	rexHold      chan struct{}   // closed when the wake running now has Rex up: what held channels wait for
 	vmBusy       busyWatch       // what `devbox busy` says
 	sleptWith    []string        // what the VM said last of itself that stays true while it sleeps
 	maintenance  *maintenanceRun // the last one before a sleep
@@ -267,16 +256,12 @@ func New(opt Options) *Gateway {
 // the VM is left exactly as it is (a wake or stop already under way is not interrupted).
 func (g *Gateway) Run(ctx context.Context) error {
 	var background sync.WaitGroup
-	if sshd, err := newSSHServer(g); err != nil {
-		g.log.Error("the SSH server is off: its keys cannot be read or made", "error", err)
+	if link, err := newVMLink(g); err != nil {
+		g.log.Error("the devbox cannot be reached: the gateway's SSH key cannot be read or made", "error", err)
 	} else {
-		g.sshd.Store(sshd)
-		sshd.refreshTrust(ctx)
+		g.link.Store(link)
 	}
 	loops := []func(context.Context){g.pollLoop, g.configLoop, g.minuteLoop, g.heedLoop, g.apiLoop}
-	if g.opt.SSH != nil {
-		loops = append(loops, g.sshLoop)
-	}
 	loopCtx, stopLoops := context.WithCancel(ctx)
 	for _, loop := range loops {
 		background.Add(1)
@@ -363,10 +348,6 @@ func (g *Gateway) configLoop(ctx context.Context) {
 			g.reload()
 			g.readDev()
 			g.readSleepRequest()
-			if sshd := g.sshd.Load(); sshd != nil {
-				sshd.reloadKeys()
-				sshd.refreshTrust(ctx)
-			}
 		}
 	}
 }

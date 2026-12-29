@@ -4,20 +4,18 @@ Taken down:
   removed /etc/systemd/system/devbox-update.service
   removed /etc/systemd/system/devbox-update.timer
   removed /etc/dokploy/traefik/dynamic/devbox.yml: the route to the gateway
-  left to you: stop allowing tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
+  left to you: stop allowing tcp 172.18.0.1:8080 from 172.18.0.0/16
   took the gateway's SSH key out of devbox
   removed /etc/devbox/devbox.toml
   removed /etc/devbox/gateway.toml
   removed /etc/devbox/dev.json
-  removed /etc/devbox/ssh-host.json
   removed the user devbox-gateway
 Kept:
   the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
-  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, your passkeys, and what DevRex keeps
-  /etc/devbox/authorized_keys: the keys that are let in over SSH
+  /var/lib/devbox/gateway: the gateway's key for the devbox, your passkeys, and what DevRex keeps
   /var/lib/devbox/changes.jsonl: every change devbox made here, which `devbox log` shows
 
-What changed in this run (11 changes):
+What changed in this run (10 changes):
   This server
     - the gateway and the daily update: running → stopped; because you took
       devbox down; undo: `devbox up`
@@ -36,8 +34,6 @@ What changed in this run (11 changes):
     - /etc/devbox/gateway.toml: there → gone; because you took devbox down;
       undo: `devbox up`
     - /etc/devbox/dev.json: there → gone; because you took devbox down;
-      undo: `devbox up`
-    - /etc/devbox/ssh-host.json: there → gone; because you took devbox down;
       undo: `devbox up`
     - the user devbox-gateway: there → gone; because you took devbox down;
       undo: `devbox up`

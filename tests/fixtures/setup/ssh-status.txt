@@ -1,6 +1,0 @@
-SSH — devbox.example.com
-
-  Host key     SHA256:FAKEGATEWAYHOSTKEY (what ssh is asked to trust the first time)
-  Devbox       lets the gateway's key in
-               its host key is recorded for the gateway
-  Keys         1 (`devbox ssh keys`)

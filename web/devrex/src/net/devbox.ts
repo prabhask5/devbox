@@ -31,7 +31,7 @@ const PATH: Partial<Record<Part, string>> = {
 
 /** What the settings are put together from: each asked for by itself, so that one that can't be
  * reached leaves the others. */
-const SETTINGS = ["settings", "agents", "connections", "computers", "devices", "repos"] as const;
+const SETTINGS = ["settings", "agents", "connections", "devices", "repos"] as const;
 
 /** Whether an event makes a path old. */
 function old(e: Event, path: string): boolean {
@@ -250,15 +250,12 @@ export class Devbox implements Backend {
     if (own === undefined) return undefined;
     const agents = read("agents") as Settings["agents"] | undefined;
     const connections = read("connections") as Settings["connections"] | undefined;
-    const computers = read("computers") as Pick<Settings, "computers" | "mac"> | undefined;
     const devices = read("devices") as Settings["devices"] | undefined;
     const repos = read("repos") as Pick<Settings, "repos" | "docsRepo"> | undefined;
     return {
       ...own,
       agents: agents ?? [],
       connections: connections ?? [],
-      computers: computers?.computers ?? [],
-      ...(computers?.mac === undefined ? {} : { mac: computers.mac }),
       devices: devices ?? [],
       repos: repos?.repos ?? [],
       docsRepo: repos?.docsRepo ?? null,
@@ -366,7 +363,6 @@ export class Devbox implements Backend {
       case "repo":
       case "agent":
       case "connection":
-      case "computer":
         if (this.wanted.has("settings"))
           for (const p of SETTINGS) if (p === "settings" || p.startsWith(e.k)) void this.fetch(p);
         break;
@@ -778,18 +774,6 @@ export class Devbox implements Backend {
         else if (name === "signin") return open(await http.call("POST", `connections/${id}/in`));
         else return open(await http.call("POST", "connections", { address: value }));
         return {};
-      case "mac":
-        await http.call(
-          "PATCH",
-          "computers",
-          name === "remove" ? { mac: null } : { agents: value },
-        );
-        return {};
-      case "computer":
-        await http.call("DELETE", `computers/${encodeURIComponent(id)}`);
-        return {};
-      case "connect":
-        return { id: ((await http.call("POST", "computers")) as { line: string }).line };
       case "device":
         if (name === "remove") await http.call("DELETE", `devices/${id}`);
         else return open(await http.call("POST", "devices"));

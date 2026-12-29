@@ -207,8 +207,6 @@ export interface Settings {
   /** What new sessions start with. */
   start: { agent: AgentKind | "last"; model: string; effort: string };
   connections: { id: string; name: string; state: "in" | "out"; builtIn?: string }[];
-  mac?: { name: string; connected: boolean; about: string; agents: boolean };
-  computers: { id: string; name: string; seen: number }[];
   devices: { id: string; name: string; how: string; here: boolean; seen: number }[];
   pin: boolean;
   repos: { name: string; state: string; kept?: boolean }[];

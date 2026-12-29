@@ -5275,16 +5275,6 @@ ins .w {
   font: 12.5px var(--fm);
   color: var(--qt);
 }
-.srow .cp {
-  display: block;
-  margin-top: 5px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: var(--term);
-  color: #dbe3f5;
-  font: 12px/1.5 var(--fm);
-  overflow-wrap: anywhere;
-}
 .sec.first {
   margin-top: 0;
 }

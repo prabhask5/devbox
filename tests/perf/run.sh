@@ -10,7 +10,6 @@ out=$PWD/target/budgets; mkdir -p "$out"; rm -f "$out/measured.toml"
   go build -trimpath -ldflags "-s -w" -o "$out/devbox-gateway" ./cmd/devbox-gateway
   cargo build --release --locked -p devbox-cli
   go run ./tests/perf/gateway -gateway "$out/devbox-gateway" -out "$out/measured.toml"
-  go run ./tests/perf/ssh -out "$out/measured.toml"
   for what in sync context cli; do
     go run "./tests/perf/$what" -devbox target/release/devbox -out "$out/measured.toml"
   done

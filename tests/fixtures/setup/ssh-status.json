@@ -1,9 +1,0 @@
-{
-  "v": 1,
-  "host": "devbox.example.com",
-  "hostKey": "SHA256:FAKEGATEWAYHOSTKEY",
-  "vmAcceptsGateway": true,
-  "vmHostKeyRecorded": true,
-  "paired": 1,
-  "user": "dev"
-}

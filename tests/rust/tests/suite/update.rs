@@ -415,6 +415,16 @@ fn the_command_asks_first_and_says_how_it_went() {
 /// up: `devbox up --yes --keep-asleep`, with nobody there. Nothing is asked; the VM is neither
 /// set aside nor changed; nothing of the host's is removed, and the files hold the keys v1.0.0
 /// wrote and no other, so that the release before can be put back.
+/// A config's lines, without the release's path in the VM and what only an SSH server read.
+fn lines_but_ssh(text: &str) -> Vec<String> {
+    let without =
+        ["devbox = ", "ssh = ", "ssh_listen = ", "[ssh]", "wake_timeout = ", "listen = \":2222\""];
+    text.lines()
+        .filter(|line| !line.is_empty() && !without.iter().any(|key| line.starts_with(key)))
+        .map(str::to_owned)
+        .collect()
+}
+
 #[test]
 fn the_unattended_up_after_an_update_leaves_a_v1_0_0_host_as_that_release_reads_it() {
     let up = |system: &FakeSystem| {
@@ -460,9 +470,8 @@ fn the_unattended_up_after_an_update_leaves_a_v1_0_0_host_as_that_release_reads_
     let after = system.files();
     for (path, was) in &files {
         let Some(now) = after.get(path) else { panic!("{path} is gone") };
-        // What `up` writes once, and what moi reads.
+        // What `up` writes once, and what that release reads when it is put back.
         let kept = path.starts_with("/var/lib/devbox/gateway/")
-            || path.starts_with("/etc/moi/")
             || [
                 "/etc/devbox/authorized_keys",
                 "/etc/devbox/ssh-host.json",
@@ -475,10 +484,18 @@ fn the_unattended_up_after_an_update_leaves_a_v1_0_0_host_as_that_release_reads_
             assert_eq!(now, was, "{path}");
         }
     }
-    // The configs: the lines v1.0.0 wrote, and no other; only the release's path in the VM moved.
-    let lines = |text: &str| -> Vec<String> {
-        text.lines().filter(|line| !line.starts_with("devbox = ")).map(str::to_owned).collect()
-    };
+    // The port v1.0.0 let computers in on is closed, and moi's rules are otherwise as they were.
+    let rules = "/etc/moi/firewall/rules4.txt";
+    let without: String = files[rules]
+        .1
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("--dport 2222"))
+        .collect();
+    assert_ne!(without, files[rules].1);
+    assert_eq!(after[rules].1, without);
+    // The configs: the lines v1.0.0 wrote but those of its SSH server, and no other; only the
+    // release's path in the VM moved.
+    let lines = lines_but_ssh;
     for config in ["/etc/devbox/devbox.toml", "/etc/devbox/gateway.toml"] {
         assert_eq!(lines(&after[config].1), lines(&files[config].1), "{config}");
     }
@@ -496,9 +513,11 @@ fn the_unattended_up_after_an_update_leaves_a_v1_0_0_host_as_that_release_reads_
     let code = devbox_cli::run_on(&system, ["devbox", "down", "--yes"], &mut out, &mut err);
     assert_eq!((code, String::from_utf8(err).unwrap().as_str()), (ExitCode::SUCCESS, ""));
     let left = system.files();
+    // What only its SSH server read goes with the rest.
+    let ssh = |path: &str| path.contains("/ssh/") && !path.contains("upstream_ed25519_key");
     for (path, was) in files.iter().filter(|(path, _)| path.starts_with("/var/lib/devbox/gateway/"))
     {
-        assert_eq!(left.get(path), Some(was), "{path}");
+        assert_eq!(left.get(path), (!ssh(path)).then_some(was), "{path}");
     }
     for gone in [
         "/etc/devbox/devbox.toml",
@@ -615,25 +634,31 @@ fn what_devbox_1_used_stays_for_one_release_and_then_goes() {
         "/etc/devbox/ntfy.toml",
         "/etc/devbox/host_authorized_keys",
         "/var/lib/devbox/gateway/ssh/host_shell_ed25519_key",
+        "/etc/devbox/authorized_keys",
+        "/etc/devbox/ssh-host.json",
+        "/etc/devbox/ssh-unban.json",
+        "/var/lib/devbox/gateway/ssh/host_ed25519_key",
+        "/var/lib/devbox/gateway/ssh/keys-used.json",
     ];
+    // devbox 2 let computers in over SSH.
+    for file in &was[4..] {
+        system.put(file, "FAKE\n");
+    }
 
-    release(&system, "v2.0.0");
+    release(&system, "v3.0.0");
     let out = up(&system);
-    assert!(
-        out.contains("Devbox 1\n    its wake password, pushes and pairing are not used any more"),
-        "{out}"
-    );
+    assert!(out.contains("Earlier devbox\n    some of its files are not used any more"), "{out}");
     for file in was {
-        assert!(system.text(file).is_some(), "{file} is gone, and devbox 1 needs it");
+        assert!(system.text(file).is_some(), "{file} is gone, and the earlier devbox needs it");
     }
     assert!(system.text("/etc/devbox/devbox.toml").unwrap().ends_with(shell));
     assert!(!system.text("/etc/devbox/gateway.toml").unwrap().contains("host_shell"));
     assert_eq!(system.text("/home/dev/.ssh/authorized_keys").unwrap(), format!("{block}{mine}"));
     assert!(system.text("/etc/devbox/dev.json").unwrap().contains("\"host\":\"dev.example.com\""));
 
-    release(&system, "v2.1.0");
+    release(&system, "v3.1.0");
     let out = up(&system);
-    assert!(out.contains("- delete what devbox 1 used and nothing reads now: "), "{out}");
+    assert!(out.contains("- delete what the earlier devbox used and nothing reads now: "), "{out}");
     for file in was {
         assert!(system.text(file).is_none(), "{file} is there");
     }
@@ -641,7 +666,7 @@ fn what_devbox_1_used_stays_for_one_release_and_then_goes() {
     assert_eq!(system.text("/home/dev/.ssh/authorized_keys").unwrap(), mine);
     // Nothing of it is said again.
     let out = up(&system);
-    assert!(!out.contains("evbox 1"), "{out}");
+    assert!(!out.contains("arlier devbox"), "{out}");
     assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
 }
 

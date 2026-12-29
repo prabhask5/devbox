@@ -3,7 +3,7 @@
 //! waking in the last day.
 //!
 //! The request goes to the gateway as a file it reads every two seconds (`sleep-request.json`,
-//! like `ssh-unban.json`), and the answer comes back in its `/__devbox/status` as `sleepAsked`.
+//! like `passkey.json`), and the answer comes back in its `/__devbox/status` as `sleepAsked`.
 //! The VM is never stopped here: only the gateway stops it, so that its maintenance, its records
 //! and its wake work as for an idle sleep.
 
@@ -168,7 +168,7 @@ fn what_runs(idle: &Value, zone: &crate::zone::Zone) -> (Vec<String>, Vec<String
 pub fn ask(system: &dyn System, paths: &Paths, if_idle: bool, by: &str) -> Result<i64, SetupError> {
     let at = super::now(system).saturating_mul(1000);
     let request = json!({"v": 1, "at": at, "force": !if_idle, "if_idle": if_idle, "by": by});
-    super::ssh::write_for_gateway(system, &paths.etc.join(REQUEST_FILE), &format!("{request}\n"))?;
+    super::write_for_gateway(system, &paths.etc.join(REQUEST_FILE), &format!("{request}\n"))?;
     Ok(at)
 }
 

@@ -6,8 +6,6 @@ gateway_proxy_p99_ms = 2
 gateway_ws_p99_ms = 1
 gateway_idle_rss_mb = 28 # with DevRex in it: its database, its live line and the app
 gateway_idle_cpu_percent = 0.1
-gateway_ssh_keystroke_p99_ms = 1
-gateway_ssh_accept_ms = 5
 wake_overhead_ms = 300
 sync_11_repos_ms = 600
 context_11_repos_ms = 1500
@@ -19,7 +17,3 @@ boot_screen_kb_gzip = 45
 [[budget]]
 name = "gateway_throughput_rps"
 min = 20000
-
-[[budget]]
-name = "gateway_ssh_relay_mbps"
-min = 100

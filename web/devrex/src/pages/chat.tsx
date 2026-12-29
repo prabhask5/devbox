@@ -557,7 +557,7 @@ function ToolRow({
         ) : t.where === undefined ? null : (
           <span class="where">
             {t.where === "github" ? ICON.cloud : ICON.mac}
-            {t.where === "github" ? "GitHub" : "Your Mac"}
+            {t.where === "github" ? "GitHub" : "GitHub’s Mac"}
           </span>
         )}
         {t.doc === undefined ? t.arg : <span class="dl">{t.arg}</span>}

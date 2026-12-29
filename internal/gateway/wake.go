@@ -39,7 +39,6 @@ type wakeRun struct {
 	fellBack    bool               // the restore failed and the VM was booted fresh instead
 	names       []string           // the repositories of its sync, in their order
 	parts       map[string]float64 // how far the fetch of each is
-	sshAfter    int                // ms from the VM's start to its SSH server answering, as the first SSH login saw it; 0 before
 }
 
 func (w *wakeRun) finished(id WakePhaseID) bool {
@@ -59,7 +58,7 @@ var closedChan = func() chan struct{} {
 // for the stop, then starts. One requested during the maintenance before a sleep calls the
 // sleep off and waits for the maintenance, which is never interrupted.
 //
-// cause says for people what began it ("an SSH login (laptop)"): the history, the journal,
+// cause says for people what began it ("You, on Mac"): the history, the journal,
 // `devbox status` and DevRex show it.
 func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
 	g.mu.Lock()
@@ -113,14 +112,12 @@ func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
 	g.update(func() {
 		g.decide(DecisionWake, "waking: "+cause)
 		g.wokeBy = cause
-		g.rexHold = make(chan struct{})
 		g.wake, g.phase = w, PhaseWaking
 		g.transitions++
 		w.eta = estimate(g.history, w.kind)
 	})
 
 	err := g.wakeSteps(ctx, w, note, maintaining)
-	g.releaseHeld() // a wake that failed before Rex lets them go too, to be told so by the VM
 	g.markActivity(ActivityWake, "a wake: "+cause)
 	g.update(func() {
 		w.current = nil
@@ -148,9 +145,6 @@ func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
 			if timing := w.phases[phase]; timing != nil && timing.End != nil && (timing.Skipped == nil || !*timing.Skipped) {
 				record.Phases[phase] = *timing.End - timing.Start
 			}
-		}
-		if w.sshAfter > 0 {
-			record.Phases[StepSSH] = w.sshAfter
 		}
 		g.history = append(g.history, record)
 		if len(g.history) > historyKept {
@@ -268,16 +262,13 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 	}
 	note("The devbox is running")
 
-	// Rex before code-server: what is held over SSH waits for nothing else.
+	// Rex before code-server: DevRex's terminals wait for nothing else.
 	rexErr := phase(StepRex, func() error {
 		if g.waitFor(ctx, g.t.RexTimeout, g.t.Probe, func() bool { return g.rexAnswers(ctx) }) {
 			return nil
 		}
 		return errSkipped
 	})
-	// The channels that programs opened during the wake go now, all together (ARCHITECTURE.md § The
-	// gateway's SSH server): one opens several in a row and retries a slow one, so they must not each wait.
-	g.releaseHeld()
 	if rexErr == nil && w.finished(StepRex) && !g.skipped(w, StepRex) {
 		note("Rex is up")
 	} else {
@@ -358,27 +349,6 @@ func (g *Gateway) setClock(ctx context.Context, note func(string)) {
 	} else {
 		note("The devbox's clock could not be set: " + fmt.Sprint(err))
 		g.log.Warn("wake: the devbox's clock could not be set", "error", err)
-	}
-}
-
-// heldUntil is what a channel without a terminal waits on before it goes to the VM: closed
-// once the wake running now has Rex up (or gave up on it), and at once when there is no wake.
-func (g *Gateway) heldUntil() <-chan struct{} {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.rexHold == nil {
-		return closedChan
-	}
-	return g.rexHold
-}
-
-// releaseHeld lets every held channel go, at one moment.
-func (g *Gateway) releaseHeld() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.rexHold != nil {
-		close(g.rexHold)
-		g.rexHold = nil
 	}
 }
 

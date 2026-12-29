@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::steps::{device_of, is_root};
-use super::{Paths, SetupError, UpOptions, fail, files, read, ssh, word};
+use super::{Paths, SetupError, UpOptions, fail, files, read, word};
 use crate::incus::{Incus, Instance};
 use crate::pool::{self, GIB, Known, Pool};
 use crate::system::System;
@@ -484,7 +484,7 @@ impl Resize {
                         "root_name": root_name, "root": root,
                     },
                 });
-                ssh::write_for_gateway(system, &paths.resize(), &format!("{ask:#}\n"))
+                super::write_for_gateway(system, &paths.resize(), &format!("{ask:#}\n"))
             }
             When::TakenBack => forget(system, paths),
             When::Now => {

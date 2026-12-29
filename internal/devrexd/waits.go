@@ -2,8 +2,6 @@ package devrexd
 
 import (
 	"cmp"
-	"context"
-	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -34,7 +32,6 @@ const (
 // What became of a wait.
 const (
 	waitHere = "here" // on devbox
-	waitOwn  = "own"  // on the user's own Mac, which was connected meanwhile
 	waitSkip = "skip" // not at all
 )
 
@@ -43,7 +40,6 @@ const (
 	sayWait = "Keep waiting"
 	sayHere = "Run it on devbox"
 	saySkip = "Skip it, let CI run it"
-	sayMac  = "I'll connect my Mac"
 )
 
 // waitsFor is what a command tells of itself.
@@ -232,7 +228,7 @@ func (d *Daemon) follow(s *session, key string, w *wait) {
 	}()
 	tick := time.NewTicker(5 * d.o.Quick)
 	defer tick.Stop()
-	for macs := 0; ; macs++ {
+	for {
 		select {
 		case <-d.ctx.Done():
 			return
@@ -273,10 +269,6 @@ func (d *Daemon) follow(s *session, key string, w *wait) {
 		never := w.never
 		d.waits.mu.Unlock()
 		if s.over() || gone {
-			return
-		}
-		if w.On == onMac && macs%20 == 0 && d.hasMac() {
-			_ = d.ends(w, waitOwn, "")
 			return
 		}
 		if ask != nil {
@@ -327,9 +319,6 @@ func (w *wait) question(never string, waited int64) devapi.Question {
 		says = append(says, sayHere)
 	}
 	says = append(says, saySkip)
-	if w.On == onMac {
-		says = append(says, sayMac)
-	}
 	q := devapi.Question{Text: text}
 	for _, one := range says {
 		q.Options = append(q.Options, devapi.Option{Label: one})
@@ -368,16 +357,4 @@ func (s *session) putAway(a *devapi.Ask, idle bool) {
 	} else {
 		s.works()
 	}
-}
-
-// hasMac reports whether the user's own Mac is connected.
-func (d *Daemon) hasMac() bool {
-	ctx, done := context.WithTimeout(d.ctx, time.Second)
-	defer done()
-	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", "127.0.0.1:"+cmp.Or(d.o.Mac, macPort))
-	if err != nil {
-		return false
-	}
-	_ = c.Close()
-	return true
 }

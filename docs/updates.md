@@ -29,9 +29,9 @@ A merge to `main` changes nothing on a server: only a release does, and the time
 
 ### From devbox 1
 
-devbox 2 needs one thing devbox 1 did not have: `dev.<domain>`, with a DNS record like the editor's. Until that name leads to the server, the nightly update leaves a server of devbox 1 as it is, and `devbox status` says what it waits for. Then it installs itself like any update. What to do once: `devbox passkey` on the server, and open its link; `devbox update` at a terminal gives that link itself. On a server that moi runs, `moi devbox update` does all of it: moi gives `dev.<domain>` its address first.
+devbox needs one thing devbox 1 did not have: `dev.<domain>`, with a DNS record like the editor's. Until that name leads to the server, the nightly update leaves a server of devbox 1 as it is, and `devbox status` says what it waits for. Then it installs itself like any update. What to do once: `devbox passkey` on the server, and open its link; `devbox update` at a terminal gives that link itself. On a server that moi runs, `moi devbox update` does all of it: moi gives `dev.<domain>` its address first.
 
-Gone with devbox 1: the Rex iPhone app's connection and `devbox pair`, ntfy, the wake password, the server's own shell through the gateway, and Claude's Remote Control set by devbox. DevRex does what they did. The files they used stay for one release, so that going back works, and are removed by the next update. The devbox's VM, everything in it, and the computers that may `ssh devbox` stay as they are.
+Gone with devbox 1: the Rex iPhone app's connection and `devbox pair`, ntfy, the wake password, the server's own shell through the gateway, and Claude's Remote Control set by devbox. DevRex does what they did. The files they used stay for one release, so that going back works, and are removed by the next update. The devbox's VM and everything in it stay as they are.
 
 ## The devbox's maintenance
 

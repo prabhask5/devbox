@@ -1102,16 +1102,6 @@ label.fld {
 .ph .srow .val svg {
   width: 16px;
 }
-.app .cp.plain {
-  width: 100%;
-  text-align: left;
-  color: #dbe3f5;
-  font: 12px/1.5 var(--fm);
-}
-.app .srow .cp {
-  background: var(--term);
-  padding: 9px 12px;
-}
 .time8 {
   position: relative;
 }

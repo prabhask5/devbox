@@ -18,7 +18,7 @@ use moi_consumer::host::Host;
 use moi_consumer::{FixtureHost, OnMoi};
 
 const HEALTH_OK: &str = r#"{"v":1,"status":"ok","problems":[],"vm":"running","phase":"idle","checkedAt":1790000000000}"#;
-const GATEWAY_STATUS: &str = r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","idle":{"gatewayIdleMs":240000,"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3","node vite"],"vmIdleMs":0},"lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200},"ssh":{"banned":1,"bans":2,"failures":14,"yoursBans":0}}"#;
+const GATEWAY_STATUS: &str = r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","idle":{"gatewayIdleMs":240000,"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3","node vite"],"vmIdleMs":0},"lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200}}"#;
 const VM_FINE: &str = "code_server=active\ndevrexd=active\ncontext_timer=active\ngateway_key=ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY\nhost_key=ssh-ed25519 AAAAFAKEVMHOSTKEY\nagent_claude=yes\nversion_claude=2.1.332 (Claude Code)\nagent_codex=yes\nversion_codex=codex-cli 0.174.0\nagent_opencode=yes\nversion_opencode=1.4.2\nlogin_claude=yes\ngithub=yes\ngit_author=yes\ndocker=yes\nbrowser=yes\nsync=2026-09-21T14:00:00Z\ncontext=2026-09-21T12:00:00Z\ndotfiles_mirror=main main 0 0 0\nagent_rules=yes\ndevbox=devbox 1.1.0\n";
 
 fn printed(text: &str) -> Option<Output> {
@@ -128,16 +128,14 @@ fn server() -> FixtureHost {
         } else if url.ends_with("/__devbox/status") {
             printed(GATEWAY_STATUS)
         } else if url.ends_with("/releases?per_page=100") {
-            // The newest first, as GitHub lists them: the SSH client's, a pre-release, a release.
+            // The newest first, as GitHub lists them: another kind of tag, a pre-release, a release.
             printed(r#"[{"tag_name": "ssh-v0.3.0"}, {"tag_name": "v1.3.0-rc.1", "prerelease": true}, {"tag_name": "v1.2.3"}, {"tag_name": "v1.2.2"}]"#)
         } else {
             None
         }
     });
-    // From the internet, port 22 of the public address is the gateway (the router forwards it).
     // Its route to the internet leaves from its address on the home network.
     machine.prints("ip", "1.1.1.1 via 192.168.1.1 dev eth0 src 192.168.1.20 uid 0\n    cache\n");
-    machine.prints("ssh-keyscan", "203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n");
     machine.put(
         "/home/dev/.ssh/authorized_keys",
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",
@@ -186,14 +184,7 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     let dry = UpOptions { dry_run: true, ..options.clone() };
     let planned = setup::up(&system, &dry, &mut Yes).unwrap();
     assert_eq!(planned.outcome, Outcome::Planned);
-    // devbox draws the router as numbered steps; moi gets the plan's lines, which it reads by
-    // `router::FORWARD_BEGINS` to put its own UPnP step in their place.
-    assert_eq!(render::up_steps(&planned), golden("plan-fresh.txt"));
-    let lines = render::human(&planned);
-    assert!(
-        lines.contains(&format!("left to you: {}", devbox_core::router::FORWARD_BEGINS)),
-        "{lines}"
-    );
+    assert_eq!(render::human(&planned), golden("plan-fresh.txt"));
     assert_eq!(moi.machine.files(), before);
 
     // For real, through moi's host: files with their modes and owners, the VM in Incus.
@@ -206,7 +197,7 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     // What a restore does: the same call with no options changes nothing.
     let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
     assert_eq!((again.outcome, again.changes), (Outcome::Unchanged, 0));
-    assert_eq!((&planned.code_host, &planned.ssh_host), (&again.code_host, &again.ssh_host));
+    assert_eq!((&planned.dev_host, &planned.code_host), (&again.dev_host, &again.code_host));
 
     let status = setup::status(&system, &StatusOptions::default()).unwrap();
     assert_eq!(render::json(&status), golden("status.json"));
@@ -229,7 +220,7 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
         "",
     );
     assert_eq!(render::human(&down), without_devboxs_log);
-    assert_eq!((down.vm.as_deref(), down.kept.len()), (Some("devbox"), 3));
+    assert_eq!((down.vm.as_deref(), down.kept.len()), (Some("devbox"), 2));
     assert_eq!(moi.machine.files(), before);
 }
 

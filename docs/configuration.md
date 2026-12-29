@@ -12,7 +12,6 @@ devbox status            one screen: the devbox, the gateway, routing, last wake
 devbox doctor            every check, with the fix for each one that fails
 devbox doctor --fix      then fixes what devbox can, asking before anything that is not safe
 devbox passkey           the link that makes a passkey, which signs you in to DevRex (devrex.md)
-devbox ssh keys [add|remove] | status     the computers that may `ssh devbox`, and the SSH host (ssh.md)
 devbox update [--release <tag>] [--dry-run] [--yes]   install the newest release, and go back if it fails (updates.md)
 devbox down [--dry-run] [--yes]           remove what `up` made; the devbox is kept unless you type its name when asked
 ```
@@ -33,7 +32,7 @@ devbox doc | ask | show | schedule | machine   what agents use to reach you and 
 devbox dotfiles check [<dir>] [--deep] [--offline] [--json]   what is wrong with your dotfiles, one line each; exits 1 if anything (dotfiles.md)
 ```
 
-`status`, `doctor`, `passkey`, `ssh keys`, `ssh status`, `update`, `sync`, `busy`, `wake` and `maintain` take `--json`. That output is stable: other tools read it, the gateway among them.
+`status`, `doctor`, `passkey`, `update`, `sync`, `busy`, `wake` and `maintain` take `--json`. That output is stable: other tools read it, the gateway among them.
 
 `devbox busy --json` is one line: `{"busy": true, "idle_secs": 0, "reasons": [{"comm": "claude", "kind": "terminal", "pid": 4242, "tty": "pts/3"}], "v": 1}`. A reason's `kind` is `terminal`, `background`, `process` or `load`. `idle_secs` counts from the last time it was busy, by the devbox's uptime. `programs` has what can be stopped, each with its `id`, `name`, `dir`, `terminal`, `age_secs`, `rss_kb` and whether it is an `agent`, and `alerts` the times of your dotfiles' `[alerts]`. When it cannot tell what runs it prints nothing and exits with 2.
 
@@ -47,7 +46,7 @@ devbox dotfiles check [<dir>] [--deep] [--offline] [--json]   what is wrong with
 
 | | |
 |---|---|
-| The domain | DevRex will be at `dev.<domain>`, the editor at `code.<domain>` and SSH at `devbox.<domain>` |
+| The domain | DevRex will be at `dev.<domain>` and the editor at `code.<domain>` |
 | The user in the devbox | proposed: the user who ran `sudo` |
 | Your dotfiles repository | Enter skips it, and the devbox gets no shell, editor or agent setup of yours until `devbox up --dotfiles <git url>` |
 | The size of the devbox's VM | vCPUs, memory and disk, as `3 5GiB 60GiB`; only when `up` will create the devbox |
@@ -58,16 +57,16 @@ The first time, they come one after the other ("2 of 4"). Each says what it is, 
 
 | Step | What happens |
 |---|---|
-| Preflight | root; Incus 6.0 or newer reachable; Traefik's dynamic directory (Dokploy's is found) and its Docker network (found from Traefik's container); the firewall manager; the gateway's ports free (`--ssh-port`, `--http-port` move them); a release installed; no instance or routing file in devbox's place that devbox did not make |
-| Gateway user and keys | makes the system user `devbox-gateway` (in `incus-admin`) and its SSH keys |
+| Preflight | root; Incus 6.0 or newer reachable; Traefik's dynamic directory (Dokploy's is found) and its Docker network (found from Traefik's container); the firewall manager; the gateway's port free (`--http-port` moves it); a release installed; no instance or routing file in devbox's place that devbox did not make |
+| Gateway user and key | makes the system user `devbox-gateway` (in `incus-admin`) and the key it reaches the devbox with |
 | The devbox's VM | creates the Incus instance with stateful stop on, disk reserved for the memory (on a btrfs pool a limit of twice the disk, so that its writes do not fail), autostart off and a fixed address on the bridge; a devbox of devbox's that is there keeps its disk and gets only those settings |
 | Provisioning | installs into the devbox: base packages, code-server, the agents you selected, the same `devbox` as the server's release, the context timer, Rex, which keeps the terminals; authorizes the gateway's SSH key. |
 | Dotfiles | with `--dotfiles`: clones the repository and applies it ([dotfiles.md](dotfiles.md)) |
 | Server config | writes `/etc/devbox/devbox.toml`, and from it `/etc/devbox/gateway.toml` and `/etc/devbox/dev.json`, which the gateway picks up without a restart |
 | Gateway service | installs `devbox-gateway.service` and `devbox-update.timer`, turns them on, and restarts the gateway when the release changed |
 | Routing | writes a Traefik dynamic file that routes DevRex's host name and the editor's to the gateway, with the TLS settings of an existing router for the same host. `--routing none` prints what to route instead |
-| Firewall | lets the internet reach the gateway's SSH port (2222) and Traefik's network reach its HTTP port, and nothing else, through your firewall manager (`--firewall ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
-| Verify | asks `https://dev.<domain>/api/v1/health` through the public path. A problem of the gateway's (its config, Incus, the devbox's SSH keys) fails it; what the devbox went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not. When it fails, the steps before it are in place, `moi devbox` still makes its DNS record and monitor, and a server behind Cloudflare Access is named as such, with the two paths to leave open ([devrex.md](devrex.md#behind-cloudflare-access)) |
+| Firewall | lets Traefik's network reach the gateway's HTTP port, and nothing else, through your firewall manager (`--firewall ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
+| Verify | asks `https://dev.<domain>/api/v1/health` through the public path. A problem of the gateway's (its config, Incus, its key in the devbox) fails it; what the devbox went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not. When it fails, the steps before it are in place, `moi devbox` still makes its DNS record and monitor, and a server behind Cloudflare Access is named as such, with the two paths to leave open ([devrex.md](devrex.md#behind-cloudflare-access)) |
 | Passkey | when there is none yet: shows the link that makes one, and waits for it; without a terminal it names the command |
 
 Options:
@@ -75,7 +74,7 @@ Options:
 | Option | Default | |
 |---|---|---|
 | `--domain` | asked for the first time | |
-| `--dev-host`, `--code-host`, `--ssh-host` | `dev.`, `code.`, `devbox.` + domain | |
+| `--dev-host`, `--code-host` | `dev.`, `code.` + domain | |
 | `--instance` | `devbox` | the Incus instance |
 | `--cpu`, `--memory`, `--disk` | `3`, `5GiB`, `60GiB` | the size of the devbox, a new one's or another for the one that is there ([below](#another-size)) |
 | `--now` | at the next sleep | restart the devbox now for another size |
@@ -85,9 +84,8 @@ Options:
 | `--idle` | `5m` | |
 | `--no-agents claude,codex,opencode` | | agents not to install |
 | `--routing`, `--traefik-file` | `traefik-file`; the file from the last run, else found | how the hosts reach the gateway, and the file devbox writes its routes into. Found from the running container of Traefik's image: `devbox.yml` in the directory its file provider watches (its `--providers.file.directory`, else the `directory` in its static configuration) |
-| `--ssh-port`, `--http-port` | `2222`, `8080` | the gateway's ports on the server, when something else has one |
+| `--http-port` | `8080` | the gateway's port on the server, when something else has it |
 | `--firewall` | found | |
-| `--ssh-keys <file>` | your `authorized_keys` | keys for the devbox, and the first keys let through the gateway's SSH server |
 | `--github-token-from gh\|env` | | fail unless the server has a GitHub token. Without it, a token that is found (`GITHUB_TOKEN`, `GH_TOKEN`, `/etc/devbox/github-token`, `gh auth token`) signs `gh` in inside the devbox, for repository sync and updates, and none is said in the plan and the summary. On a terminal without `--yes`, `up` asks for one when none is found, when GitHub no longer accepts the one there is, and when a classic token lacks a scope agents need for pull requests (`repo`, `workflow`, `read:org`), and keeps it in `/etc/devbox/github-token` (mode 0600) |
 | `--kuma-monitor <name>` | | prints how to point that Uptime Kuma monitor at the health URL |
 | `--metrics-key <public key>` | | installs the metrics agent in the devbox for a Beszel hub: the hub's public key, one `ssh-ed25519 …` line (below) |
@@ -127,21 +125,21 @@ Removes what `up` made on the server, and puts nothing back. It shows the list f
 | Removed | Kept |
 |---|---|
 | the gateway's service and the daily update's timer | the devbox, unless you ask (below) |
-| the Traefik file `up` wrote | `/var/lib/devbox/gateway/`: the gateway's SSH keys, which your computers pin, DevRex's sign-ins, computers, settings and schedules, and the wake history |
-| the firewall rule, through the manager that put it in force | `/etc/devbox/authorized_keys`: the keys let in over SSH |
-| the gateway's key in the devbox, and the metrics agent if it has one | a GitHub token you gave |
+| the Traefik file `up` wrote | `/var/lib/devbox/gateway/`: the gateway's key for the devbox, DevRex's sign-ins, settings and schedules, and the wake history |
+| the firewall rule, through the manager that put it in force | a GitHub token you gave |
+| the gateway's key in the devbox, and the metrics agent if it has one | the installed release |
 | `/etc/devbox/devbox.toml`, `gateway.toml` and `dev.json` | |
-| the user `devbox-gateway` | the installed release |
+| the user `devbox-gateway` | |
 
-What is kept is what a later `devbox up` needs to bring SSH and the editor back as they were: the same host key, the same computers let in, the same passkeys.
+What is kept is what a later `devbox up` needs to bring DevRex and the editor back as they were: the same passkeys, settings and schedules.
 
 Then it asks about the devbox's VM, with everything on it: "Type devbox to delete it:", or Enter to keep it. Only the name deletes it. `--yes` and a run without a terminal keep the devbox; `--dry-run` shows the list and asks nothing. A devbox that is kept is an ordinary Incus instance, and a later `devbox up` uses it again. A devbox that sleeps is not woken by `down`: a metrics agent stays in it, and the list says so. There it answers nobody without the hub's private key.
 
 ### `devbox doctor`
 
-Checks, each with what to do when it fails: Incus reachable; config and secrets valid and private; the instance exists, can be stopped with its memory saved and has room for it; the firewall rule is in force; the route for the editor exists and its name resolves; the devbox accepts the gateway's key and its host key is the recorded one; health is ok through the public host; from the internet's side, the SSH host's DNS record is this server's public address and port 22 there answers with the gateway's host key (skipped, and said so, when this server cannot reach its own public address); and in the devbox: DevRex, code-server and the context timer run, each agent is installed, the last sync and context run, and your dotfiles are clean and pushed, and the last check of them found nothing; each agent kit is fetched (a kit that is not is a warning, which fails nothing); with a metrics agent, that it runs and answers as the version this release names; with the server's own shell, that the server's sshd answers on 127.0.0.1:22 with the host key `up` recorded, that your user on the server has the gateway's key, that Rex's server is installed for them and that a key may use it. Two warnings come from the devbox: what of your dotfiles waits for `devbox up` on the server (packages, a changed `install` script), with the command and your dotfiles' URL written out; and agent hook entries that run a file that is not there.
+Checks, each with what to do when it fails: Incus reachable; config and secrets valid and private; the instance exists, can be stopped with its memory saved and has room for it; the firewall rule is in force; the route for the editor exists and its name resolves; the devbox accepts the gateway's key and its host key is the recorded one; health is ok through the public host; and in the devbox: DevRex, code-server and the context timer run, each agent is installed, the last sync and context run, and your dotfiles are clean and pushed, and the last check of them found nothing; each agent kit is fetched (a kit that is not is a warning, which fails nothing); with a metrics agent, that it runs and answers as the version this release names. Two warnings come from the devbox: what of your dotfiles waits for `devbox up` on the server (packages, a changed `install` script), with the command and your dotfiles' URL written out; and agent hook entries that run a file that is not there.
 
-Each fix says where to type it, on the server or in the devbox, and the whole command, with your domain, addresses and user filled in. A plain `doctor` ends with how many of them devbox can run itself. `devbox doctor --fix` runs those: at once what loses nothing and needs no decision (turning on the context timer, a sync, restarting code-server, making the secrets private again, the context, the metrics agent's download), after a question each what could stop something or is yours (restarting Docker, installing into the devbox again, removing your broken hook entries, a btrfs balance), and `devbox up` through its own plan, which shows what it would change and asks. Then it checks again and shows the result. What only you can do (a DNS record, the router, an app) stays a line saying where and what.
+Each fix says where to type it, on the server or in the devbox, and the whole command, with your domain, addresses and user filled in. A plain `doctor` ends with how many of them devbox can run itself. `devbox doctor --fix` runs those: at once what loses nothing and needs no decision (turning on the context timer, a sync, restarting code-server, making the secrets private again, the context, the metrics agent's download), after a question each what could stop something or is yours (restarting Docker, installing into the devbox again, removing your broken hook entries, a btrfs balance), and `devbox up` through its own plan, which shows what it would change and asks. Then it checks again and shows the result. What only you can do (a DNS record, an app) stays a line saying where and what.
 
 ## Files on the server
 
@@ -151,9 +149,8 @@ Each fix says where to type it, on the server or in the devbox, and the whole co
 | `/etc/devbox/gateway.toml` | what the gateway reads, written by `up` from `devbox.toml`, below |
 | `/etc/devbox/dev.json` | DevRex's address, and the editor's beside it, written by `up` |
 | `/etc/devbox/passkey.json` | the hash of the link `devbox passkey` made, while it holds |
-| `/etc/devbox/authorized_keys` | the keys the gateway's SSH server lets in besides the computers of DevRex's settings, written by `devbox ssh keys` ([ssh.md](ssh.md)). Root's, mode 0640, readable by the gateway's group |
 | `/etc/devbox/resize.json` | another size for the devbox, which the gateway gives it at its next sleep ([above](#another-size)). Root's, mode 0640 |
-| `/var/lib/devbox/gateway/` | the gateway's state: `gateway.db` (DevRex's sign-ins, computers, settings, schedules and the last lists it showed), wake history, the last stop, traffic of the last hour, and `ssh/` (its own SSH keys and when each of yours was last used) |
+| `/var/lib/devbox/gateway/` | the gateway's state: `gateway.db` (DevRex's sign-ins, settings, schedules and the last lists it showed), wake history, the last stop, traffic of the last hour, and `ssh/` (the key it reaches the devbox with) |
 | `/var/lib/devbox/provisioned.json` | what `up` installed into the devbox, so an unchanged run installs nothing |
 | `/var/lib/devbox/update.json` | the last `devbox update`: when, from and to which release, and how it went |
 | `/usr/local/lib/devbox/releases/<tag>/`, `current` | `devbox` and `devbox-gateway` of the release in use and the one before; `/usr/local/bin/devbox` runs `current/devbox` |
@@ -166,9 +163,8 @@ version = 1
 instance = "devbox"                 # Incus instance name
 domain = "example.com"
 
-[hosts]                             # defaults: code.<domain>, devbox.<domain>
+[hosts]                             # default: code.<domain>
 code = "code.example.com"
-ssh = "devbox.example.com"
 
 [vm]
 address = "10.77.0.10"              # its fixed address on the Incus bridge
@@ -185,7 +181,6 @@ activity_bytes_per_min = 4096       # traffic below this in a minute is not acti
 
 [gateway]
 listen = "172.18.0.1:8080"          # on Traefik's network; set by `devbox up`
-ssh_listen = ":2222"                # the SSH server's TCP port; "" turns it off
 sync_wait = "90s"                   # how long a wake waits for the repository sync
 
 [routing]
@@ -220,7 +215,7 @@ key = "ssh-ed25519 AAAA…"           # the Beszel hub's public key, which the a
 ```toml
 version = 1
 instance = "devbox"                 # Incus instance name
-user = "dev"                        # your user in the devbox, whom the gateway's SSH logs in as
+user = "dev"                        # your user in the devbox, whom the gateway logs in as
 
 [vm]
 address = "10.77.0.10"
@@ -231,11 +226,7 @@ devbox = "/usr/local/lib/devbox/releases/v1.1.0/devbox"   # optional: brought in
 
 [http]
 listen = "172.18.0.1:8080"          # where Traefik reaches it; not reachable from outside (default 127.0.0.1:8080)
-host = "code.example.com"           # the editor's host name, shown in an SSH terminal during a wake
-
-[ssh]
-listen = ":2222"                    # faces the internet; "" turns SSH off
-wake_timeout = "180s"               # how long an SSH connection waits for a wake
+host = "code.example.com"           # the editor's host name
 
 [sleep]                             # as in devbox.toml
 idle = "5m"

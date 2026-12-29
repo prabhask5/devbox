@@ -6,18 +6,13 @@
       fix: on the server: `devbox up` turns it off: a devbox that starts by itself is awake with nobody using it
   ✓ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory
   ✓ Its snapshots — none, none scheduled
-  · The firewall lets in the gateway's SSH port, and Traefik to the gateway — no firewall manager is used here: the rule is left to you
+  · The firewall lets Traefik reach the gateway — no firewall manager is used here: the rule is left to you
   ✓ The editor's host is routed to the gateway — /etc/dokploy/traefik/dynamic/devbox.yml
-  ✓ dev.example.com resolves — 203.0.113.7
+  ✗ dev.example.com resolves — no address
+      fix: at your DNS provider: an A record for dev.example.com with the address 203.0.113.7; through Cloudflare's proxy or not, as you like
   ✓ code.example.com resolves — 203.0.113.7
-  ✗ devbox.example.com resolves — no address
-      fix: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
   ✓ The gateway is healthy, asked through the public host — ok
-  ✗ devbox.example.com points at this server's public address — it has no address
-      fix: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
-  ✓ devbox.example.com port 22 is the gateway, from the internet — 203.0.113.7:22 answers with the gateway's host key
   ✓ Somebody can sign in to DevRex — a passkey is made
-  ✓ The computers that may `ssh devbox` hold their keys — 1 let in (`devbox ssh keys` lists them)
   · Updates check who built the release — only its SHA256SUMS: the build attestations take gh, installed and signed in (`sudo gh auth login` on the server)
   ✓ code-server runs — active
   ✓ DevRex runs in the devbox — active
@@ -46,5 +41,5 @@
   ✗ Every agent reads your instructions and the context — codex does not read the context; opencode does not read your instructions; opencode does not read the context
       fix: in the devbox: `devbox agents` writes each agent's instructions again
 
-11 checks failed.
+10 checks failed.
 `devbox doctor --fix` would fix 7 of these: it does what loses nothing at once, and asks before the rest.

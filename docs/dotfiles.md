@@ -10,7 +10,7 @@ devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 
 1. Clones the repository to `~/dotfiles` in the devbox (with the devbox user's GitHub credentials). A checkout that is there is made the default branch as on GitHub, as every sync does (step 5).
 2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and skills, and your Lua for Rex. The devbox's own commands (`devbox busy`, `awake`, `maintain`) read their settings from it too.
-3. Runs your `install` script (if you have one). Every command in `~/.local/bin` is then linked into `/usr/local/bin`, so that it is found from every shell, `ssh devbox '<command>'` included; a name the system has already, or that you put there yourself, is left alone.
+3. Runs your `install` script (if you have one). Every command in `~/.local/bin` is then linked into `/usr/local/bin`, so that it is found from every shell, a command over SSH included; a name the system has already, or that you put there yourself, is left alone.
 
    Steps 1 to 3 happen on the first `devbox up`, whenever a later one installs more into the devbox than a new devbox, and whenever you name the repository with `--dotfiles`. Everything of step 2 but the packages is applied by every sync as well (step 5). Packages and your `install` script need the server: when a sync finds a package that is not installed or an `install` script that changed since `up` last ran it, `devbox status` and `devbox doctor` say so with the command, your URL included (`devbox up --dotfiles git@github.com:you/dotfiles.git`), and `devbox doctor --fix` runs it. The daily update never runs them, so a broken script cannot take an update back. Files that were in the place of your instructions or settings are kept in `~/.local/state/devbox/before-dotfiles/`.
 4. Writes your generated **developer context** into the folder you choose (default `context/`) every few hours and commits + pushes only that folder, to the branch checked out or to a branch of its own (`[context] branch`, below).
@@ -148,7 +148,7 @@ rust = { targets = ["wasm32-unknown-unknown"] }   # rustup with these targets; `
 alwaysThinkingEnabled = true
 ```
 
-mise's shims are linked into `~/.local/bin`, so that shells, services and `ssh devbox '<command>'` find them. Each key does its work once: a tool already in place is not installed again, and an install script that still does the same is not undone. A key of `[agents.claude.settings]` that Claude Code or you set to something else in `settings.json` is kept; one devbox set is taken out again when you remove it from `devbox.toml`.
+mise's shims are linked into `~/.local/bin`, so that shells, services and scripts find them. Each key does its work once: a tool already in place is not installed again, and an install script that still does the same is not undone. A key of `[agents.claude.settings]` that Claude Code or you set to something else in `settings.json` is kept; one devbox set is taken out again when you remove it from `devbox.toml`.
 
 ## Checking your dotfiles
 

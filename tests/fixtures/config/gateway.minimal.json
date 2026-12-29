@@ -10,10 +10,6 @@
   "http": {
     "listen": "127.0.0.1:8080"
   },
-  "ssh": {
-    "listen": ":2222",
-    "wake_timeout": "180s"
-  },
   "sleep": {
     "idle": "5m",
     "min_up": "10m",

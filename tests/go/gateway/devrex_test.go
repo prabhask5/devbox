@@ -27,7 +27,7 @@ func (h *harness) serveDevrexd() {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	h.devrexd = http.NewServeMux()
+	h.devrexd, h.typed = http.NewServeMux(), make(chan string)
 	h.devrexd.HandleFunc("GET /ready", func(http.ResponseWriter, *http.Request) {})
 	h.devrexd.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
@@ -36,10 +36,15 @@ func (h *harness) serveDevrexd() {
 		}
 		defer c.CloseNow()
 		over := c.CloseRead(r.Context())
+		h.listening.Store(true)
+		defer h.listening.Store(false)
 		for over.Err() == nil {
 			_ = c.Write(over, websocket.MessageText, []byte(`{"k":"beat"}`))
 			select {
 			case <-over.Done():
+			case text := <-h.typed:
+				typed, _ := json.Marshal(map[string]any{"k": "typed", "v": map[string]string{"text": text}})
+				_ = c.Write(over, websocket.MessageText, typed)
 			case <-time.After(30 * time.Millisecond):
 			}
 		}
@@ -53,6 +58,16 @@ func (h *harness) serveDevrexd() {
 	})}
 	go server.Serve(listener)
 	h.t.Cleanup(func() { server.Close() })
+}
+
+// types is a key in a terminal of DevRex's, as devrexd says it.
+func (h *harness) types() {
+	h.t.Helper()
+	select {
+	case h.typed <- `typing in "Fix the login"`:
+	case <-time.After(5 * time.Second):
+		h.t.Fatal("the gateway does not listen to devrexd")
+	}
 }
 
 // signedIn makes the first passkey from `devbox passkey`'s link, and returns what signs a

@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/prabhask5/devbox/internal/gateway"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
@@ -464,56 +462,9 @@ func TestAWakeGoesOnWhenRexDoesNotAnswer(t *testing.T) {
 	}
 }
 
-// slowStart makes a start take as long as a restore, in proportion: long enough for the Rex
-// app's channel to be held.
-func (h *harness) slowStart() { h.incus.SetDelays(300*time.Millisecond, 0) }
-
-// remote connects as an editor's remote does: an exec channel without a terminal. On a sleeping
-// devbox that is held, and does not wake it: then someone at a terminal on the same key wakes it
-// with Enter, which is the wake these tests are about.
-func (h *harness) remote() {
-	h.t.Helper()
-	signer := h.pair()
-	client := h.mustSSH(signer)
-	done := make(chan int, 1)
-	go func() {
-		_, _, status := run(h.t, client, "true")
-		done <- status
-	}()
-	var status int
-	select {
-	case status = <-done:
-	case <-time.After(heldFor):
-		// Held only while the devbox sleeps; during a wake it waits for it, and goes on.
-		if h.status().Phase != gateway.PhaseWaking {
-			wakeByKey(h.t, h.mustSSH(signer))
-		}
-		status = <-done
-	}
-	if status != 0 {
-		h.t.Fatalf("exit status %d", status)
-	}
-}
-
-// heldFor is how long a login that goes straight through takes at most: one that takes longer
-// is held at a sleeping devbox.
-const heldFor = 700 * time.Millisecond
-
-// No wake is ever pushed. A program over SSH on a computer reconnects after every sleep, so a push
-// about a wake would be about that computer, every time. A held reconnect stays held without a
-// push, a terminal's Enter still wakes the devbox, and a failed wake is still said where the
-// user is: on the editor's page and in the terminal.
+// No wake is ever pushed: who woke the devbox is there and sees it, and a failed wake is said where
+// they are, on the page.
 func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
-	t.Run("a wake a program rides along on", func(t *testing.T) {
-		h := start(t, stoppedVM(true))
-		h.takesPushes()
-		h.slowStart()
-		h.remote()
-		if wake := h.wakeDone(); !wake.Done {
-			t.Fatalf("wake: %+v", wake)
-		}
-		never(t, "a push", func() bool { return len(h.onPhone()) > 0 })
-	})
 	t.Run("a wake from the editor's page", func(t *testing.T) {
 		h := start(t, stoppedVM(true))
 		h.takesPushes()
@@ -532,29 +483,6 @@ func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
 		}
 		never(t, "a push", func() bool { return len(h.onPhone()) > 0 })
 	})
-	for _, client := range []struct{ name, command string }{
-		{"Rex's own protocol, held", "rex __internal dial-stdio"},
-		{"VS Code Remote, held", "bash"},
-	} {
-		t.Run(client.name, func(t *testing.T) {
-			h := start(t, stoppedVM(true))
-			h.takesPushes()
-			signer := h.pair()
-			for range 2 { // the app comes back again
-				go func(c *ssh.Client) {
-					if session, err := c.NewSession(); err == nil {
-						_ = session.Run(client.command) // held until the test ends
-					}
-				}(h.mustSSH(signer))
-			}
-			eventually(t, "the held decision", func() bool {
-				return hasDecision(h.decisions(), gateway.DecisionHeld, " tried to reconnect: it stays asleep")
-			})
-			never(t, "a push, or a wake nobody asked for", func() bool {
-				return len(h.onPhone()) > 0 || h.status().Wake != nil
-			})
-		})
-	}
 }
 
 // That no wake is pushed changes nothing of what keeps the VM awake. A program in a Rex terminal

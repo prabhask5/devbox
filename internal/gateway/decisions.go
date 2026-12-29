@@ -18,7 +18,7 @@ import (
 // The kinds of activity that restart the idle countdown.
 const (
 	ActivityEditor    = "editor"     // a request or traffic of the editor, from someone logged in
-	ActivitySSHVM     = "ssh-vm"     // typing in a terminal of the VM over the gateway's SSH
+	ActivityTerminal  = "terminal"   // typing in a terminal of the VM that is not DevRex's
 	ActivityVMProgram = "vm-program" // something that runs in the VM, as `devbox busy` says
 	ActivityDevRex    = "devrex"     // somebody typing in DevRex, or pressing something while a sleep is near
 	ActivityWake      = "wake"       // a wake, which gives the VM a whole idle period
@@ -40,7 +40,6 @@ const (
 	DecisionRefused   = "refused"    // a sleep was due and was not tried
 	DecisionSlept     = "slept"      // the VM is asleep
 	DecisionWake      = "wake"       // a wake began, and what began it
-	DecisionHeld      = "held"       // a login to the sleeping devbox waits, and did not wake it
 	DecisionMaintain  = "maintain"   // the maintenance before a sleep
 	DecisionStarted   = "started"    // the VM was found running without the gateway starting it
 	DecisionStopped   = "stopped"    // a program a closed terminal left was stopped
@@ -173,29 +172,6 @@ func (g *Gateway) sameAgain(kind string) {
 	if last.Count%decisionsWriteEvery == 0 {
 		g.writeState(decisionsFile, g.decisions)
 	}
-}
-
-// decideOncePerSleep records a decision the first time it is made since the VM last went to
-// sleep; each time after that, the entry counts it and says until when, so that a client that
-// retries all day (an editor's remote, every few minutes) is one entry and never pushes
-// sleeps and wakes out of the history. The caller holds mu.
-func (g *Gateway) decideOncePerSleep(kind, text string) {
-	for i := len(g.decisions) - 1; i >= 0; i-- {
-		d := &g.decisions[i]
-		if d.Kind == DecisionSlept {
-			break
-		}
-		if d.Kind == kind && d.Text == text {
-			d.Count = max(d.Count, 1) + 1
-			d.Until = int(g.now().UnixMilli())
-			g.log.Debug("decision again: "+text, "kind", kind, "count", d.Count)
-			if d.Count%decisionsWriteEvery == 0 {
-				g.writeState(decisionsFile, g.decisions)
-			}
-			return
-		}
-	}
-	g.decide(kind, text)
 }
 
 // recentDecisions is the history of the last 24 hours, oldest first. The caller holds mu.
