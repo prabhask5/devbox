@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// block is one element of a doc: its own lines as they stand in the file, and what they are.
+// block is one element of an artifact: its own lines as they stand in the file, and what they are.
 type block struct {
 	ID   string
 	Raw  string
@@ -36,7 +36,7 @@ var (
 	mdTable   = regexp.MustCompile(`^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$`)
 )
 
-// parse takes a doc apart into its elements. Joined again they are the same text.
+// parse takes an artifact apart into its elements. Joined again they are the same text.
 func parse(text string) (head int, blocks []block) {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	if n := len(lines); n > 0 && lines[n-1] == "" {
@@ -229,7 +229,7 @@ func join(head int, blocks []block) string {
 	return b.String()
 }
 
-// keepIDs gives the elements of a changed doc the ids they had: those that stand as they stood
+// keepIDs gives the elements of a changed artifact the ids they had: those that stand as they stood
 // first, and between them those in the same place.
 func keepIDs(old, now []block, fresh func() string) {
 	n, m := len(old), len(now)

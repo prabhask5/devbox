@@ -22,7 +22,6 @@ import (
 
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/gateway"
-	"github.com/prabhask5/devbox/tests/fakes/authenticator"
 )
 
 // giveRoot puts devbox-root and its line for sudo into a container, as install.sh does.
@@ -119,27 +118,23 @@ func (e *env) ask(method, path string, cookies []*http.Cookie, v, into any) (int
 	return resp.StatusCode, resp.Cookies()
 }
 
-// signIn makes the first passkey, from a link of `devbox passkey`.
+// signIn chooses the passcode, from a link of `devbox passcode`.
 func (e *env) signIn() []*http.Cookie {
 	e.t.Helper()
 	const key = "FAKE-link-key"
 	sum := sha256.Sum256([]byte(key))
-	link, _ := json.Marshal(gateway.PasskeyLink{V: 1, Hash: hex.EncodeToString(sum[:]), Until: time.Now().Add(10 * time.Minute).UnixMilli()})
-	if err := os.WriteFile(filepath.Join(e.etc, "passkey.json"), link, 0o644); err != nil {
+	link, _ := json.Marshal(gateway.PasscodeLink{V: 1, Hash: hex.EncodeToString(sum[:]), Until: time.Now().Add(10 * time.Minute).UnixMilli()})
+	if err := os.WriteFile(filepath.Join(e.etc, "passcode.json"), link, 0o644); err != nil {
 		e.t.Fatal(err)
 	}
-	waitFor(e.t, "the link", 20*time.Second, func() bool { return strings.Contains(e.logs.String(), "`devbox passkey` was taken") })
+	waitFor(e.t, "the link", 20*time.Second, func() bool { return strings.Contains(e.logs.String(), "`devbox passcode` was taken") })
 	code, holder := e.ask(http.MethodPost, "auth/link/"+key, nil, nil, nil)
 	if code != http.StatusOK {
 		e.t.Fatalf("the link: %d", code)
 	}
-	var asked struct{ Challenge string }
-	e.ask(http.MethodGet, "auth/passkey", nil, nil, &asked)
-	made := authenticator.New(authenticator.ES256, "example.com", devOrigin).Create(asked.Challenge)
-	made["challenge"] = asked.Challenge
-	code, in := e.ask(http.MethodPut, "auth/passkey", holder, made, nil)
+	code, in := e.ask(http.MethodPut, "auth/passcode", holder, map[string]string{"passcode": "246810"}, nil)
 	if code != http.StatusOK {
-		e.t.Fatalf("no passkey: %d", code)
+		e.t.Fatalf("no passcode: %d", code)
 	}
 	return in
 }

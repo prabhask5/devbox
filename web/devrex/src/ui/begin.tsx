@@ -50,19 +50,19 @@ export function NewSession({
 }
 
 function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
-  const { backend, go, toast, sheet, phone } = useUi();
+  const { backend, go, toast, refused, sheet, phone } = useUi();
   const load = usePart((s) => s.load);
   const settings = usePart((s) => s.settings);
   const power = usePart((s) => s.power.state);
   const asleep = power === "asleep" || power === "stopped";
-  const { doc } = o;
+  const { artifact } = o;
   const [kind, take] = useState<AgentKind>(() => {
     if (o.terminal === true) return "tm";
     const a = settings?.start.agent;
     return a === undefined || a === "last" ? (last().agent ?? "cc") : a;
   });
   const [text, type] = useState(
-    o.text ?? (doc === undefined ? "" : `Read the ${doc.title}, then build the first step.`),
+    o.text ?? (artifact === undefined ? "" : `Read the ${artifact.title}, then build the first step.`),
   );
   const [repo, choose] = useState(last().repo ?? "");
   const [branch, on] = useState<string>();
@@ -113,7 +113,7 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
         go(id, "swap");
       },
       (e: unknown) => {
-        toast(e instanceof Error ? e.message : "devbox did not answer");
+        refused();
       },
     );
   };
@@ -132,7 +132,7 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
           repo: place,
           text: kind === "tm" ? "" : text.trim(),
           ...(branch === undefined ? {} : { branch }),
-          ...(doc === undefined ? {} : { doc: doc.id }),
+          ...(artifact === undefined ? {} : { artifact: artifact.id }),
           ...(kind === "tm" ? {} : at),
           ...(plan ? { plan } : {}),
           ...(images.length === 0 ? {} : { images: images.map((i) => i.id) }),
@@ -140,15 +140,15 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
       })
       .then(
         ({ id }) => {
-          // From a doc the user goes with it; otherwise it lands in the list.
-          if (id !== undefined && doc !== undefined) go(`/sessions/${id}`);
+          // From an artifact the user goes with it; otherwise it lands in the list.
+          if (id !== undefined && artifact !== undefined) go(`/sessions/${id}`);
         },
         (e: unknown) => {
-          toast(e instanceof Error ? e.message : "The session did not start");
+          refused();
         },
       );
     close();
-    if (doc === undefined) go("/sessions", "swap");
+    if (artifact === undefined) go("/sessions", "swap");
   };
   return (
     <>
@@ -212,10 +212,10 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
         </div>
       )}
       <div class="chips opts8" style={kind === "tm" ? { marginTop: "12px" } : {}}>
-        {doc === undefined ? null : (
+        {artifact === undefined ? null : (
           <span class="chip dc">
-            {ICON.doc}
-            {doc.title}
+            {ICON.artifact}
+            {artifact.title}
           </span>
         )}
         <label class="chip pickc">
@@ -296,7 +296,7 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
             >
               {ICON.plan}Plan
             </button>
-            {doc !== undefined ? null : (
+            {artifact !== undefined ? null : (
               <button
                 type="button"
                 class="chip"

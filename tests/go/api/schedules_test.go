@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -120,8 +121,8 @@ func TestAScheduleWakesDevboxAndBeginsItsSession(t *testing.T) {
 	b.arrive("KEY")
 	at := w.clock.Now().UTC().Add(2 * time.Minute).Format("15:04")
 	bad := b.want(400, "POST", "schedules", map[string]any{"agent": "cc", "text": "Look", "repeat": "weekly", "at": at, "on": true})
-	if bad["text"] != "A weekly schedule needs its day." {
-		t.Errorf("refused with %v", bad["text"])
+	if text := bad["error"].(map[string]any)["message"]; text != "A weekly schedule needs its day." {
+		t.Errorf("refused with %v", text)
 	}
 	made := b.want(200, "POST", "schedules", map[string]any{"agent": "cc", "text": "Look at the nightly run\nand fix it", "repeat": "daily", "at": at, "on": true, "repo": "app", "zone": "UTC"})
 	id := made["id"].(string)
@@ -186,9 +187,10 @@ func TestAnAgentSchedulesFromItsSession(t *testing.T) {
 		select {
 		case got := <-d.answers:
 			body, _ := strings.CutPrefix(got, "q1 ")
-			var said map[string]string
-			_ = json.Unmarshal([]byte(body), &said)
-			return said["text"]
+			var said devapi.Said
+			var p devapi.Problem
+			_ = errors.Join(json.Unmarshal([]byte(body), &said), json.Unmarshal([]byte(body), &p))
+			return said.Text + p.Text
 		case <-time.After(5 * time.Second):
 			t.Fatal("no answer")
 		}

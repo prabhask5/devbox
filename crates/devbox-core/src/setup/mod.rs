@@ -25,7 +25,9 @@ mod earlier;
 pub mod files;
 pub mod host;
 mod inspect;
-pub mod passkey;
+pub mod passcode;
+/// Its name before; an embedder may still use it.
+pub use passcode as passkey;
 mod resize;
 pub mod sleep;
 pub mod ssh;
@@ -195,7 +197,7 @@ pub struct UpOptions {
     pub dev_host: Option<String>,
     /// DevRex's address and the editor's under names of the house (`dev.home`, `code.home`), on a
     /// server whose embedder gives it some; `None` keeps the ones there are.
-    pub home: Option<Vec<passkey::HomeAddress>>,
+    pub home: Option<Vec<passcode::HomeAddress>>,
     /// Your program routes DevRex's address and the editor's itself, once the plan is agreed to (in
     /// `UpExtras::applied`). Without it, a server of devbox 1 stops here until DevRex's address leads
     /// to the gateway.
@@ -559,7 +561,7 @@ fn step_why(title: &str) -> String {
         "Gateway" => "the gateway is how the editor, SSH and wakes reach the devbox",
         "Routing" => "your domain's addresses for DevRex and the editor lead to the gateway",
         "Firewall" => "the gateway's ports must be reachable and nothing else",
-        "Devbox 1" => "devbox 2 signs you in with a passkey and pushes by itself",
+        "Devbox 1" => "devbox 2 signs you in with a passcode or a passkey and pushes by itself",
         "Release" => "the devbox runs the release of devbox the server has",
         "Monitors" => "your monitors are told how devbox is",
         "Verify" => "devbox checks it works from outside",
@@ -758,7 +760,7 @@ pub(crate) struct Desired {
     pub code_host: String,
     pub ssh_host: String,
     /// Where DevRex is.
-    pub devrex: passkey::DevRex,
+    pub devrex: passcode::DevRex,
     pub address: String,
     /// The ports of code-server and sshd in the VM.
     pub ports: [u16; 2],

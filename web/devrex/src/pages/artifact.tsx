@@ -4,11 +4,11 @@ import { useUi } from "../context.ts";
 import { after, reduced, words as split } from "../motion.ts";
 import { useLive } from "../store.ts";
 import { AGENT, plural } from "../text.ts";
-import type { Author, Block as BlockData, Comment, Doc } from "../types.ts";
+import type { Author, Block as BlockData, Comment, Artifact } from "../types.ts";
 import { Avatar, ICON, Tick } from "../ui/icons.tsx";
 import { Menu } from "../ui/kit.tsx";
 
-// One doc: the rendered page, which is also where it is edited and commented on. The markdown file
+// One artifact: the rendered page, which is also where it is edited and commented on. The markdown file
 // on devbox is the truth; each element here is a part of it.
 
 const EASE = "cubic-bezier(.2,.8,.2,1)";
@@ -34,7 +34,7 @@ function grow(e: HTMLElement, ms = 420): void {
   };
 }
 
-/** The inline marks of markdown: code, bold, links, and links to other docs. */
+/** The inline marks of markdown: code, bold, links, and links to other artifacts. */
 function Inline({ md }: { md: string }): JSX.Element {
   const { go } = useUi();
   const parts = md.split(
@@ -59,7 +59,7 @@ function Inline({ md }: { md: string }): JSX.Element {
                 go(`/artifacts/~${encodeURIComponent(name)}`, "push");
               }}
             >
-              {ICON.doc}
+              {ICON.artifact}
               {name}
             </button>
           );
@@ -310,16 +310,16 @@ const KIND: [RegExp, BlockData["t"]][] = [
   [/^> /, "quote"],
 ];
 
-/** The page of a doc. */
+/** The page of an artifact. */
 function Page({
-  doc,
+  artifact,
   still = false,
 }: {
-  doc: Doc;
+  artifact: Artifact;
   /** An old version: it is looked at, not changed. */
   still?: boolean;
 }): JSX.Element {
-  const { backend, phone, toast } = useUi();
+  const { backend, phone, toast, refused } = useUi();
   const [mine, edit] = useState<string>();
   const [chosen, choose] = useState<{ id: string; words?: string; write: boolean }>();
   const root = useRef<HTMLDivElement>(null);
@@ -329,7 +329,7 @@ function Page({
   // What came or changed while it is looked at: new elements open, changed ones get an edge in mint
   // until they were scrolled past.
   useLayoutEffect(() => {
-    const now = new Map(doc.blocks.map((b) => [b.id, source(b)]));
+    const now = new Map(artifact.blocks.map((b) => [b.id, source(b)]));
     const old = known.current;
     known.current = now;
     if (old === undefined || root.current === null) return;
@@ -343,9 +343,9 @@ function Page({
         if (e !== null) grow(e, 360);
       }
     }
-    if (changed.size > 0 && doc.blocks.length - old.size < 2)
+    if (changed.size > 0 && artifact.blocks.length - old.size < 2)
       move((had) => new Set([...had, ...changed]));
-  }, [doc.blocks]);
+  }, [artifact.blocks]);
   useEffect(() => {
     if (moved.size === 0) return;
     const see = new IntersectionObserver((list) => {
@@ -377,13 +377,13 @@ function Page({
       : { id: e.dataset.b ?? "", words };
   };
   const refuse = (e: unknown): void => {
-    toast(e instanceof Error ? e.message : "It was not saved");
+    refused();
   };
   return (
-    <div class="doc" data-doc ref={root}>
-      {doc.reading === true ? <i class="scan" /> : null}
-      {doc.blocks.map((b) => {
-        const notes = still ? [] : doc.comments_.filter((c) => c.block === b.id);
+    <div class="artifact" data-artifact ref={root}>
+      {artifact.reading === true ? <i class="scan" /> : null}
+      {artifact.blocks.map((b) => {
+        const notes = still ? [] : artifact.comments_.filter((c) => c.block === b.id);
         const open = notes.filter((c) => c.state !== "done");
         const is = chosen?.id === b.id ? chosen : undefined;
         const words = is?.words ?? open.find((c) => c.words !== undefined)?.words;
@@ -418,12 +418,12 @@ function Page({
               <Editing
                 b={b}
                 save={(markdown) => {
-                  backend.act({ do: "doc-edit", doc: doc.id, block: b.id, markdown }).catch(refuse);
+                  backend.act({ do: "artifact-edit", artifact: artifact.id, block: b.id, markdown }).catch(refuse);
                 }}
                 hold={(on) => {
                   // Without it the last to write wins, as ever.
                   backend
-                    .act({ do: "doc-hold", doc: doc.id, block: b.id, on })
+                    .act({ do: "artifact-hold", artifact: artifact.id, block: b.id, on })
                     .catch(() => undefined);
                 }}
                 close={() => {
@@ -438,7 +438,7 @@ function Page({
                   : {
                       check: (done: boolean) => {
                         backend
-                          .act({ do: "doc-check", doc: doc.id, block: b.id, done })
+                          .act({ do: "artifact-check", artifact: artifact.id, block: b.id, done })
                           .catch(refuse);
                       },
                     })}
@@ -469,7 +469,7 @@ function Page({
                   backend
                     .act({
                       do: "comment",
-                      doc: doc.id,
+                      artifact: artifact.id,
                       block: b.id,
                       text,
                       id: crypto.randomUUID(),
@@ -504,18 +504,18 @@ function Page({
               </div>
             )}
             {notes.map((c) => (
-              <Note key={c.id} c={c} doc={doc} />
+              <Note key={c.id} c={c} artifact={artifact} />
             ))}
-            {still || !(doc.kept ?? []).includes(b.id) ? null : (
+            {still || !(artifact.kept ?? []).includes(b.id) ? null : (
               <div class="cm fold in">
-                <Avatar kind={doc.writing ?? "cc"} small />
+                <Avatar kind={artifact.writing ?? "cc"} small />
                 <span>Kept your words here</span>
               </div>
             )}
           </div>
         );
       })}
-      {doc.writing !== undefined && doc.blocks.length === 0 ? <span class="caret" /> : null}
+      {artifact.writing !== undefined && artifact.blocks.length === 0 ? <span class="caret" /> : null}
     </div>
   );
 }
@@ -666,8 +666,8 @@ function Write({ add, close }: { add: (text: string) => void; close: () => void 
 }
 
 /** A comment: waiting to be sent, being worked on, or done and folded to what was changed. */
-function Note({ c, doc }: { c: Comment; doc: Doc }): JSX.Element {
-  const { backend, toast } = useUi();
+function Note({ c, artifact }: { c: Comment; artifact: Artifact }): JSX.Element {
+  const { backend, toast, refused } = useUi();
   const [open, set] = useState(false);
   const [reply, type] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -711,12 +711,12 @@ function Note({ c, doc }: { c: Comment; doc: Doc }): JSX.Element {
       {c.state === "sent" ? (
         <small>
           <span class="spin" />
-          {AGENT[doc.writing ?? doc.sessions[0]?.agent ?? "cc"]} is on it
+          {AGENT[artifact.writing ?? artifact.sessions[0]?.agent ?? "cc"]} is on it
         </small>
       ) : null}
       {c.answer === undefined || c.state === "sent" ? null : (
         <div class="repb">
-          <Avatar kind={doc.sessions[0]?.agent ?? "cc"} small />
+          <Avatar kind={artifact.sessions[0]?.agent ?? "cc"} small />
           <span>{c.answer}</span>
         </div>
       )}
@@ -740,9 +740,9 @@ function Note({ c, doc }: { c: Comment; doc: Doc }): JSX.Element {
             set(false);
             type("");
             backend
-              .act({ do: "comment-reply", doc: doc.id, id: c.id, text: reply.trim() })
+              .act({ do: "comment-reply", artifact: artifact.id, id: c.id, text: reply.trim() })
               .catch(() => {
-                toast("It was not saved");
+                refused();
               });
           }}
         />
@@ -752,7 +752,7 @@ function Note({ c, doc }: { c: Comment; doc: Doc }): JSX.Element {
           class="x8"
           aria-label="Take the comment out"
           onClick={() => {
-            void backend.act({ do: "comment-drop", doc: doc.id, id: c.id });
+            void backend.act({ do: "comment-drop", artifact: artifact.id, id: c.id });
           }}
         >
           {ICON.cross}
@@ -763,9 +763,9 @@ function Note({ c, doc }: { c: Comment; doc: Doc }): JSX.Element {
 }
 
 /** The bar that counts the comments and sends them. */
-export function Send({ doc, to }: { doc: Doc; to?: string }): JSX.Element | null {
-  const { backend, toast, phone } = useUi();
-  const drafts = doc.comments_.filter((c) => c.state === "draft").length;
+export function Send({ artifact, to }: { artifact: Artifact; to?: string }): JSX.Element | null {
+  const { backend, toast, refused, phone } = useUi();
+  const drafts = artifact.comments_.filter((c) => c.state === "draft").length;
   const [ask, who] = useState(false);
   const [out, leave] = useState(false);
   const [n, keep] = useState(drafts);
@@ -790,12 +790,12 @@ export function Send({ doc, to }: { doc: Doc; to?: string }): JSX.Element | null
   }, [drafts]);
   const send = (session: string, title?: string): void => {
     who(false);
-    backend.act({ do: "comments-send", doc: doc.id, to: session }).then(
+    backend.act({ do: "comments-send", artifact: artifact.id, to: session }).then(
       () => {
-        if (title !== undefined) toast(`Sent to ${title}`, { tick: true, ms: 2200 });
+        if (title !== undefined) toast(`Sent to ${title}`);
       },
       () => {
-        toast("devbox did not take the comments");
+        refused();
       },
     );
   };
@@ -822,7 +822,7 @@ export function Send({ doc, to }: { doc: Doc; to?: string }): JSX.Element | null
             who(false);
           }}
         >
-          {doc.sessions.map((s) => (
+          {artifact.sessions.map((s) => (
             <button
               type="button"
               key={s.id}
@@ -845,7 +845,7 @@ export function Send({ doc, to }: { doc: Doc; to?: string }): JSX.Element | null
           >
             <span class="av s dd">{ICON.plus}</span>
             <span>
-              A new session<small>Starts with the doc attached</small>
+              A new session<small>Starts with the artifact attached</small>
             </span>
           </button>
         </Menu>
@@ -879,19 +879,19 @@ const DOT: Record<Author, string> = { cc: "--pch", cx: "--blu", oc: "--lil", you
 
 /** The versions as a track under the finger. */
 export function Versions({
-  doc,
+  artifact,
   at,
   see,
   restored,
 }: {
-  doc: Doc;
+  artifact: Artifact;
   at: number;
   see: (n: number) => void;
   restored: (n: number) => void;
 }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, toast, refused } = useUi();
   const [held, hold] = useState(false);
-  const all = doc.versions;
+  const all = artifact.versions;
   const i = Math.max(
     0,
     all.findIndex((v) => v.n === at),
@@ -922,13 +922,13 @@ export function Versions({
           disabled={i === all.length - 1}
           style={i === all.length - 1 ? { opacity: 0.4 } : {}}
           onClick={() => {
-            backend.act({ do: "doc-version", doc: doc.id, version: at }).then(
+            backend.act({ do: "artifact-version", artifact: artifact.id, version: at }).then(
               () => {
-                toast(`Version ${String(i + 1)} is back on top`, { tick: true, ms: 1900 });
+                toast(`Version ${String(i + 1)} is back on top`);
                 restored(at);
               },
               () => {
-                toast("It was not restored");
+                refused();
               },
             );
           }}
@@ -988,15 +988,15 @@ function Raw({ text }: { text: string }): JSX.Element {
 }
 
 /** The page turned over to its markdown, and back. */
-export function Turned({ doc, raw, at }: { doc: Doc; raw: boolean; at?: number }): JSX.Element {
+export function Turned({ artifact, raw, at }: { artifact: Artifact; raw: boolean; at?: number }): JSX.Element {
   const { backend } = useUi();
   const [side, show] = useState(raw);
   const [move, set] = useState("");
-  const old = useLive<Doc>(
+  const old = useLive<Artifact>(
     backend,
-    at === undefined || at === doc.versions.at(-1)?.n
+    at === undefined || at === artifact.versions.at(-1)?.n
       ? undefined
-      : `docs/${doc.id}/versions/${String(at)}`,
+      : `artifacts/${artifact.id}/versions/${String(at)}`,
     true,
   );
   useEffect(() => {
@@ -1014,35 +1014,35 @@ export function Turned({ doc, raw, at }: { doc: Doc; raw: boolean; at?: number }
       b();
     };
   }, [raw]);
-  const version = at !== undefined && at !== doc.versions.at(-1)?.n;
-  const shown = version ? (old.value ?? doc) : doc;
+  const version = at !== undefined && at !== artifact.versions.at(-1)?.n;
+  const shown = version ? (old.value ?? artifact) : artifact;
   return (
-    <div class={`dsc ${doc.reading === true ? "reads" : ""}`}>
+    <div class={`dsc ${artifact.reading === true ? "reads" : ""}`}>
       <div class={move}>
-        {side ? <Raw text={shown.markdown} /> : <Page doc={shown} still={version} />}
+        {side ? <Raw text={shown.markdown} /> : <Page artifact={shown} still={version} />}
       </div>
     </div>
   );
 }
 
-/** What stands at the top of a doc: versions, markdown and the rest. */
+/** What stands at the top of an artifact: versions, markdown and the rest. */
 export function useTools(
-  doc: Doc | undefined,
+  artifact: Artifact | undefined,
   o: { pin?: boolean; gone?: () => void } = {},
 ): { tools: JSX.Element | null; raw: boolean; at: number | undefined; see: (n?: number) => void } {
-  const { backend, begin, toast } = useUi();
+  const { backend, begin, toast, refused } = useUi();
   const [raw, turn] = useState(false);
   const [at, see] = useState<number>();
   const [more, open] = useState(false);
   const back = useMemo(() => ({ raw, at, see }), [raw, at]);
-  if (doc === undefined) return { tools: null, ...back };
+  if (artifact === undefined) return { tools: null, ...back };
   const act = (a: Parameters<typeof backend.act>[0], said?: string): void => {
     backend.act(a).then(
       () => {
-        if (said !== undefined) toast(said, { tick: true, ms: 1800 });
+        if (said !== undefined) toast(said);
       },
       () => {
-        toast("It was not saved");
+        refused();
       },
     );
   };
@@ -1069,15 +1069,15 @@ export function useTools(
     </button>
   );
   const pin = (): void => {
-    act({ do: "doc-pin", doc: doc.id, pinned: !doc.pinned }, doc.pinned ? "Unpinned" : "Pinned");
+    act({ do: "artifact-pin", artifact: artifact.id, pinned: !artifact.pinned }, artifact.pinned ? "Unpinned" : "Pinned");
   };
   return {
     ...back,
     tools: (
       <span class="dtl">
-        {o.pin === true ? one(ICON.pin, "Pin", doc.pinned, pin) : null}
+        {o.pin === true ? one(ICON.pin, "Pin", artifact.pinned, pin) : null}
         {one(ICON.clock, "Versions", at !== undefined, () => {
-          see(at === undefined ? doc.versions.at(-1)?.n : undefined);
+          see(at === undefined ? artifact.versions.at(-1)?.n : undefined);
         })}
         {one(ICON.raw, "Markdown", raw, () => {
           turn(!raw);
@@ -1091,11 +1091,11 @@ export function useTools(
               open(false);
             }}
           >
-            {item(ICON.pin, doc.pinned ? "Unpin" : "Pin", pin)}
+            {item(ICON.pin, artifact.pinned ? "Unpin" : "Pin", pin)}
             {item(ICON.copy, "Copy as markdown", () => {
-              navigator.clipboard.writeText(doc.markdown).then(
+              navigator.clipboard.writeText(artifact.markdown).then(
                 () => {
-                  toast("Copied as markdown", { tick: true, ms: 1800 });
+                  toast("Copied as markdown");
                 },
                 () => {
                   toast("This browser does not let a page copy");
@@ -1104,19 +1104,19 @@ export function useTools(
             })}
             {item(ICON.download, "Download", () => {
               const a = document.createElement("a");
-              a.href = URL.createObjectURL(new Blob([doc.markdown], { type: "text/markdown" }));
-              a.download = `${doc.title}.md`;
+              a.href = URL.createObjectURL(new Blob([artifact.markdown], { type: "text/markdown" }));
+              a.download = `${artifact.title}.md`;
               a.click();
               URL.revokeObjectURL(a.href);
             })}
             {item(ICON.plus, "New session with this", () => {
-              begin({ doc: { id: doc.id, title: doc.title } });
+              begin({ artifact: { id: artifact.id, title: artifact.title } });
             })}
             {item(ICON.bin, "Delete", () => {
-              act({ do: "doc-delete", doc: doc.id });
-              toast(`Deleted ${doc.title}`, {
+              act({ do: "artifact-delete", artifact: artifact.id });
+              toast(`Deleted ${artifact.title}`, {
                 undo: () => {
-                  act({ do: "doc-restore", doc: doc.id });
+                  act({ do: "artifact-restore", artifact: artifact.id });
                 },
               });
               o.gone?.();

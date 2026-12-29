@@ -131,8 +131,9 @@ enum Command {
         #[arg(long, conflicts_with = "json")]
         fix: bool,
     },
-    /// Give the link that makes a passkey, which signs you in to DevRex; once, for 10 minutes
-    Passkey {
+    /// Give the link where you choose the passcode of DevRex, first or forgotten; once, for 10 minutes
+    #[command(alias = "passkey")]
+    Passcode {
         /// Print the link as JSON, and do not wait
         #[arg(long)]
         json: bool,
@@ -314,8 +315,9 @@ enum Command {
 
 #[derive(Subcommand)]
 enum DevRexCommand {
-    /// Write and change the docs of DevRex
-    Doc(Passed),
+    /// Write and change the artifacts of DevRex
+    #[command(alias = "doc")]
+    Artifact(Passed),
     /// Ask a question on DevRex, and print the answer
     Ask(Passed),
     /// Show pictures and recordings in this session on DevRex
@@ -602,7 +604,7 @@ impl Command {
             Self::Down { .. } => "down",
             Self::Update { .. } => "update",
             Self::Sync { .. } => "sync",
-            Self::Passkey { .. } => "passkey",
+            Self::Passcode { .. } => "passcode",
             Self::Ssh {
                 command: SshCommand::Keys { action: Some(KeysAction::Add { .. }), .. },
             } => "ssh keys add",
@@ -673,7 +675,7 @@ impl Command {
             Self::Ssh { .. }
             | Self::Sleep { .. }
             | Self::Archive { .. }
-            | Self::Passkey { .. }
+            | Self::Passcode { .. }
             | Self::Sync { .. }
             | Self::Context { .. }
             | Self::Busy { .. }
@@ -2119,7 +2121,7 @@ fn update(
 /// Exit code of `devbox doctor` when a check failed.
 pub const EXIT_UNHEALTHY: u8 = commands::EXIT_UNHEALTHY;
 
-/// `devbox status`, `doctor`, `ssh` and `passkey`: looking at a server that is set up,
+/// `devbox status`, `doctor`, `ssh` and `passcode`: looking at a server that is set up,
 /// and changing what it lets in.
 fn inspect(
     system: &dyn System,
@@ -2161,7 +2163,7 @@ fn inspect(
                 commands::ssh_unban(&front, address, *json, stdout)
             }
         },
-        Command::Passkey { json } => commands::passkey(&front, *json, stdout),
+        Command::Passcode { json } => commands::passcode(&front, *json, stdout),
         Command::Archive { action, json } => {
             commands::archive(&front, ArchiveCommand::asked(action.as_ref()), *json, stdout)
         }
@@ -2171,7 +2173,7 @@ fn inspect(
         command,
         Command::Status { json: true, .. }
             | Command::Doctor { json: true, .. }
-            | Command::Passkey { json: true }
+            | Command::Passcode { json: true }
             | Command::Archive { json: true, .. }
             | Command::Ssh {
                 command: SshCommand::Keys { json: true, .. }
@@ -2364,7 +2366,7 @@ fn no_devrex(stderr: &mut dyn Write) -> ExitCode {
 }
 
 /// What devrexd's program answers, by the first word.
-const DEVREXS: [&str; 6] = ["doc", "ask", "show", "schedule", "machine", "mcp"];
+const DEVREXS: [&str; 7] = ["artifact", "doc", "ask", "show", "schedule", "machine", "mcp"];
 
 /// The command of DevRex's own program that answers `args` (the program name first), its help too,
 /// where that program is: the gateway puts it in the VM. Decided before the command line is read,

@@ -24,7 +24,7 @@ export function Gate({ at }: { at: At }): JSX.Element {
 }
 
 function Setup(): JSX.Element {
-  const { toast } = useUi();
+  const { toast, refused } = useUi();
   const link = usePart((s) => s.link);
   return (
     <Stage
@@ -44,7 +44,7 @@ function Setup(): JSX.Element {
           onClick={() => {
             navigator.clipboard.writeText("devbox passkey").then(
               () => {
-                toast("Copied", { tick: true });
+                toast("Copied");
               },
               () => {
                 toast("This browser does not let a page copy");
@@ -80,7 +80,7 @@ const Face = ({ is }: { is: "" | "on" | "ok" }): JSX.Element => (
 );
 
 function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
-  const { backend, toast, now } = useUi();
+  const { backend, toast, refused, now } = useUi();
   const power = usePart((s) => s.power);
   const asleep = power.state === "asleep" || power.state === "stopped";
   const [face, show] = useState<"" | "on" | "ok">("");
@@ -139,7 +139,7 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
               ? "Six digits."
               : asleep
                 ? `It went to sleep ${span(now() - power.since).replace(/ min$/, " minutes")} ago, ${power.why ?? "with nothing running"}.`
-                : "Your devbox's sessions, terminals and docs."
+                : "Your devbox's sessions, terminals and artifacts."
       }
     >
       {pad && !locked ? <Pins value={digits} type={type} input={input} /> : null}
@@ -189,7 +189,7 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
 
 /** Three steps, a third of the ring each: a passkey, a PIN, and the phone. */
 function First({ at }: { at: At & { is: "first" } }): JSX.Element {
-  const { backend, phone, toast } = useUi();
+  const { backend, phone, toast, refused } = useUi();
   const [step, go] = useState(at.step ?? 0);
   const [digits, type] = useState(at.step === 1 ? "" : "");
   const [face, show] = useState<"" | "on" | "ok">("");
@@ -209,7 +209,7 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
           find(id);
         },
         (e: unknown) => {
-          toast(e instanceof Error ? e.message : "devbox did not answer");
+          refused();
         },
       );
   }, [step]);
@@ -219,7 +219,7 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
   };
   const no = (e: unknown): void => {
     show("");
-    toast(e instanceof Error ? e.message : "It was not saved");
+    refused();
   };
   const common = { segments: 3, done } as const;
   if (step === 0)
@@ -309,7 +309,7 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
             class="btn p"
             onClick={() => {
               backend.act({ do: "pushes" }).then(end, (e: unknown) => {
-                toast(e instanceof Error ? e.message : "This browser does not let it");
+                refused();
                 end();
               });
             }}

@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::vm::remembered;
-use super::{Paths, SetupError, existing_config, fail, files, passkey, read, run, ssh};
+use super::{Paths, SetupError, existing_config, fail, files, passcode, read, run, ssh};
 use crate::incus::{Exec, Incus, Instance};
 use crate::system::{Command, System};
 
@@ -165,7 +165,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     let paths = &options.paths;
     let Some(config) = existing_config(system, paths) else { return not_set_up(paths) };
     let name = config["instance"].as_str().unwrap_or_default();
-    let dev = dev_host(&config, passkey::devrex(system, paths));
+    let dev = dev_host(&config, passcode::devrex(system, paths));
     let incus = Incus::new(system, &paths.incus_socket);
     let instance = incus.instance(name);
     // Asked of Incus and the host only: a sleeping VM is not woken for it.
@@ -299,7 +299,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         report["metrics"] = metrics;
     }
     // Whether anybody can sign in to DevRex; absent when the gateway cannot be asked.
-    if let Some(made) = passkey::made(system, paths) {
+    if let Some(made) = passcode::made(system, paths) {
         report["passkey"] = json!(made);
     }
     // The dotfiles' agent kits, as the VM last applied them; only in a VM that runs and has
@@ -620,7 +620,7 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
     if status["passkey"] == false {
         let _ = writeln!(
             out,
-            "              ✗ nobody can sign in yet: `devbox passkey` gives the link that makes your passkey"
+            "              ✗ nobody can sign in yet: `devbox passcode` gives the link where you choose your passcode"
         );
     }
     let _ = writeln!(out, "  Editor      https://{}", text(&status["hosts"]["code"]));
@@ -1374,7 +1374,7 @@ fn public_checks(
     public: Option<&str>,
     checks: &mut Checks,
 ) {
-    let dev = dev_host(config, passkey::devrex(system, paths));
+    let dev = dev_host(config, passcode::devrex(system, paths));
     let (code, ssh) = (
         config["hosts"]["code"].as_str().unwrap_or_default(),
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
@@ -1498,7 +1498,7 @@ fn record_fix(host: &str, public: Option<&str>) -> Fix {
 }
 
 /// Where DevRex is: as `up` wrote it, else where it will be.
-fn dev_host(config: &Value, place: Option<passkey::DevRex>) -> String {
+fn dev_host(config: &Value, place: Option<passcode::DevRex>) -> String {
     place.map_or_else(
         || format!("dev.{}", config["domain"].as_str().unwrap_or_default()),
         |place| place.host,
@@ -2301,16 +2301,16 @@ fn key_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut C
 }
 
 /// Whether somebody can sign in to DevRex.
-fn passkey_check(system: &dyn System, paths: &Paths, checks: &mut Checks) {
+fn sign_in_check(system: &dyn System, paths: &Paths, checks: &mut Checks) {
     let title = "Somebody can sign in to DevRex";
-    match passkey::made(system, paths) {
-        Some(true) => checks.add("passkey", title, Ok("a passkey is made".to_owned())),
+    match passcode::made(system, paths) {
+        Some(true) => checks.add("passkey", title, Ok("a passcode is chosen".to_owned())),
         Some(false) => checks.add(
             "passkey",
             title,
             Err((
-                "no passkey is made yet".to_owned(),
-                Fix::say("on the server: `devbox passkey` gives a link that makes one, once, for 10 minutes"),
+                "no passcode is chosen yet".to_owned(),
+                Fix::say("on the server: `devbox passcode` gives a link where you choose one; it works once, for 10 minutes"),
             )),
         ),
         None => checks.skip("passkey", title, "the gateway does not say"),
@@ -2342,7 +2342,7 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
         let public = public_address(system);
         public_checks(system, (&config, paths), public.as_deref(), &mut checks);
         outside_checks(system, paths, &config, public.as_deref(), &mut checks);
-        passkey_check(system, paths, &mut checks);
+        sign_in_check(system, paths, &mut checks);
         if config["gateway"]["ssh_listen"].is_string() {
             ban_checks(system, &config, &mut checks);
             key_checks(system, paths, &config, &mut checks);

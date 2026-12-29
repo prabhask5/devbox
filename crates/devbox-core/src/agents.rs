@@ -70,7 +70,7 @@ use crate::system::{Command, FileKind, System, is_dir};
 /// where agents look for skills.
 pub(crate) const SKILLS: &[(&str, &[(&str, &str)])] = &[
     ("dev-stack", &[("SKILL.md", include_str!("../vm/agents/skills/dev-stack/SKILL.md"))]),
-    ("docs", &[("SKILL.md", include_str!("../vm/agents/skills/docs/SKILL.md"))]),
+    ("artifacts", &[("SKILL.md", include_str!("../vm/agents/skills/artifacts/SKILL.md"))]),
     ("qa-backend", &[("SKILL.md", include_str!("../vm/agents/skills/qa-backend/SKILL.md"))]),
     ("qa-cli", &[("SKILL.md", include_str!("../vm/agents/skills/qa-cli/SKILL.md"))]),
     (

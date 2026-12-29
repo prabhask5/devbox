@@ -59,7 +59,7 @@ export function Composer({
   /** Shows the message at once, and takes it back when devbox did not take it. */
   sent: (id: string, text: string) => () => void;
 }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, toast, refused } = useUi();
   const [text, type] = useState("");
   const [images, attach] = useState<{ src: string; id?: string }[]>([]);
   const [menu, open] = useState<Menu>();
@@ -180,9 +180,9 @@ export function Composer({
             },
           },
           {
-            key: "doc",
-            icon: ICON.doc,
-            name: "A doc",
+            key: "artifact",
+            icon: ICON.artifact,
+            name: "An artifact",
             about: "@",
             take: () => {
               start("@");
@@ -201,7 +201,7 @@ export function Composer({
       : menu === "at"
         ? found.slice(0, 5).map((f) => ({
             key: f.value,
-            icon: f.kind === "doc" ? ICON.doc : ICON.file,
+            icon: f.kind === "artifact" ? ICON.artifact : ICON.file,
             name: f.name,
             about: f.where,
             take: () => {
@@ -254,13 +254,13 @@ export function Composer({
           back();
           type(words);
           attach(had);
-          toast("devbox did not take the message");
+          refused();
         },
       );
   };
   const stop = (): void => {
     backend.act({ do: "interrupt", session: s.id }).catch(() => {
-      toast("It did not stop");
+      refused();
     });
   };
   const waits = s.state !== "run" || ready;
@@ -292,7 +292,7 @@ export function Composer({
           effort={chat.effort}
           set={(model, effort) => {
             backend.act({ do: "model", session: s.id, model, effort }).catch(() => {
-              toast("The model was not changed");
+              refused();
             });
           }}
         />

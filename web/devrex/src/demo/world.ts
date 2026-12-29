@@ -5,8 +5,8 @@ import type {
   Block,
   Chat,
   Comment,
-  Doc,
-  Docs,
+  Artifact,
+  ArtifactList,
   Ended,
   Load,
   MemoryPart,
@@ -17,7 +17,7 @@ import type {
   Shot,
 } from "../types.ts";
 import { CHANGES, MODELS, fresh, list, planChat, reviewer, saved } from "./chats.ts";
-import { docs, info, markdown, version } from "./docs.ts";
+import { artifacts, info, markdown, version } from "./artifacts.ts";
 import { shots } from "./shots.ts";
 
 // Invented work: a devbox with a few sessions, for looking at. Nothing here reaches a devbox.
@@ -49,7 +49,7 @@ export const sessions = (): Session[] => [
     status: "Running tests",
     started: START - 12 * M - 5 * S,
     activity: wave(3),
-    docs: [],
+    artifacts: [],
     preview: [
       [["$", "dim"], [" qa web --route /sessions"]],
       [["dev stack up in 2.1 s", "dim"]],
@@ -65,7 +65,7 @@ export const sessions = (): Session[] => [
     status: "Writing code",
     started: START - 25 * M - 5 * S,
     activity: wave(8),
-    docs: [],
+    artifacts: [],
     preview: [
       [["edit", "dim"], [" gateway/auth/passkey.go"]],
       [["+ func (s *Store) Verify(", "ok"]],
@@ -81,7 +81,7 @@ export const sessions = (): Session[] => [
     status: "Waiting on you",
     started: START - H - 5 * S,
     activity: wave(4),
-    docs: [],
+    artifacts: [],
     preview: [
       [["plan", "dim"], [" cookie, then code-server"]],
       [["? How long should the", "ask"]],
@@ -107,7 +107,7 @@ export const sessions = (): Session[] => [
     status: "Waiting on you",
     started: START - 2 * H - 5 * S,
     activity: wave(6),
-    docs: [],
+    artifacts: [],
     preview: [
       [["$", "dim"], [" cargo test init"]],
       [
@@ -137,7 +137,7 @@ export const sessions = (): Session[] => [
     status: "Streaming",
     started: START - 96 * M - 5 * S,
     activity: wave(5),
-    docs: [],
+    artifacts: [],
     preview: [
       [["00:41:07", "dim"], [" GET /planner 200"]],
       [["00:41:09", "dim"], [" build "], ["done", "ok"], [" 0.4 s"]],
@@ -153,7 +153,7 @@ export const sessions = (): Session[] => [
     status: "Resumes 14:00",
     started: START - 3 * H,
     activity: wave(2),
-    docs: [],
+    artifacts: [],
     preview: [
       [["usage limit reached", "dim"]],
       [["saved at step 4 of 6", "dim"]],
@@ -169,7 +169,7 @@ export const sessions = (): Session[] => [
     status: "Exited with an error",
     started: START - 40 * M,
     activity: wave(7),
-    docs: [],
+    artifacts: [],
     preview: [
       [["$", "dim"], [" pnpm lint"]],
       [["✕ 3 problems (3 errors)", "bad"]],
@@ -197,7 +197,7 @@ export const sessions = (): Session[] => [
     status: "Idle",
     started: START - 5 * H,
     activity: wave(1),
-    docs: [],
+    artifacts: [],
     preview: [
       [["~/code", "ok"], [" git status"]],
       [["On branch main, clean", "dim"]],
@@ -347,7 +347,7 @@ const settings = (): Settings => ({
       "blog",
     ].map((name) => ({ name, state: "All current" })),
   ],
-  docsRepo: { name: "you/devbox-docs", waiting: 0 },
+  artifactsRepo: { name: "you/devbox-artifacts", waiting: 0 },
   keys: ["esc", "tab", "ctrl", "↑", "↓", "|", "~", "/"],
   look: "system",
   version: "2.0.0",
@@ -379,7 +379,7 @@ const schedules = (): Schedule[] => [
     id: "sc3",
     agent: "cc",
     title: "Release notes for the week",
-    text: "Write the release notes for the week as a doc.",
+    text: "Write the release notes for the week as an artifact.",
     repeat: "weekly",
     day: 5,
     at: "17:00",
@@ -459,7 +459,7 @@ const awake = (): State => ({
   load: load(),
   history: history(),
   settings: settings(),
-  docs: { list: [], bin: [] },
+  artifacts: { list: [], bin: [] },
   schedules: schedules(),
   log: log(),
   chats: {
@@ -490,7 +490,7 @@ export class World implements Backend {
   private readonly forced = new Map<string, { v: unknown } | { bad: Problem } | undefined>();
   private readonly hears = new Set<Hears>();
   readonly sinks = new Set<TerminalSink>();
-  docs = docs(START);
+  artifacts = artifacts(START);
   shots: Shot[] = shots();
   closing = { commits: 2, files: 3 };
 
@@ -504,10 +504,10 @@ export class World implements Backend {
     this.onAct = undefined;
     this.waking = {};
     this.forced.clear();
-    this.docs = docs(START);
+    this.artifacts = artifacts(START);
     this.shots = shots();
     this.closing = { commits: 2, files: 3 };
-    this.store.reset({ ...awake(), docs: this.docList(), ...change });
+    this.store.reset({ ...awake(), artifacts: this.artifactList(), ...change });
     this.tell("");
   }
 
@@ -569,10 +569,10 @@ export class World implements Backend {
     });
   }
 
-  // Docs
+  // Artifacts
 
-  private docList(): Docs {
-    const all = [...this.docs.values()];
+  private artifactList(): ArtifactList {
+    const all = [...this.artifacts.values()];
     return {
       list: all
         .filter((d) => d.deleted === undefined && d.title !== "")
@@ -581,24 +581,24 @@ export class World implements Backend {
       bin: all.filter((d) => d.deleted !== undefined).map(info),
     };
   }
-  doc(id: string, change: Partial<Doc> | ((d: Doc) => Doc)): void {
-    const had = this.docs.get(id);
+  artifact(id: string, change: Partial<Artifact> | ((d: Artifact) => Artifact)): void {
+    const had = this.artifacts.get(id);
     if (had === undefined) return;
     const next = typeof change === "function" ? change(had) : { ...had, ...change };
     next.markdown = markdown(next.blocks);
-    this.docs.set(id, next);
-    this.set({ docs: { ...this.store.state.docs, ...this.docList() } });
-    this.tell(`docs/${id}`);
+    this.artifacts.set(id, next);
+    this.set({ artifacts: { ...this.store.state.artifacts, ...this.artifactList() } });
+    this.tell(`artifacts/${id}`);
   }
-  block(doc: string, id: string, f: (b: Block) => Block): void {
-    this.doc(doc, (d) => ({
+  block(artifact: string, id: string, f: (b: Block) => Block): void {
+    this.artifact(artifact, (d) => ({
       ...d,
       changed: now(),
       blocks: d.blocks.map((b) => (b.id === id ? f(b) : b)),
     }));
   }
-  comment(doc: string, id: string, change: Partial<Comment>): void {
-    this.doc(doc, (d) => ({
+  comment(artifact: string, id: string, change: Partial<Comment>): void {
+    this.artifact(artifact, (d) => ({
       ...d,
       comments_: d.comments_.map((c) => (c.id === id ? { ...c, ...change } : c)),
     }));
@@ -659,14 +659,14 @@ export class World implements Backend {
     const [a = "", b = "", c = "", d = ""] = (path.split("?")[0] ?? "").split("/");
     const q = query(path);
     switch (a) {
-      case "docs": {
+      case "artifacts": {
         const id = b.startsWith("~")
-          ? [...this.docs.values()].find((x) => x.title === decodeURIComponent(b.slice(1)))?.id
+          ? [...this.artifacts.values()].find((x) => x.title === decodeURIComponent(b.slice(1)))?.id
           : b;
-        const doc = this.docs.get(id ?? "");
-        if (doc === undefined || c !== "versions") return doc;
+        const artifact = this.artifacts.get(id ?? "");
+        if (artifact === undefined || c !== "versions") return artifact;
         const blocks = version(Number(d));
-        return { ...doc, blocks, markdown: markdown(blocks), comments_: [] };
+        return { ...artifact, blocks, markdown: markdown(blocks), comments_: [] };
       }
       case "sessions":
         if (c === "screens") return { taken: START - 2 * M - 5 * S, list: this.shots };
@@ -687,15 +687,15 @@ export class World implements Backend {
           { kind: "file", name: "List.tsx", where: "web/sessions", value: "List.tsx" },
           { kind: "file", name: "listview.css", where: "web/styles", value: "listview.css" },
           {
-            kind: "doc",
+            kind: "artifact",
             name: "Reading list plan",
-            where: "a doc",
+            where: "an artifact",
             value: "Reading-list-plan",
           },
           { kind: "file", name: "ListRow.tsx", where: "web/sessions", value: "ListRow.tsx" },
           { kind: "file", name: "Saved.tsx", where: "reader", value: "Saved.tsx" },
         ].filter(
-          (f) => w === "" || f.name.toLowerCase().includes(w) || (w === "list" && f.kind === "doc"),
+          (f) => w === "" || f.name.toLowerCase().includes(w) || (w === "list" && f.kind === "artifact"),
         );
       }
       case "history":
@@ -816,13 +816,13 @@ export class World implements Backend {
       case "start": {
         const { start: s } = a;
         const id = `new${String(Math.round(performance.now()))}`;
-        const doc = s.doc;
+        const artifact = s.artifact;
         soon(500, () => {
-          this.chatSet(id, doc !== undefined ? planChat("start") : fresh(s.text));
+          this.chatSet(id, artifact !== undefined ? planChat("start") : fresh(s.text));
           this.put({
             ...blank(s.agent, s.agent === "tm" ? "~/code" : title(s.text), s.repo),
             id,
-            ...(doc === undefined ? {} : { docs: [doc], doc }),
+            ...(artifact === undefined ? {} : { artifacts: [artifact], artifact }),
           });
         });
         return new Promise((done) => {
@@ -940,9 +940,9 @@ export class World implements Backend {
             }, 1200 / this.rate);
           });
         break;
-      case "doc-new": {
+      case "artifact-new": {
         const id = `new${String(Math.round(performance.now()))}`;
-        this.docs.set(id, {
+        this.artifacts.set(id, {
           id,
           title: "",
           repo: "",
@@ -959,15 +959,15 @@ export class World implements Backend {
         });
         return Promise.resolve({ id });
       }
-      case "doc-title":
-        this.doc(a.doc, (d) => ({
+      case "artifact-title":
+        this.artifact(a.artifact, (d) => ({
           ...d,
           title: a.title,
           blocks: [{ id: "n1", t: "h1", md: a.title }],
         }));
         break;
-      case "doc-edit":
-        this.doc(a.doc, (d) => {
+      case "artifact-edit":
+        this.artifact(a.artifact, (d) => {
           const typed = parse(a.markdown);
           return {
             ...d,
@@ -981,20 +981,20 @@ export class World implements Backend {
           };
         });
         break;
-      case "doc-check":
-        this.block(a.doc, a.block, (b) => (b.t === "task" ? { ...b, done: a.done } : b));
+      case "artifact-check":
+        this.block(a.artifact, a.block, (b) => (b.t === "task" ? { ...b, done: a.done } : b));
         break;
-      case "doc-pin":
-        this.doc(a.doc, { pinned: a.pinned });
+      case "artifact-pin":
+        this.artifact(a.artifact, { pinned: a.pinned });
         break;
-      case "doc-delete":
-        this.doc(a.doc, { deleted: now() });
+      case "artifact-delete":
+        this.artifact(a.artifact, { deleted: now() });
         break;
-      case "doc-restore":
-        this.doc(a.doc, ({ deleted: _, ...d }) => d);
+      case "artifact-restore":
+        this.artifact(a.artifact, ({ deleted: _, ...d }) => d);
         break;
-      case "doc-version":
-        this.doc(a.doc, (d) => ({
+      case "artifact-version":
+        this.artifact(a.artifact, (d) => ({
           ...d,
           blocks: version(a.version),
           versions: [
@@ -1009,7 +1009,7 @@ export class World implements Backend {
         }));
         break;
       case "comment":
-        this.doc(a.doc, (d) => ({
+        this.artifact(a.artifact, (d) => ({
           ...d,
           comments_: [
             ...d.comments_,
@@ -1024,13 +1024,13 @@ export class World implements Backend {
         }));
         break;
       case "comment-drop":
-        this.doc(a.doc, (d) => ({ ...d, comments_: d.comments_.filter((c) => c.id !== a.id) }));
+        this.artifact(a.artifact, (d) => ({ ...d, comments_: d.comments_.filter((c) => c.id !== a.id) }));
         break;
       case "comment-reply":
-        this.comment(a.doc, a.id, { state: "draft", reply: a.text });
+        this.comment(a.artifact, a.id, { state: "draft", reply: a.text });
         break;
       case "comments-send":
-        this.doc(a.doc, (d) => ({
+        this.artifact(a.artifact, (d) => ({
           ...d,
           comments_: d.comments_.map((c) => (c.state === "draft" ? { ...c, state: "sent" } : c)),
         }));
@@ -1195,7 +1195,7 @@ export const blank = (agent: Session["agent"], name: string, place: string): Ses
   status: agent === "tm" ? "Idle" : "Starting",
   started: now(),
   activity: wave(9),
-  docs: [],
+  artifacts: [],
   preview: [
     [
       ["starting in ~/work/", "dim"],

@@ -2,7 +2,18 @@
 // A clip is a pure function of its time, so any frame can be drawn on its own.
 
 export type ClipName =
-  "off" | "boot" | "ready" | "down" | "watch" | "work" | "alert" | "fault" | "confirm";
+  | "off"
+  | "boot"
+  | "ready"
+  | "down"
+  | "watch"
+  | "work"
+  | "alert"
+  | "fault"
+  | "confirm"
+  | "walk"
+  | "no"
+  | "keys";
 export type EyeShape = "calm" | "ready" | "wide" | "bar" | "slit";
 
 /** How the machine stands at one moment; what is left out rests. */
@@ -56,7 +67,7 @@ export const CORAL = "#ff9d94";
 export const clamp = (x: number, a = 0, b = 1): number => Math.min(b, Math.max(a, x));
 
 /** A servo move: quick run-up, constant speed, hard stop, short metal rattle. */
-function servo(t: number, at: number, d: number, from: number, to: number): number {
+export function servo(t: number, at: number, d: number, from: number, to: number): number {
   const p = (t - at) / d;
   if (p <= 0) return from;
   if (p < 1) return from + (to - from) * (p < 0.3 ? (p * p) / 0.51 : (p - 0.15) / 0.85);
@@ -65,7 +76,7 @@ function servo(t: number, at: number, d: number, from: number, to: number): numb
 }
 
 /** A ratchet: the same move in n notches, with a dwell in each. */
-function ratchet(t: number, at: number, d: number, from: number, to: number, n: number): number {
+export function ratchet(t: number, at: number, d: number, from: number, to: number, n: number): number {
   const p = (t - at) / d;
   if (p <= 0) return from;
   const k = Math.min(n - 1, Math.floor(clamp(p) * n));
@@ -75,7 +86,7 @@ function ratchet(t: number, at: number, d: number, from: number, to: number, n: 
 }
 
 /** Several servo moves after one another: [start, length, to]. */
-function moves(t: number, from: number, ...list: [number, number, number][]): number {
+export function moves(t: number, from: number, ...list: [number, number, number][]): number {
   let v = from;
   for (const [at, d, to] of list) {
     if (t < at) break;
@@ -85,7 +96,7 @@ function moves(t: number, from: number, ...list: [number, number, number][]): nu
 }
 
 /** On and off by a pattern of 0 and 1, a step every 55 ms; the last one holds. */
-function flicker(t: number, at: number, pattern: string, w = 0.055): number {
+export function flicker(t: number, at: number, pattern: string, w = 0.055): number {
   const k = Math.floor((t - at) / w);
   return k < 0 ? 0 : Number(pattern.charAt(Math.min(k, pattern.length - 1)));
 }
@@ -94,7 +105,10 @@ function flicker(t: number, at: number, pattern: string, w = 0.055): number {
 export const noise = (t: number, seed: number): number =>
   (((Math.sin(t * 37 + seed) * 43758.5) % 1) + 1) % 1;
 
-const five = (f: (i: number) => number): number[] => [0, 1, 2, 3, 4].map(f);
+export const five = (f: (i: number) => number): number[] => [0, 1, 2, 3, 4].map(f);
+
+/** Seconds for one step of its walk. */
+export const STEP = 0.62;
 
 export const CLIPS: Record<ClipName, Clip> = {
   off: {
@@ -328,5 +342,80 @@ export const CLIPS: Record<ClipName, Clip> = {
       { at: 0.6, what: "clank", x: 0 },
       { at: 0.84, what: "clank", x: 4 },
     ],
+  },
+  // Two steps of it are one round: left, right, and a head that nods with each.
+  walk: {
+    d: STEP * 24,
+    loop: true,
+    still: 0.2,
+    f: (t: number): Pose => {
+      const k = t / STEP;
+      const i = Math.floor(k);
+      const f = k - i;
+      const left = i % 2 === 0;
+      const up = f < 0.55 ? -Math.sin((f / 0.55) * Math.PI) * 22 : 0;
+      const hit = f > 0.55 ? Math.exp(-14 * (f - 0.55)) : 0;
+      return {
+        by: f < 0.55 ? -3 : 7 * hit,
+        head: (left ? -1 : 1) * 2.5 + 4 * hit,
+        hy: 2 * hit,
+        lL: left ? up : 0,
+        lR: left ? 0 : up,
+        arm: left ? -14 * (1 - hit) : 8 * hit,
+        tail: [0, 1, 2, 3].map((j) => (left ? 1 : -1) * (2 + j * 2.2) * (1 - hit * 0.5)),
+        ex: 3,
+        lit: five((j) => 0.35 + 0.65 * Math.max(0, 1 - Math.abs(((k * 1.5) % 7) - 1 - j) * 0.7)),
+        iris: t * 120,
+        core: 0.8 + 0.5 * hit,
+        vent: i % 8 === 3 && f > 0.3 ? 1 : 0,
+        led: f < 0.2 ? 1 : 0.2,
+      };
+    },
+    ev: Array.from({ length: 24 }, (_, i) => ({
+      at: (i + 0.55) * STEP,
+      what: "stomp",
+      x: i % 2 === 0 ? 150 : 228,
+    })),
+  },
+  // Not that one: it shakes its head, twice, and its eyes go flat.
+  no: {
+    d: 1.5,
+    next: "keys",
+    still: 0.3,
+    f: (t: number): Pose => ({
+      head: moves(t, 0, [0.04, 0.08, 6], [1.1, 0.14, 0]),
+      hx: moves(
+        t,
+        0,
+        [0.06, 0.07, -9],
+        [0.17, 0.08, 9],
+        [0.3, 0.08, -9],
+        [0.43, 0.08, 9],
+        [0.56, 0.08, 0],
+      ),
+      ex: moves(t, 0, [0.06, 0.07, -7], [0.17, 0.08, 7], [0.3, 0.08, -7], [0.43, 0.08, 7], [0.6, 0.1, 0]),
+      eye: t < 1.1 ? "bar" : "calm",
+      col: t < 1.1 ? CORAL : MINT,
+      lit: five((i) => (t < 1.1 ? Number(Math.floor(t * 9) % 2 === i % 2) : 1)),
+      core: t < 1.1 ? 0.4 : 0.9,
+      arm: moves(t, 0, [0.1, 0.1, 12], [1.1, 0.14, 0]),
+      jaw: t > 0.06 && t < 0.16 ? 0.2 : 0,
+    }),
+    ev: [{ at: 0.1, what: "clank", x: 4 }],
+  },
+  // Attentive: it stands still and leans in, so that only what it looks at moves it.
+  keys: {
+    d: 6,
+    loop: true,
+    still: 0.5,
+    f: (t: number): Pose => ({
+      head: 4,
+      hy: 2,
+      el: t > 2.4 && t < 2.5 ? 0 : 1,
+      er: t > 2.4 && t < 2.5 ? 0 : 1,
+      iris: Math.floor(t * 2) * 15,
+      tail: [0, 0, moves(t, 0, [3.6, 0.12, -6], [5.2, 0.12, 0]), moves(t, 0, [3.7, 0.12, -9], [5.3, 0.12, 0])],
+    }),
+    ev: [],
   },
 };

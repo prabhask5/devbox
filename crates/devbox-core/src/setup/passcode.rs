@@ -1,5 +1,6 @@
-//! `devbox passkey`: the one-time link that makes a passkey for DevRex. The gateway knows a hash of
-//! its key and until when it holds (`passkey.json`), never the key; the key is printed once.
+//! `devbox passcode`: the one-time link that opens the page where DevRex's passcode is chosen, the
+//! first time and when it is forgotten. The gateway knows a hash of its key and until when it holds
+//! (`passcode.json`), never the key; the key is printed once.
 //!
 //! And where DevRex is: `dev.json`, a file of its own, which `up` writes and the gateway reads.
 
@@ -35,7 +36,7 @@ pub struct DevRex {
 }
 
 /// DevRex's address and the editor's under a name of the house (`dev.home`, `code.home`), where a
-/// passkey does not reach and the PIN opens it.
+/// passkey does not reach and the passcode opens it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HomeAddress {
     /// DevRex's.
@@ -60,10 +61,10 @@ impl Paths {
         self.etc.join("dev.json")
     }
 
-    /// The link that makes a passkey: written by `devbox passkey`, read by the gateway.
+    /// The link that lets a passcode be chosen: written by `devbox passcode`, read by the gateway.
     #[must_use]
-    pub(crate) fn passkey(&self) -> PathBuf {
-        self.etc.join("passkey.json")
+    pub(crate) fn passcode(&self) -> PathBuf {
+        self.etc.join("passcode.json")
     }
 }
 
@@ -73,9 +74,9 @@ pub fn devrex(system: &dyn System, paths: &Paths) -> Option<DevRex> {
     serde_json::from_str(&read(system, &paths.devrex())?).ok()
 }
 
-/// A link that makes a passkey, once.
+/// A link that opens the page where a passcode is chosen, once.
 #[derive(Clone, Debug, Serialize)]
-pub struct PasskeyLink {
+pub struct PasscodeLink {
     /// The version of this report's shape.
     pub v: u32,
     /// The link.
@@ -87,7 +88,7 @@ pub struct PasskeyLink {
     key: String,
 }
 
-impl PasskeyLink {
+impl PasscodeLink {
     /// The link as a code for a phone's camera.
     #[must_use]
     pub fn code(&self) -> String {
@@ -95,13 +96,13 @@ impl PasskeyLink {
     }
 }
 
-/// Makes a link that makes a passkey: `https://dev.<domain>/link/<key>`. The one before it, if it
+/// Makes a link that lets a passcode be chosen: `https://dev.<domain>/link/<key>`. The one before it, if it
 /// was not used, holds until its own time.
 ///
 /// # Errors
 ///
 /// When the host is not set up, or the file cannot be written.
-pub fn link(system: &dyn System, paths: &Paths) -> Result<PasskeyLink, SetupError> {
+pub fn link(system: &dyn System, paths: &Paths) -> Result<PasscodeLink, SetupError> {
     let (Some(_), Some(place)) = (existing_config(system, paths), devrex(system, paths)) else {
         return fail(
             "this server is not set up. On the server, `devbox up` sets it up, and gives the first link itself.",
@@ -110,8 +111,8 @@ pub fn link(system: &dyn System, paths: &Paths) -> Result<PasskeyLink, SetupErro
     let key = secret(system)?;
     let until = (super::now(system) + HOLDS_SECS).saturating_mul(1000);
     let file = serde_json::json!({"v": 1, "hash": sha256::hex(key.as_bytes()), "until": until});
-    ssh::write_for_gateway(system, &paths.passkey(), &format!("{file}\n"))?;
-    Ok(PasskeyLink { v: 1, url: format!("https://{}/link/{key}", place.host), until, key })
+    ssh::write_for_gateway(system, &paths.passcode(), &format!("{file}\n"))?;
+    Ok(PasscodeLink { v: 1, url: format!("https://{}/link/{key}", place.host), until, key })
 }
 
 /// What became of a link.
@@ -123,7 +124,7 @@ pub enum LinkState {
     New,
     /// It is open in a browser.
     Open,
-    /// It made a passkey.
+    /// A passcode was chosen with it.
     Used,
     /// It holds no longer.
     Gone,
@@ -131,7 +132,7 @@ pub enum LinkState {
 
 /// What became of `link`, as the gateway says.
 #[must_use]
-pub fn state(system: &dyn System, paths: &Paths, link: &PasskeyLink) -> LinkState {
+pub fn state(system: &dyn System, paths: &Paths, link: &PasscodeLink) -> LinkState {
     match ask(system, paths, &format!("auth/link/{}", link.key)).as_ref().map(|v| &v["state"]) {
         Some(state) if state == "new" => LinkState::New,
         Some(state) if state == "open" => LinkState::Open,
@@ -141,7 +142,7 @@ pub fn state(system: &dyn System, paths: &Paths, link: &PasskeyLink) -> LinkStat
     }
 }
 
-/// Whether somebody can sign in to DevRex: there is a passkey, or a PIN. `None` when the gateway
+/// Whether somebody can sign in to DevRex: there is a passcode, or a passkey. `None` when the gateway
 /// does not say.
 #[must_use]
 pub fn made(system: &dyn System, paths: &Paths) -> Option<bool> {

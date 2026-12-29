@@ -19,19 +19,19 @@ import (
 	"github.com/prabhask5/devbox/internal/devapi"
 )
 
-// Docs are markdown files in ~/artifacts, a git repository of the user's own. Beside each lies
+// An artifact is a markdown file in ~/artifacts, a git repository of the user's own. Beside each lies
 // a small file with what markdown has no place for: its comments, its versions, which elements
 // are which. The files are the truth; devrexd holds them open and writes every change through.
 
 const (
 	binDays   = 30 * 24 * time.Hour
 	yours     = 20 * time.Second // an element is its writer's for this long after their last key
-	glow      = 4 * time.Second  // how long a doc says that it is read or written
+	glow      = 4 * time.Second  // how long an artifact says that it is read or written
 	pushAfter = 5 * time.Second
 	sameEdit  = 5 * time.Minute // what the user types within this is one version
 )
 
-type docComment struct {
+type artifactComment struct {
 	ID      string `json:"id"`
 	Block   string `json:"block"`
 	Words   string `json:"words,omitempty"`
@@ -42,7 +42,7 @@ type docComment struct {
 	Session string `json:"session,omitempty"` // it was sent to
 }
 
-type docVersion struct {
+type artifactVersion struct {
 	N    int    `json:"n"`
 	By   string `json:"by"`
 	Note string `json:"note"`
@@ -50,30 +50,30 @@ type docVersion struct {
 	Blob string `json:"blob"` // the name of its text in .versions
 }
 
-type docSession struct {
+type artifactSession struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Agent string `json:"agent"`
 	At    int64  `json:"at"`
 }
 
-// docMeta is the file beside a doc.
-type docMeta struct {
-	ID       string       `json:"id"`
-	Title    string       `json:"title"`
-	Repo     string       `json:"repo"`
-	By       string       `json:"by"`
-	Changed  int64        `json:"changed"`
-	Pinned   bool         `json:"pinned,omitempty"`
-	Deleted  int64        `json:"deleted,omitempty"`
-	Comments []docComment `json:"comments,omitempty"`
-	Versions []docVersion `json:"versions"`
-	Sessions []docSession `json:"sessions,omitempty"`
-	Blocks   [][2]string  `json:"blocks"` // id and the hash of its text, in order
+// artifactMeta is the file beside an artifact.
+type artifactMeta struct {
+	ID       string            `json:"id"`
+	Title    string            `json:"title"`
+	Repo     string            `json:"repo"`
+	By       string            `json:"by"`
+	Changed  int64             `json:"changed"`
+	Pinned   bool              `json:"pinned,omitempty"`
+	Deleted  int64             `json:"deleted,omitempty"`
+	Comments []artifactComment `json:"comments,omitempty"`
+	Versions []artifactVersion `json:"versions"`
+	Sessions []artifactSession `json:"sessions,omitempty"`
+	Blocks   [][2]string       `json:"blocks"` // id and the hash of its text, in order
 }
 
-type doc struct {
-	docMeta
+type artifact struct {
+	artifactMeta
 	head   int
 	blocks []block
 	stamp  string // of the file as it was read or written last
@@ -85,10 +85,10 @@ type doc struct {
 	calm    *time.Timer
 }
 
-type docs struct {
+type artifacts struct {
 	d  *Daemon
 	mu sync.Mutex
-	m  map[string]*doc
+	m  map[string]*artifact
 
 	repo    string // on GitHub: owner/name
 	waiting int
@@ -98,8 +98,8 @@ type docs struct {
 	commits sync.Mutex
 }
 
-func openDocs(d *Daemon) (*docs, error) {
-	s := &docs{d: d, m: map[string]*doc{}, dirty: make(chan struct{}, 1)}
+func openArtifacts(d *Daemon) (*artifacts, error) {
+	s := &artifacts{d: d, m: map[string]*artifact{}, dirty: make(chan struct{}, 1)}
 	if d.o.Artifacts == "" {
 		return s, nil
 	}
@@ -112,8 +112,8 @@ func openDocs(d *Daemon) (*docs, error) {
 	return s, nil
 }
 
-func (s *docs) file(m *doc) string { return filepath.Join(s.d.o.Artifacts, m.ID+".md") }
-func (s *docs) side(m *doc) string { return filepath.Join(s.d.o.Artifacts, "."+m.ID+".json") }
+func (s *artifacts) file(m *artifact) string { return filepath.Join(s.d.o.Artifacts, m.ID+".md") }
+func (s *artifacts) side(m *artifact) string { return filepath.Join(s.d.o.Artifacts, "."+m.ID+".json") }
 
 func hash(text string) string {
 	sum := sha256.Sum256([]byte(text))
@@ -122,7 +122,7 @@ func hash(text string) string {
 
 // look reads what is in the directory: at the start, and whatever changed without devrexd. The
 // caller holds mu.
-func (s *docs) look() (changed []string) {
+func (s *artifacts) look() (changed []string) {
 	files, _ := filepath.Glob(filepath.Join(s.d.o.Artifacts, "*.md"))
 	there := map[string]bool{}
 	for _, file := range files {
@@ -145,9 +145,9 @@ func (s *docs) look() (changed []string) {
 			continue
 		}
 		if m == nil {
-			m = &doc{typed: map[string]time.Time{}, mine: map[string]bool{}}
+			m = &artifact{typed: map[string]time.Time{}, mine: map[string]bool{}}
 			if side, err := os.ReadFile(filepath.Join(s.d.o.Artifacts, "."+id+".json")); err == nil {
-				_ = json.Unmarshal(side, &m.docMeta)
+				_ = json.Unmarshal(side, &m.artifactMeta)
 			}
 			m.ID = id
 			for _, b := range m.Blocks {
@@ -189,7 +189,7 @@ func (s *docs) look() (changed []string) {
 	return changed
 }
 
-func (s *docs) blockID() string { return "b" + newID()[:7] }
+func (s *artifacts) blockID() string { return "b" + newID()[:7] }
 
 func firstHeading(blocks []block) string {
 	for _, b := range blocks {
@@ -201,13 +201,13 @@ func firstHeading(blocks []block) string {
 }
 
 // version adds one, or goes on with the last when the user still types.
-func (s *docs) version(m *doc, by, note, text string, at int64) {
+func (s *artifacts) version(m *artifact, by, note, text string, at int64) {
 	name := hash(text)
 	path := s.past(m, name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
 		err = os.WriteFile(path, []byte(text), 0o600)
 		if err != nil {
-			s.d.log.Warn("a version of a doc was not kept", "doc", m.ID, "error", err)
+			s.d.log.Warn("a version of an artifact was not kept", "artifact", m.ID, "error", err)
 		}
 	}
 	if n := len(m.Versions); n > 0 {
@@ -216,7 +216,7 @@ func (s *docs) version(m *doc, by, note, text string, at int64) {
 			return
 		}
 		if by == "you" && last.By == "you" && n > 1 && at-last.At < sameEdit.Milliseconds() && last.Note == note {
-			if !slices.ContainsFunc(m.Versions[:n-1], func(v docVersion) bool { return v.Blob == last.Blob }) {
+			if !slices.ContainsFunc(m.Versions[:n-1], func(v artifactVersion) bool { return v.Blob == last.Blob }) {
 				_ = os.Remove(s.past(m, last.Blob))
 			}
 			last.Blob, last.At = name, at
@@ -228,12 +228,12 @@ func (s *docs) version(m *doc, by, note, text string, at int64) {
 	if l := len(m.Versions); l > 0 {
 		n = m.Versions[l-1].N + 1
 	}
-	m.Versions = append(m.Versions, docVersion{N: n, By: by, Note: note, At: at, Blob: name})
+	m.Versions = append(m.Versions, artifactVersion{N: n, By: by, Note: note, At: at, Blob: name})
 	m.Changed = at
 }
 
-// becomes is a doc's new text. The caller holds mu.
-func (s *docs) becomes(m *doc, text, by, note string) {
+// becomes is an artifact's new text. The caller holds mu.
+func (s *artifacts) becomes(m *artifact, text, by, note string) {
 	head, blocks := parse(text)
 	keepIDs(m.blocks, blocks, s.blockID)
 	was := m.blocks
@@ -244,8 +244,8 @@ func (s *docs) becomes(m *doc, text, by, note string) {
 	s.version(m, by, note, text, s.d.now())
 }
 
-// write puts a doc in its files. The caller holds mu.
-func (s *docs) write(m *doc) error {
+// write puts an artifact in its files. The caller holds mu.
+func (s *artifacts) write(m *artifact) error {
 	m.Blocks = nil
 	for _, b := range m.blocks {
 		m.Blocks = append(m.Blocks, [2]string{b.ID, hash(b.Raw)})
@@ -261,7 +261,7 @@ func (s *docs) write(m *doc) error {
 	if info, err := os.Stat(path); err == nil {
 		m.stamp = fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
 	}
-	data, err := json.MarshalIndent(m.docMeta, "", " ")
+	data, err := json.MarshalIndent(m.artifactMeta, "", " ")
 	if err != nil {
 		return err
 	}
@@ -276,7 +276,7 @@ func (s *docs) write(m *doc) error {
 }
 
 // free is a title nobody has: every name is used once.
-func (s *docs) free(title string, but *doc) string {
+func (s *artifacts) free(title string, but *artifact) string {
 	title = short(title, 80)
 	name := title
 	for i := 2; ; i++ {
@@ -291,7 +291,7 @@ func (s *docs) free(title string, but *doc) string {
 	}
 }
 
-func (m *doc) info() map[string]any {
+func (m *artifact) info() map[string]any {
 	top := []any{}
 	for _, b := range m.blocks[:min(len(m.blocks), 6)] {
 		top = append(top, b.shapeOf())
@@ -309,7 +309,7 @@ func (m *doc) info() map[string]any {
 	return out
 }
 
-func (s *docs) whole(m *doc) map[string]any {
+func (s *artifacts) whole(m *artifact) map[string]any {
 	out := m.info()
 	blocks := []any{}
 	for _, b := range m.blocks {
@@ -317,7 +317,7 @@ func (s *docs) whole(m *doc) map[string]any {
 	}
 	comments := m.Comments
 	if comments == nil {
-		comments = []docComment{}
+		comments = []artifactComment{}
 	}
 	sessions := []any{}
 	for _, x := range m.Sessions {
@@ -340,28 +340,30 @@ func (s *docs) whole(m *doc) map[string]any {
 	return out
 }
 
-// all are the docs that are not deleted, the newest first.
-func (s *docs) all() []docMeta {
+// all are the artifacts that are not deleted, the newest first.
+func (s *artifacts) all() []artifactMeta {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []docMeta{}
+	out := []artifactMeta{}
 	for _, m := range s.m {
 		if m.Deleted == 0 {
-			out = append(out, m.docMeta)
+			out = append(out, m.artifactMeta)
 		}
 	}
-	slices.SortFunc(out, func(a, b docMeta) int { return cmp.Compare(b.Changed, a.Changed) })
+	slices.SortFunc(out, func(a, b artifactMeta) int { return cmp.Compare(b.Changed, a.Changed) })
 	return out
 }
 
-func (s *docs) list(w http.ResponseWriter, _ *http.Request) error {
+func (s *artifacts) list(w http.ResponseWriter, _ *http.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	all := []*doc{}
+	all := []*artifact{}
 	for _, m := range s.m {
 		all = append(all, m)
 	}
-	slices.SortFunc(all, func(a, b *doc) int { return cmp.Or(cmp.Compare(b.Changed, a.Changed), strings.Compare(a.ID, b.ID)) })
+	slices.SortFunc(all, func(a, b *artifact) int {
+		return cmp.Or(cmp.Compare(b.Changed, a.Changed), strings.Compare(a.ID, b.ID))
+	})
 	out := map[string]any{"list": []any{}, "bin": []any{}}
 	for _, m := range all {
 		k := "list"
@@ -376,13 +378,13 @@ func (s *docs) list(w http.ResponseWriter, _ *http.Request) error {
 	return ok(w, out)
 }
 
-// on works on one doc, writes it, and tells who looks.
-func (s *docs) on(id string, f func(m *doc) error) error {
+// on works on one artifact, writes it, and tells who looks.
+func (s *artifacts) on(id string, f func(m *artifact) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.m[id]
 	if m == nil {
-		return gone("The doc")
+		return gone("The artifact")
 	}
 	if err := f(m); err != nil {
 		return err
@@ -394,32 +396,32 @@ func (s *docs) on(id string, f func(m *doc) error) error {
 	return nil
 }
 
-func (s *docs) told(m *doc) {
+func (s *artifacts) told(m *artifact) {
 	n := 0
 	if l := len(m.Versions); l > 0 {
 		n = m.Versions[l-1].N
 	}
-	s.d.say("doc", map[string]any{"id": m.ID, "version": n})
+	s.d.say("artifact", map[string]any{"id": m.ID, "version": n})
 }
 
-func (s *docs) one(w http.ResponseWriter, r *http.Request) error {
+func (s *artifacts) one(w http.ResponseWriter, r *http.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.m[r.PathValue("id")]
 	if m == nil {
-		return gone("The doc")
+		return gone("The artifact")
 	}
 	return ok(w, s.whole(m))
 }
 
-func (s *docs) make(title, repo, by, text string) (*doc, error) {
+func (s *artifacts) make(title, repo, by, text string) (*artifact, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := slug(title)
 	for i := 2; s.m[id] != nil; i++ {
 		id = fmt.Sprintf("%s-%d", slug(title), i)
 	}
-	m := &doc{docMeta: docMeta{ID: id, Title: title, Repo: repo, By: by}, typed: map[string]time.Time{}, mine: map[string]bool{}}
+	m := &artifact{artifactMeta: artifactMeta{ID: id, Title: title, Repo: repo, By: by}, typed: map[string]time.Time{}, mine: map[string]bool{}}
 	head, blocks := parse(text)
 	keepIDs(nil, blocks, s.blockID)
 	m.head, m.blocks = head, blocks
@@ -433,7 +435,7 @@ func (s *docs) make(title, repo, by, text string) (*doc, error) {
 	return m, nil
 }
 
-func (s *docs) fresh(w http.ResponseWriter, _ *http.Request) error {
+func (s *artifacts) fresh(w http.ResponseWriter, _ *http.Request) error {
 	s.mu.Lock()
 	title := s.free("Untitled", nil)
 	s.mu.Unlock()
@@ -444,7 +446,7 @@ func (s *docs) fresh(w http.ResponseWriter, _ *http.Request) error {
 	return ok(w, map[string]string{"id": m.ID})
 }
 
-func (s *docs) patch(w http.ResponseWriter, r *http.Request) error {
+func (s *artifacts) patch(w http.ResponseWriter, r *http.Request) error {
 	var a struct {
 		Title  *string `json:"title"`
 		Pinned *bool   `json:"pinned"`
@@ -452,7 +454,7 @@ func (s *docs) patch(w http.ResponseWriter, r *http.Request) error {
 	if err := body(r, &a); err != nil {
 		return err
 	}
-	err := s.on(r.PathValue("id"), func(m *doc) error {
+	err := s.on(r.PathValue("id"), func(m *artifact) error {
 		if a.Pinned != nil {
 			m.Pinned = *a.Pinned
 		}
@@ -473,7 +475,7 @@ func (s *docs) patch(w http.ResponseWriter, r *http.Request) error {
 }
 
 // edit is the user writing in one element.
-func (s *docs) edit(w http.ResponseWriter, r *http.Request) error {
+func (s *artifacts) edit(w http.ResponseWriter, r *http.Request) error {
 	var a struct {
 		Markdown *string `json:"markdown"`
 		Done     *bool   `json:"done"`
@@ -481,11 +483,11 @@ func (s *docs) edit(w http.ResponseWriter, r *http.Request) error {
 	if err := body(r, &a); err != nil {
 		return err
 	}
-	err := s.on(r.PathValue("id"), func(m *doc) error {
+	err := s.on(r.PathValue("id"), func(m *artifact) error {
 		id := r.PathValue("block")
 		i := slices.IndexFunc(m.blocks, func(b block) bool { return b.ID == id })
 		if i < 0 {
-			return gone("That part of the doc")
+			return gone("That part of the artifact")
 		}
 		b := m.blocks[i]
 		note := "You edited " + section(m.blocks, i)
@@ -540,12 +542,12 @@ func (s *docs) edit(w http.ResponseWriter, r *http.Request) error {
 }
 
 // hold says that the user is in an element, or left it.
-func (s *docs) hold(w http.ResponseWriter, r *http.Request) error {
+func (s *artifacts) hold(w http.ResponseWriter, r *http.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.m[r.PathValue("id")]
 	if m == nil {
-		return gone("The doc")
+		return gone("The artifact")
 	}
 	if r.Method == http.MethodDelete {
 		delete(m.typed, r.PathValue("block"))
@@ -565,12 +567,12 @@ func section(blocks []block, i int) string {
 	return "it"
 }
 
-func (s *docs) bin(w http.ResponseWriter, r *http.Request) error {
+func (s *artifacts) bin(w http.ResponseWriter, r *http.Request) error {
 	at := s.d.now()
 	if r.Method == http.MethodPost {
 		at = 0
 	}
-	err := s.on(r.PathValue("id"), func(m *doc) error {
+	err := s.on(r.PathValue("id"), func(m *artifact) error {
 		if m.Deleted = at; at == 0 {
 			m.Title = s.free(m.Title, m)
 		}
@@ -582,13 +584,13 @@ func (s *docs) bin(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, nil)
 }
 
-// past is where the text of a version lies: beside the docs, in git and on GitHub with them.
-func (s *docs) past(m *doc, name string) string {
+// past is where the text of a version lies: beside the artifacts, in git and on GitHub with them.
+func (s *artifacts) past(m *artifact, name string) string {
 	return filepath.Join(s.d.o.Artifacts, ".versions", m.ID, name+".md")
 }
 
-func (s *docs) textOf(m *doc, n int) (string, error) {
-	i := slices.IndexFunc(m.Versions, func(v docVersion) bool { return v.N == n })
+func (s *artifacts) textOf(m *artifact, n int) (string, error) {
+	i := slices.IndexFunc(m.Versions, func(v artifactVersion) bool { return v.N == n })
 	if i < 0 {
 		return "", gone("That version")
 	}
@@ -605,27 +607,27 @@ func versionOf(r *http.Request) int {
 	return n
 }
 
-// old is a doc as it was at one of its versions.
-func (s *docs) old(w http.ResponseWriter, r *http.Request) error {
+// old is an artifact as it was at one of its versions.
+func (s *artifacts) old(w http.ResponseWriter, r *http.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.m[r.PathValue("id")]
 	if m == nil {
-		return gone("The doc")
+		return gone("The artifact")
 	}
 	text, err := s.textOf(m, versionOf(r))
 	if err != nil {
 		return err
 	}
-	then := &doc{docMeta: m.docMeta, mine: map[string]bool{}}
+	then := &artifact{artifactMeta: m.artifactMeta, mine: map[string]bool{}}
 	then.Comments = nil
 	then.head, then.blocks = parse(text)
 	keepIDs(m.blocks, then.blocks, s.blockID)
 	return ok(w, s.whole(then))
 }
 
-func (s *docs) restore(w http.ResponseWriter, r *http.Request) error {
-	err := s.on(r.PathValue("id"), func(m *doc) error {
+func (s *artifacts) restore(w http.ResponseWriter, r *http.Request) error {
+	err := s.on(r.PathValue("id"), func(m *artifact) error {
 		text, err := s.textOf(m, versionOf(r))
 		if err != nil {
 			return err
@@ -641,19 +643,19 @@ func (s *docs) restore(w http.ResponseWriter, r *http.Request) error {
 
 // Comments
 
-func (s *docs) comment(w http.ResponseWriter, r *http.Request) error {
-	var a docComment
+func (s *artifacts) comment(w http.ResponseWriter, r *http.Request) error {
+	var a artifactComment
 	if err := body(r, &a); err != nil {
 		return err
 	}
 	if strings.TrimSpace(a.Text) == "" {
 		return wrong("The comment is empty.")
 	}
-	err := s.on(r.PathValue("id"), func(m *doc) error {
-		if slices.ContainsFunc(m.Comments, func(c docComment) bool { return c.ID == a.ID }) {
+	err := s.on(r.PathValue("id"), func(m *artifact) error {
+		if slices.ContainsFunc(m.Comments, func(c artifactComment) bool { return c.ID == a.ID }) {
 			return nil
 		}
-		m.Comments = append(m.Comments, docComment{ID: cmp.Or(a.ID, newID()), Block: a.Block, Words: a.Words, Text: a.Text, State: "draft"})
+		m.Comments = append(m.Comments, artifactComment{ID: cmp.Or(a.ID, newID()), Block: a.Block, Words: a.Words, Text: a.Text, State: "draft"})
 		return nil
 	})
 	if err != nil {
@@ -662,9 +664,9 @@ func (s *docs) comment(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, nil)
 }
 
-func (s *docs) uncomment(w http.ResponseWriter, r *http.Request) error {
-	err := s.on(r.PathValue("id"), func(m *doc) error {
-		m.Comments = slices.DeleteFunc(m.Comments, func(c docComment) bool { return c.ID == r.PathValue("comment") })
+func (s *artifacts) uncomment(w http.ResponseWriter, r *http.Request) error {
+	err := s.on(r.PathValue("id"), func(m *artifact) error {
+		m.Comments = slices.DeleteFunc(m.Comments, func(c artifactComment) bool { return c.ID == r.PathValue("comment") })
 		return nil
 	})
 	if err != nil {
@@ -674,14 +676,14 @@ func (s *docs) uncomment(w http.ResponseWriter, r *http.Request) error {
 }
 
 // reply opens a comment that was done again, with what is still wrong. It waits to be sent.
-func (s *docs) reply(w http.ResponseWriter, r *http.Request) error {
+func (s *artifacts) reply(w http.ResponseWriter, r *http.Request) error {
 	var a struct {
 		Text string `json:"text"`
 	}
 	if err := body(r, &a); err != nil {
 		return err
 	}
-	err := s.on(r.PathValue("id"), func(m *doc) error {
+	err := s.on(r.PathValue("id"), func(m *artifact) error {
 		for i := range m.Comments {
 			if c := &m.Comments[i]; c.ID == r.PathValue("comment") {
 				c.Reply, c.State = a.Text, "draft"
@@ -697,7 +699,7 @@ func (s *docs) reply(w http.ResponseWriter, r *http.Request) error {
 }
 
 // sendComments gives every waiting comment to a session, as one message.
-func (s *docs) sendComments(w http.ResponseWriter, r *http.Request) error {
+func (s *artifacts) sendComments(w http.ResponseWriter, r *http.Request) error {
 	var a struct {
 		To string `json:"to"`
 	}
@@ -709,7 +711,7 @@ func (s *docs) sendComments(w http.ResponseWriter, r *http.Request) error {
 	m := s.m[id]
 	if m == nil {
 		s.mu.Unlock()
-		return gone("The doc")
+		return gone("The artifact")
 	}
 	var texts []string
 	var b strings.Builder
@@ -734,10 +736,10 @@ func (s *docs) sendComments(w http.ResponseWriter, r *http.Request) error {
 	if len(texts) == 0 {
 		return wrong("No comment waits to be sent.")
 	}
-	text := fmt.Sprintf("I commented on the doc %q:\n%s\n<devbox>\nRead it with `devbox doc read %s`, change it with `devbox doc edit`, and close each comment with `devbox doc resolve %s <id> --note \"<what you changed>\"`.\n</devbox>", title, b.String(), id, id)
+	text := fmt.Sprintf("I commented on the artifact %q:\n%s\n<devbox>\nRead it with `devbox artifact read %s`, change it with `devbox artifact edit`, and close each comment with `devbox artifact resolve %s <id> --note \"<what you changed>\"`.\n</devbox>", title, b.String(), id, id)
 	to := a.To
 	if to == "" || to == "new" {
-		started, err := s.d.begin(r.Context(), devapi.Start{Agent: agent, Text: text, Repo: repo, Doc: id, Title: "Comments on " + title}, "")
+		started, err := s.d.begin(r.Context(), devapi.Start{Agent: agent, Text: text, Repo: repo, Artifact: id, Title: "Comments on " + title}, "")
 		if err != nil {
 			return err
 		}
@@ -756,7 +758,7 @@ func (s *docs) sendComments(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	err := s.on(id, func(m *doc) error {
+	err := s.on(id, func(m *artifact) error {
 		for i := range m.Comments {
 			if m.Comments[i].State == "draft" {
 				m.Comments[i].State, m.Comments[i].Session = "sent", to
@@ -770,14 +772,14 @@ func (s *docs) sendComments(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, map[string]string{"id": to})
 }
 
-// What agents do, with `devbox doc`
+// What agents do, with `devbox artifact`
 
-// byName is a doc by its id or its title.
-func (s *docs) byName(name string) *doc {
+// byName is an artifact by its id or its title.
+func (s *artifacts) byName(name string) *artifact {
 	if m := s.m[name]; m != nil && m.Deleted == 0 {
 		return m
 	}
-	var hit *doc
+	var hit *artifact
 	n := 0
 	for _, m := range s.m {
 		if m.Deleted != 0 {
@@ -797,15 +799,15 @@ func (s *docs) byName(name string) *doc {
 	return nil
 }
 
-// worked notes that a session read or changed a doc: it opens beside the session.
-func (s *docs) worked(m *doc, session string, writes bool) {
+// worked notes that a session read or changed an artifact: it opens beside the session.
+func (s *artifacts) worked(m *artifact, session string, writes bool) {
 	o, err := s.d.session(session)
 	if err != nil {
 		return
 	}
 	k := o.now()
-	m.Sessions = slices.DeleteFunc(m.Sessions, func(x docSession) bool { return x.ID == k.ID })
-	m.Sessions = append([]docSession{{k.ID, k.Title, k.Agent, s.d.now()}}, m.Sessions...)
+	m.Sessions = slices.DeleteFunc(m.Sessions, func(x artifactSession) bool { return x.ID == k.ID })
+	m.Sessions = append([]artifactSession{{k.ID, k.Title, k.Agent, s.d.now()}}, m.Sessions...)
 	m.Sessions = m.Sessions[:min(len(m.Sessions), 10)]
 	if writes {
 		m.writing = k.Agent
@@ -822,14 +824,14 @@ func (s *docs) worked(m *doc, session string, writes bool) {
 		s.told(m)
 	})
 	o.keep(func(k *kept) {
-		if !slices.Contains(k.Docs, m.ID) {
-			k.Docs = append(k.Docs[:len(k.Docs):len(k.Docs)], m.ID)
+		if !slices.Contains(k.Artifacts, m.ID) {
+			k.Artifacts = append(k.Artifacts[:len(k.Artifacts):len(k.Artifacts)], m.ID)
 		}
-		k.Doc = m.ID
+		k.Artifact = m.ID
 	})
 }
 
-type docAsk struct {
+type artifactAsk struct {
 	Session string      `json:"session"`
 	Name    string      `json:"name"`
 	Text    string      `json:"text"`
@@ -843,10 +845,10 @@ type docAsk struct {
 	Repo    string      `json:"repo"`
 }
 
-// command is `devbox doc`: what an agent (or a person in a terminal) asks, and the answer it
+// command is `devbox artifact`: what an agent (or a person in a terminal) asks, and the answer it
 // reads.
-func (s *docs) command(w http.ResponseWriter, r *http.Request) error {
-	var a docAsk
+func (s *artifacts) command(w http.ResponseWriter, r *http.Request) error {
+	var a artifactAsk
 	if err := body(r, &a); err != nil {
 		return err
 	}
@@ -869,16 +871,16 @@ func (s *docs) command(w http.ResponseWriter, r *http.Request) error {
 			}
 			fmt.Fprintf(&b, "%s  %q  %s  changed %s  %d open comments\n", m.ID, m.Title, cmp.Or(m.Repo, "no repository"), time.UnixMilli(m.Changed).Format("2006-01-02 15:04"), open)
 		}
-		return say(cmp.Or(b.String(), "There are no docs yet.\n"))
+		return say(cmp.Or(b.String(), "There are no artifacts yet.\n"))
 	case "new":
 		if a.Name == "" {
-			return wrong("A doc needs a name.")
+			return wrong("An artifact needs a name.")
 		}
 		s.mu.Lock()
 		for _, m := range s.m {
 			if m.Deleted == 0 && strings.EqualFold(m.Title, a.Name) {
 				s.mu.Unlock()
-				return refused(fmt.Sprintf("There is a doc %q already: change it with `devbox doc edit %s`, or take another name.", m.Title, m.ID))
+				return refused(fmt.Sprintf("There is an artifact %q already: change it with `devbox artifact edit %s`, or take another name.", m.Title, m.ID))
 			}
 		}
 		s.mu.Unlock()
@@ -900,10 +902,10 @@ func (s *docs) command(w http.ResponseWriter, r *http.Request) error {
 	m := s.byName(a.Name)
 	s.mu.Unlock()
 	if m == nil {
-		return problem{http.StatusNotFound, devapi.CodeGone, fmt.Sprintf("There is no doc %q. `devbox doc list` shows them.", a.Name)}
+		return problem{http.StatusNotFound, devapi.CodeGone, fmt.Sprintf("There is no artifact %q. `devbox artifact list` shows them.", a.Name)}
 	}
 	var text string
-	err := s.on(m.ID, func(m *doc) error {
+	err := s.on(m.ID, func(m *artifact) error {
 		switch do {
 		case "read":
 			s.worked(m, a.Session, false)
@@ -945,7 +947,7 @@ func (s *docs) command(w http.ResponseWriter, r *http.Request) error {
 			text = link + "\n"
 			return err
 		}
-		return wrong("devbox doc has no " + do + ".")
+		return wrong("devbox artifact has no " + do + ".")
 	})
 	if err != nil {
 		return err
@@ -955,7 +957,7 @@ func (s *docs) command(w http.ResponseWriter, r *http.Request) error {
 
 // replace changes passages. An element the user is writing in is theirs: it stays, and the
 // agent gets its words.
-func (s *docs) replace(m *doc, a docAsk, by string) (string, error) {
+func (s *artifacts) replace(m *artifact, a artifactAsk, by string) (string, error) {
 	edits := a.Edits
 	if a.Old != "" || a.New != "" {
 		edits = append(edits, [2]string{a.Old, a.New})
@@ -971,7 +973,7 @@ func (s *docs) replace(m *doc, a docAsk, by string) (string, error) {
 		case e[0] == "":
 			text = strings.TrimRight(text, "\n") + "\n\n" + e[1] + "\n"
 		case n == 0:
-			return "", refused(fmt.Sprintf("%q is not in the doc as it is now. Read it again: it may have changed.", short(e[0], 80)))
+			return "", refused(fmt.Sprintf("%q is not in the artifact as it is now. Read it again: it may have changed.", short(e[0], 80)))
 		case n > 1 && !a.All:
 			return "", refused(fmt.Sprintf("%q is in it %d times. Give more of the text around it, or --all.", short(e[0], 80), n))
 		default:
@@ -1023,7 +1025,7 @@ func (s *docs) replace(m *doc, a docAsk, by string) (string, error) {
 
 var imageName = regexp.MustCompile(`^[0-9a-f]{12}\.(png|jpe?g|gif|webp|svg|avif)$`)
 
-func (s *docs) image(file string) (string, error) {
+func (s *artifacts) image(file string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(file))
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -1036,10 +1038,10 @@ func (s *docs) image(file string) (string, error) {
 	if err := os.WriteFile(filepath.Join(s.d.o.Artifacts, "images", name), data, 0o600); err != nil {
 		return "", err
 	}
-	return "![" + strings.TrimSuffix(filepath.Base(file), ext) + "](" + devapi.Version + "/docs/images/" + name + ")", nil
+	return "![" + strings.TrimSuffix(filepath.Base(file), ext) + "](" + devapi.Version + "/artifacts/images/" + name + ")", nil
 }
 
-func (s *docs) picture(w http.ResponseWriter, r *http.Request) error {
+func (s *artifacts) picture(w http.ResponseWriter, r *http.Request) error {
 	name := r.PathValue("name")
 	if !imageName.MatchString(name) {
 		return gone("The picture")
@@ -1048,7 +1050,7 @@ func (s *docs) picture(w http.ResponseWriter, r *http.Request) error {
 }
 
 // keep commits and pushes what changes, and sees what changes without devrexd.
-func (s *docs) keep(ctx context.Context) {
+func (s *artifacts) keep(ctx context.Context) {
 	if s.d.o.Artifacts == "" {
 		return
 	}
@@ -1074,7 +1076,7 @@ func (s *docs) keep(ctx context.Context) {
 				if m := s.m[id]; m != nil {
 					s.told(m)
 				} else {
-					s.d.say("doc", map[string]any{"id": id})
+					s.d.say("artifact", map[string]any{"id": id})
 				}
 			}
 			s.empty()
@@ -1084,7 +1086,7 @@ func (s *docs) keep(ctx context.Context) {
 }
 
 // empty removes what was deleted 30 days ago.
-func (s *docs) empty() {
+func (s *artifacts) empty() {
 	old := s.d.o.Now().Add(-binDays).UnixMilli()
 	for id, m := range s.m {
 		if m.Deleted != 0 && m.Deleted < old {
@@ -1100,12 +1102,12 @@ func (s *docs) empty() {
 	}
 }
 
-func (s *docs) git(ctx context.Context, args ...string) (string, error) {
+func (s *artifacts) git(ctx context.Context, args ...string) (string, error) {
 	return s.d.git(ctx, s.d.o.Artifacts, args...)
 }
 
 // setUp makes ~/artifacts a git repository, with what GitHub has of it, or a new private one.
-func (s *docs) setUp(ctx context.Context) {
+func (s *artifacts) setUp(ctx context.Context) {
 	if _, err := s.git(ctx, "rev-parse", "--git-dir"); err != nil || !isDir(filepath.Join(s.d.o.Artifacts, ".git")) {
 		if _, err := s.git(ctx, "init", "--quiet", "--initial-branch=main"); err != nil {
 			s.failed(err)
@@ -1116,10 +1118,10 @@ func (s *docs) setUp(ctx context.Context) {
 	s.connect(ctx)
 }
 
-// connect finds the docs' repository on GitHub, or makes it.
-func (s *docs) connect(ctx context.Context) bool {
+// connect finds the artifacts' repository on GitHub, or makes it.
+func (s *artifacts) connect(ctx context.Context) bool {
 	if url, err := s.git(ctx, "remote", "get-url", "origin"); err == nil {
-		s.named(url)
+		s.named(s.renamed(ctx, url))
 		return true
 	}
 	login, err := s.d.run(ctx, "gh", "api", "user", "--jq", ".login")
@@ -1127,9 +1129,9 @@ func (s *docs) connect(ctx context.Context) bool {
 		s.failed(err)
 		return false
 	}
-	name := strings.TrimSpace(login) + "/devbox-docs"
+	name := strings.TrimSpace(login) + "/devbox-artifacts"
 	if _, err := s.d.run(ctx, "gh", "repo", "view", name, "--json", "name"); err != nil {
-		if _, err := s.d.run(ctx, "gh", "repo", "create", name, "--private", "--description", "The docs of my devbox, kept by DevRex"); err != nil {
+		if _, err := s.d.run(ctx, "gh", "repo", "create", name, "--private", "--description", "The artifacts of my devbox, kept by DevRex"); err != nil {
 			s.failed(err)
 			return false
 		}
@@ -1151,17 +1153,37 @@ func (s *docs) connect(ctx context.Context) bool {
 	return true
 }
 
-func (s *docs) named(url string) {
-	name := strings.TrimSuffix(url, ".git")
-	if parts := strings.Split(name, "/"); len(parts) >= 2 {
-		name = parts[len(parts)-2] + "/" + parts[len(parts)-1]
+// renamed follows the repository to the name it has on GitHub now: its old name still leads there,
+// and is not what anybody looks for.
+func (s *artifacts) renamed(ctx context.Context, url string) string {
+	was := repoOf(url)
+	is, err := s.d.run(ctx, "gh", "repo", "view", was, "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+	if is = strings.TrimSpace(is); err != nil || is == "" || is == was || !strings.HasSuffix(strings.TrimSuffix(url, ".git"), was) {
+		return url
 	}
-	s.mu.Lock()
-	s.repo = name
-	s.mu.Unlock()
+	to := strings.TrimSuffix(strings.TrimSuffix(url, ".git"), was) + is + ".git"
+	if _, err := s.git(ctx, "remote", "set-url", "origin", to); err != nil {
+		return url
+	}
+	return to
 }
 
-func (s *docs) pull(ctx context.Context) {
+// repoOf is owner/name of a repository's address.
+func repoOf(url string) string {
+	name := strings.TrimSuffix(url, ".git")
+	if parts := strings.Split(name, "/"); len(parts) >= 2 {
+		return parts[len(parts)-2] + "/" + parts[len(parts)-1]
+	}
+	return name
+}
+
+func (s *artifacts) named(url string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.repo = repoOf(url)
+}
+
+func (s *artifacts) pull(ctx context.Context) {
 	if _, err := s.git(ctx, "rebase", "--quiet", "origin/main"); err != nil {
 		_, _ = s.git(ctx, "rebase", "--abort")
 		if _, err := s.git(ctx, "merge", "--quiet", "--allow-unrelated-histories", "--strategy-option=ours", "--message=Bring both together", "origin/main"); err != nil {
@@ -1179,7 +1201,7 @@ func (s *docs) pull(ctx context.Context) {
 	s.mu.Unlock()
 }
 
-func (s *docs) failed(err error) {
+func (s *artifacts) failed(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.problem == "" {
@@ -1189,7 +1211,7 @@ func (s *docs) failed(err error) {
 }
 
 // commit writes every change down in git at once.
-func (s *docs) commit(ctx context.Context) {
+func (s *artifacts) commit(ctx context.Context) {
 	if s.d.o.Artifacts == "" || !isDir(filepath.Join(s.d.o.Artifacts, ".git")) {
 		return
 	}
@@ -1202,7 +1224,7 @@ func (s *docs) commit(ctx context.Context) {
 	if err != nil || text == "" {
 		return
 	}
-	about := "Docs"
+	about := "Artifacts"
 	for name := range strings.SplitSeq(text, "\n") {
 		s.mu.Lock()
 		if m := s.m[strings.TrimSuffix(name, ".md")]; m != nil && len(m.Versions) > 0 {
@@ -1212,12 +1234,12 @@ func (s *docs) commit(ctx context.Context) {
 		s.mu.Unlock()
 	}
 	if _, err := s.git(ctx, "-c", "user.name=DevRex", "-c", "user.email=devrex@devbox.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "--message", about); err != nil {
-		s.d.log.Warn("the docs were not committed", "error", err)
+		s.d.log.Warn("the artifacts were not committed", "error", err)
 	}
 }
 
 // push gives GitHub what it does not have, and says when to try again.
-func (s *docs) push(ctx context.Context) time.Duration {
+func (s *artifacts) push(ctx context.Context) time.Duration {
 	if url, err := s.git(ctx, "remote", "get-url", "origin"); err == nil {
 		s.named(url)
 	} else if !s.connect(ctx) {
@@ -1249,29 +1271,29 @@ func (s *docs) push(ctx context.Context) time.Duration {
 		s.mu.Lock()
 		s.waiting = n
 		s.mu.Unlock()
-		s.d.say("doc", map[string]any{"id": "~"})
+		s.d.say("artifact", map[string]any{"id": "~"})
 		return time.Minute
 	}
 	s.reached(0)
 	return 0
 }
 
-func (s *docs) reached(n int) {
+func (s *artifacts) reached(n int) {
 	s.mu.Lock()
 	was := s.problem != ""
 	s.waiting, s.problem = n, ""
 	s.mu.Unlock()
 	if was {
-		s.d.say("doc", map[string]any{"id": "~"})
+		s.d.say("artifact", map[string]any{"id": "~"})
 	}
 }
 
-// ill says why the docs are not backed up, once that has been so for an hour.
-func (s *docs) ill() []string {
+// ill says why the artifacts are not backed up, once that has been so for an hour.
+func (s *artifacts) ill() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.problem != "" && s.d.o.Now().Sub(s.since) > time.Hour {
-		return []string{"docs are not backed up: " + s.problem}
+		return []string{"artifacts are not backed up: " + s.problem}
 	}
 	return []string{}
 }

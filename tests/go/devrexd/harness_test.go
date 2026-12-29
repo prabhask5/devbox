@@ -27,6 +27,7 @@ import (
 
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/devrexd"
+	"github.com/prabhask5/devbox/tests/fakes/agents"
 	"github.com/prabhask5/devbox/tests/fakes/claude"
 	"github.com/prabhask5/devbox/tests/fakes/model"
 	"github.com/prabhask5/devbox/tests/fakes/rex"
@@ -40,8 +41,15 @@ func TestMain(m *testing.M) {
 		switch os.Args[1] {
 		case "fake-claude":
 			os.Exit(claude.Main(os.Args[2:]))
-		case "session", "hook", "relay", "mcp", "doc", "ask", "show", "schedule", "machine", "mac", "check":
+		case "fake-codex":
+			os.Exit(agents.Codex(os.Args[2:]))
+		case "fake-opencode":
+			os.Exit(agents.OpenCode(os.Args[2:]))
+		case "session", "hook", "relay", "mcp", "artifact", "doc", "ask", "show", "schedule", "machine", "mac", "check":
 			os.Exit(devrexd.Main("test", os.Args[1:]))
+		}
+		if !strings.HasPrefix(os.Args[1], "-") {
+			os.Exit(1) // a command of devbox's that is not devrexd's: there is no devbox here
 		}
 	}
 	os.Exit(m.Run())
@@ -88,10 +96,13 @@ func start(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PATH", filepath.Join(home, ".local/bin")+":"+os.Getenv("PATH"))
 	// The commands of devbox's that agents use are devrexd's.
 	h.program("devbox", "exec '"+self+"' \"$@\"")
 	if !real {
-		h.program("claude", "exec '"+self+"' fake-claude \"$@\"")
+		for _, name := range []string{"claude", "codex", "opencode"} {
+			h.program(name, "exec '"+self+"' fake-"+name+" \"$@\"")
+		}
 	}
 	h.repo("app")
 	runtime := filepath.Join(home, "run")

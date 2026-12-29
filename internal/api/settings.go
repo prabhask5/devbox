@@ -15,9 +15,12 @@ import (
 var defaults = map[string]string{
 	"notify": `{"needs":"now","system":"now"}`,
 	"quiet":  `{"on":true,"from":"22:00","to":"07:00","zone":"UTC"}`,
-	"start":  `{"agent":"last","model":"","effort":""}`,
-	"keys":   `["esc","tab","ctrl","←","↑","↓","→","/"]`,
-	"look":   `"system"`,
+	"start":  `{"agent":"last"}`,
+	// What a new session of each agent starts with; "" is what the agent takes by itself.
+	"models":  `{"cc":"","cx":"","oc":""}`,
+	"efforts": `{"cc":"","cx":"","oc":""}`,
+	"keys":    `["esc","tab","ctrl","←","↑","↓","→","/"]`,
+	"look":    `"system"`,
 }
 
 // setting reads one of the settings into v.
@@ -55,12 +58,13 @@ func (a *API) getSettings(w http.ResponseWriter, r *http.Request, _ *visitor) {
 		a.failed(w, r, err)
 		return
 	}
-	hash, _, err := a.pinState(r.Context())
+	code, err := a.passcode(r.Context())
 	if err != nil {
 		a.failed(w, r, err)
 		return
 	}
-	all["pin"], _ = json.Marshal(hash != "")
+	all["passcode"], _ = json.Marshal(code.hash != "")
+	all["digits"], _ = json.Marshal(code.digits)
 	all["version"], _ = json.Marshal(a.o.Version)
 	devapi.Write(w, http.StatusOK, all)
 }

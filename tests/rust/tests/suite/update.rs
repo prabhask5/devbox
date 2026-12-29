@@ -803,17 +803,17 @@ fn an_embedders_work_comes_before_the_update() {
 }
 
 /// An update at a terminal that brings DevRex ends as a first `up` does: with the link that makes
-/// the passkey. At night the command is said.
+/// the passcode. At night the command is said.
 #[test]
-fn an_update_ends_with_the_passkey_while_nobody_can_sign_in() {
+fn an_update_ends_with_the_passcode_while_nobody_can_sign_in() {
     use devbox_core::commands::{self, Front};
     use devbox_core::talk::Answers;
-    use devbox_tests::hosts::{LINK, NO_PASSKEY};
+    use devbox_tests::hosts::{LINK, NOBODY_IN};
 
     let updated = |yes: bool| {
         let (system, _) = host(|_| printed(""));
         publish(&system, "v1.2.0", false);
-        NO_PASSKEY.set(true);
+        NOBODY_IN.set(true);
         LINK.set(vec!["new", "used"]);
         let agree = |_: &str, _: bool| Some("y".to_owned());
         let terminal = Answers::new(&agree);
@@ -826,5 +826,5 @@ fn an_update_ends_with_the_passkey_while_nobody_can_sign_in() {
     assert!(out.contains("https://dev.example.com/link/"), "{out}");
     assert!(out.ends_with("Your devbox is ready.\n"), "{out}");
     let out = updated(true);
-    assert!(out.contains("Nobody can sign in to DevRex yet: `devbox passkey`"), "{out}");
+    assert!(out.contains("Nobody can sign in to DevRex yet: `devbox passcode`"), "{out}");
 }

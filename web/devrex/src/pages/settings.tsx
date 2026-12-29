@@ -31,7 +31,7 @@ const whenOf = (w: When): string => WHEN.find((x) => x.value === w)?.label ?? ""
 export const REFUSED = "It did not let DevRex in. Sign in again from here";
 
 export function Settings({ at }: { at?: string }): JSX.Element {
-  const { phone, backend, go, toast } = useUi();
+  const { phone, backend, go, toast, refused } = useUi();
   const all = usePart((s) => s.settings);
   useEffect(() => backend.need("settings"), []);
   useEffect(() => {
@@ -197,11 +197,11 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
     store.set({ settings: { ...all, ...change } });
     backend.act({ do: "set", key, value }).then(
       () => {
-        toast(said, { tick: true, ms: 2000 });
+        toast(said);
       },
       () => {
         if (had !== undefined) store.set({ settings: had });
-        toast("It was not saved");
+        refused();
       },
     );
   };
@@ -213,7 +213,7 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
         else if (to !== undefined) location.assign(to);
       },
       (e: unknown) => {
-        toast(e instanceof Error ? e.message : "devbox did not answer");
+        refused();
       },
     );
   };
@@ -436,7 +436,7 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
                     const { mac: _, ...rest } = all;
                     void backend.act({ do: "set", key: "mac.remove", value: true });
                     store.set({ settings: rest });
-                    toast("Your Mac was disconnected", { tick: true });
+                    toast("Your Mac was disconnected");
                   }}
                 >
                   Disconnect
@@ -649,7 +649,7 @@ const Pick = ({
 );
 
 function AddConnection({ close }: { close: () => void }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, toast, refused } = useUi();
   const [address, type] = useState("");
   const [name, call] = useState("");
   const box = useRef<HTMLInputElement>(null);
@@ -703,11 +703,11 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
             backend.act({ do: "set", key: "connection.add", value }).then(
               ({ id }) => {
                 close();
-                if (id === undefined) toast(`${value.name} was added`, { tick: true });
+                if (id === undefined) toast(`${value.name} was added`);
                 else location.assign(id);
               },
               (e: unknown) => {
-                toast(e instanceof Error ? e.message : "It was not added");
+                refused();
               },
             );
           }}
@@ -721,7 +721,7 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
 
 /** One line that lets a new computer in, once, for ten minutes. */
 function Connect(): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, toast, refused } = useUi();
   const [line, know] = useState<string>();
   useEffect(() => {
     let on = true;
@@ -759,7 +759,7 @@ function Connect(): JSX.Element {
               if (line === undefined || line === "") return;
               navigator.clipboard.writeText(line).then(
                 () => {
-                  toast("Copied", { tick: true });
+                  toast("Copied");
                 },
                 () => {
                   toast("This browser does not let a page copy");
@@ -776,7 +776,7 @@ function Connect(): JSX.Element {
 }
 
 function Repos({ all }: { all: All }): JSX.Element {
-  const { backend, toast, begin } = useUi();
+  const { backend, toast, refused, begin } = useUi();
   const [open, show] = useState(false);
   const [busy, set] = useState(false);
   // What differs comes first; the rest that is current folds into one row.
@@ -828,11 +828,11 @@ function Repos({ all }: { all: All }): JSX.Element {
             backend.act({ do: "set", key: "sync", value: true }).then(
               () => {
                 set(false);
-                toast("Every repo is current", { tick: true });
+                toast("Every repo is current");
               },
               () => {
                 set(false);
-                toast("The sync did not finish");
+                refused();
               },
             );
           }}
@@ -847,13 +847,13 @@ function Repos({ all }: { all: All }): JSX.Element {
           )}
         </Btn>
       </div>
-      {all.docsRepo === null ? null : (
-        <Card title="Docs">
-          <Row title="Backed up to" about={`${all.docsRepo.name}, private`}>
+      {all.artifactsRepo === null ? null : (
+        <Card title="Artifacts">
+          <Row title="Backed up to" about={`${all.artifactsRepo.name}, private`}>
             <span class="val">
-              {all.docsRepo.waiting === 0
+              {all.artifactsRepo.waiting === 0
                 ? "Current"
-                : `${String(all.docsRepo.waiting)} ${plural(all.docsRepo.waiting, "change")} waiting`}
+                : `${String(all.artifactsRepo.waiting)} ${plural(all.artifactsRepo.waiting, "change")} waiting`}
             </span>
           </Row>
         </Card>
@@ -863,7 +863,7 @@ function Repos({ all }: { all: All }): JSX.Element {
 }
 
 function PinSheet({ close, set }: { close: () => void; set: boolean }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, toast, refused } = useUi();
   const [pin, type] = useState("");
   const box = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -889,11 +889,11 @@ function PinSheet({ close, set }: { close: () => void; set: boolean }): JSX.Elem
             backend.act({ do: "set", key: "pin", value: pin }).then(
               () => {
                 close();
-                toast("Saved. The new PIN works now", { tick: true });
+                toast("Saved. The new PIN works now");
               },
               (e: unknown) => {
                 type("");
-                toast(e instanceof Error ? e.message : "It was not saved");
+                refused();
               },
             );
           }}

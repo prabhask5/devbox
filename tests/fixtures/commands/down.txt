@@ -13,7 +13,7 @@
   remove the user devbox-gateway
 and would keep:
   the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
-  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, your passkeys, and what DevRex keeps
+  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, your passcode and passkeys, and what DevRex keeps
   /etc/devbox/authorized_keys: the keys that are let in over SSH
 
 The devbox's VM devbox, with everything on it
@@ -52,5 +52,5 @@ Taken down:
   removed the user devbox-gateway
 Kept:
   the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
-  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, your passkeys, and what DevRex keeps
+  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, your passcode and passkeys, and what DevRex keeps
   /etc/devbox/authorized_keys: the keys that are let in over SSH

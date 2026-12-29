@@ -55,7 +55,7 @@ export const ListShape = (): JSX.Element => (
 
 /** Ended sessions by day, with the search over their prompts and transcripts. */
 function Ended(): JSX.Element {
-  const { backend, toast, go } = useUi();
+  const { backend, toast, refused, go } = useUi();
   const list = usePart((s) => s.history) ?? [];
   const now = useNow(60_000);
   const [words, type] = useState("");
@@ -73,7 +73,7 @@ function Ended(): JSX.Element {
         if (on) find(ids);
       },
       () => {
-        if (on) toast("The search did not answer");
+        if (on) refused();
       },
     );
     return () => {
@@ -117,11 +117,11 @@ function Ended(): JSX.Element {
                     onClick={() => {
                       backend.act({ do: "resume", session: h.id }).then(
                         () => {
-                          toast(`${h.title} goes on`, { tick: true });
+                          toast(`${h.title} goes on`);
                           go(`/sessions/${h.id}`, "push");
                         },
                         () => {
-                          toast("It could not be resumed");
+                          refused();
                         },
                       );
                     }}

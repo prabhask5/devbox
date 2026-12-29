@@ -2,12 +2,12 @@ import type { JSX } from "preact";
 import type { Ui } from "../context.ts";
 import { REFUSED } from "../pages/settings.tsx";
 import { PowerUp } from "../pages/stages.tsx";
-import type { ChatItem, Doc, Gate, Machine, Session, Tool, Wake } from "../types.ts";
+import type { ChatItem, Artifact, Gate, Machine, Session, Tool, Wake } from "../types.ts";
 import type { ClipName } from "../mech/clips.ts";
 import type { Id } from "./catalog.ts";
 import { SAID, DIFF, NONE, planChat, saved, standing } from "./chats.ts";
 import type { PlanScene, Scene } from "./chats.ts";
-import { COMMENTS, VERSIONS, notes, passkey, plan } from "./docs.ts";
+import { COMMENTS, VERSIONS, notes, passkey, plan } from "./artifacts.ts";
 import { Editor, Lock, Solo } from "./props.tsx";
 import { blank, load, now, savedPage, sessions } from "./world.ts";
 import type { World } from "./world.ts";
@@ -88,39 +88,39 @@ const inScene =
 function planned(
   { world, put }: Stagehand,
   k: PlanScene,
-  doc: Partial<Doc> = {},
+  artifact: Partial<Artifact> = {},
   change: Partial<Session> = {},
 ): void {
   world.chatSet("passkey", planChat(k));
-  world.docs.set("passkey", passkey(doc, now()));
-  world.doc("passkey", {});
+  world.artifacts.set("passkey", passkey(artifact, now()));
+  world.artifact("passkey", {});
   const { ask: _, ...had } = sessions().find((x) => x.id === "passkey") ?? blank("cc", "", "");
   const status = {
     asked: "Thinking",
-    writes: "Writing a doc",
+    writes: "Writing an artifact",
     done: "Finished",
-    sent: "Changing the doc",
-    changing: "Changing the doc",
+    sent: "Changing the artifact",
+    changing: "Changing the artifact",
     changed: "Finished",
     start: "Starting",
-    reads: "Reading a doc",
+    reads: "Reading an artifact",
     builds: "Writing code",
   }[k];
   world.put({
     ...had,
     state: status === "Finished" ? "idle" : "run",
     status,
-    docs: ["passkey"],
-    doc: "passkey",
+    artifacts: ["passkey"],
+    artifact: "passkey",
     ...change,
   });
   put("/sessions/passkey");
 }
-/** On the phone the doc is one of three views. */
+/** On the phone the artifact is one of three views. */
 const toDoc = ({ phone, tap }: Stagehand): void => {
-  if (phone) tap(".tog button", "Doc");
+  if (phone) tap(".tog button", "Artifact");
 };
-const inDoc = (s: string): string => `.doc ${s}`;
+const inDoc = (s: string): string => `.artifact ${s}`;
 
 async function boot({ world, wait }: Stagehand): Promise<void> {
   void world.wake();
@@ -460,36 +460,36 @@ export const PLAYS: Record<Id, Play> = {
     await s.wait(3400);
   },
 
-  // A doc beside its session
-  "doc-make": async (s) => {
+  // An artifact beside its session
+  "artifact-make": async (s) => {
     const { world, wait } = s;
     world.chatSet("passkey", planChat("asked"));
-    world.docs.set("passkey", passkey({ title: "Passkey sign-in plan" }, now()));
-    planned(s, "asked", {}, { docs: [] });
+    world.artifacts.set("passkey", passkey({ title: "Passkey sign-in plan" }, now()));
+    planned(s, "asked", {}, { artifacts: [] });
     await wait(1200);
     const whole = plan();
-    world.docs.set("passkey", { ...passkey({ blocks: [] }, now()), writing: "cc" });
-    world.doc("passkey", {});
+    world.artifacts.set("passkey", { ...passkey({ blocks: [] }, now()), writing: "cc" });
+    world.artifact("passkey", {});
     world.chatSet("passkey", planChat("writes"));
-    world.session("passkey", { docs: ["passkey"], doc: "passkey", status: "Writing a doc" });
+    world.session("passkey", { artifacts: ["passkey"], artifact: "passkey", status: "Writing an artifact" });
     await wait(900);
     toDoc(s);
     await wait(300);
     const pause = [300, 520, 560, 200, 620, 180, 260, 240, 330, 300, 200, 380, 200, 400];
     for (let i = 1; i <= whole.length; i++) {
-      world.doc("passkey", { blocks: whole.slice(0, i) });
+      world.artifact("passkey", { blocks: whole.slice(0, i) });
       s.see(inDoc(`[data-b="b${String(i)}"]`), 40);
       await wait(pause[i - 1] ?? 300);
     }
     await wait(500);
-    world.doc("passkey", ({ writing: _, ...d }) => d);
+    world.artifact("passkey", ({ writing: _, ...d }) => d);
     world.chatSet("passkey", planChat("done"));
     world.session("passkey", { state: "idle", status: "Finished" });
     s.see(inDoc('[data-b="b1"]'), 0);
     await wait(2000);
   },
-  "doc-read": readPlan,
-  "doc-comment": async (s) => {
+  "artifact-read": readPlan,
+  "artifact-comment": async (s) => {
     const { wait, tap, type, see, phone } = s;
     planned(s, "done");
     await wait(600);
@@ -537,7 +537,7 @@ export const PLAYS: Record<Id, Play> = {
     }
     await wait(1500);
   },
-  "doc-fix": async (s) => {
+  "artifact-fix": async (s) => {
     const { world, wait, tap, see } = s;
     planned(s, "done", { comments_: notes("draft") });
     await wait(500);
@@ -546,9 +546,9 @@ export const PLAYS: Record<Id, Play> = {
     tap("[data-send]");
     await wait(300);
     world.chatSet("passkey", planChat("sent"));
-    world.session("passkey", { state: "run", status: "Changing the doc" });
+    world.session("passkey", { state: "run", status: "Changing the artifact" });
     await wait(1000);
-    world.doc("passkey", { writing: "cc" });
+    world.artifact("passkey", { writing: "cc" });
     world.chatSet("passkey", planChat("changing"));
     await wait(600);
     const after = plan({ access: true, pin: true, rest: true });
@@ -568,12 +568,12 @@ export const PLAYS: Record<Id, Play> = {
       });
       await wait(ms - 1300);
     }
-    world.doc("passkey", ({ writing: _, ...d }) => ({ ...d, versions: VERSIONS }));
+    world.artifact("passkey", ({ writing: _, ...d }) => ({ ...d, versions: VERSIONS }));
     world.chatSet("passkey", planChat("changed"));
     world.session("passkey", { state: "idle", status: "Finished" });
     await wait(2200);
   },
-  "doc-reply": async (s) => {
+  "artifact-reply": async (s) => {
     planned(s, "changed", {
       blocks: plan({ access: true, pin: true, rest: true }),
       comments_: notes("done"),
@@ -592,7 +592,7 @@ export const PLAYS: Record<Id, Play> = {
       ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await s.wait(1800);
   },
-  "doc-edit": async (s) => {
+  "artifact-edit": async (s) => {
     planned(s, "done");
     await s.wait(500);
     toDoc(s);
@@ -613,7 +613,7 @@ export const PLAYS: Record<Id, Play> = {
     s.tap(inDoc('[data-b="b10"] .box8'));
     await s.wait(1700);
   },
-  "doc-both": async (s) => {
+  "artifact-both": async (s) => {
     const { world, wait } = s;
     planned(s, "changing", { writing: "cc" });
     await wait(500);
@@ -646,10 +646,10 @@ export const PLAYS: Record<Id, Play> = {
     await typed;
     await wait(400);
     document.querySelector<HTMLElement>(`${at} textarea`)?.blur();
-    world.doc("passkey", { kept: ["b8"] });
+    world.artifact("passkey", { kept: ["b8"] });
     await wait(2200);
   },
-  "doc-raw": async (s) => {
+  "artifact-raw": async (s) => {
     planned(s, "done");
     await s.wait(400);
     toDoc(s);
@@ -659,7 +659,7 @@ export const PLAYS: Record<Id, Play> = {
     }
     await s.wait(1400);
   },
-  "doc-versions": async (s) => {
+  "artifact-versions": async (s) => {
     planned(s, "changed", {
       blocks: plan({ access: true, pin: true, rest: true }),
       versions: VERSIONS,
@@ -680,8 +680,8 @@ export const PLAYS: Record<Id, Play> = {
     s.tap(".dver .btn.p");
     await s.wait(2600);
   },
-  "doc-many": async (s) => {
-    planned(s, "builds", {}, { docs: ["passkey", "reader", "rules"] });
+  "artifact-many": async (s) => {
+    planned(s, "builds", {}, { artifacts: ["passkey", "reader", "rules"] });
     await s.wait(400);
     toDoc(s);
     await s.wait(300);
@@ -694,17 +694,17 @@ export const PLAYS: Record<Id, Play> = {
     s.tap(".dall");
     await s.wait(1900);
   },
-  "doc-lit": async (s) => {
-    planned(s, "builds", {}, { docs: ["passkey", "rules"] });
+  "artifact-lit": async (s) => {
+    planned(s, "builds", {}, { artifacts: ["passkey", "rules"] });
     await s.wait(400);
     toDoc(s);
     await s.wait(1300);
-    s.world.session("passkey", { docs: ["passkey", "reader", "rules"], doc: "reader" });
+    s.world.session("passkey", { artifacts: ["passkey", "reader", "rules"], artifact: "reader" });
     await s.wait(2200);
     s.tap(".dchip.lit");
     await s.wait(2100);
   },
-  "doc-drag": async (s) => {
+  "artifact-drag": async (s) => {
     planned(s, "builds");
     await s.wait(900);
     const w = document.querySelector<HTMLElement>(".sess")?.offsetWidth ?? 0;
@@ -714,30 +714,30 @@ export const PLAYS: Record<Id, Play> = {
     await s.wait(200);
     await s.drag(".dvd", { x: -0.093 * w, y: 0 }, 700);
     await s.wait(600);
-    for (const t of ["To-dos", "Files", "Docs"]) {
+    for (const t of ["To-dos", "Files", "Artifacts"]) {
       s.tap(".dph .fl button", t);
       await s.wait(1200);
     }
   },
-  "doc-phone": async (s) => {
-    planned(s, "builds", {}, { docs: ["passkey"] });
+  "artifact-phone": async (s) => {
+    planned(s, "builds", {}, { artifacts: ["passkey"] });
     await s.wait(700);
-    s.world.session("passkey", { doc: "rules" });
+    s.world.session("passkey", { artifact: "rules" });
     await s.wait(20);
-    s.world.session("passkey", { doc: "passkey" });
+    s.world.session("passkey", { artifact: "passkey" });
     await s.wait(1300);
-    for (const v of ["Doc", "Terminal", "Chat", "Terminal", "Doc"]) {
+    for (const v of ["Artifact", "Terminal", "Chat", "Terminal", "Artifact"]) {
       s.tap(".tog button", v);
       await s.wait(v === "Terminal" ? 1700 : 1300);
     }
     await s.wait(700);
   },
-  "doc-gone": async (s) => {
+  "artifact-gone": async (s) => {
     planned(s, "builds");
     await s.wait(400);
     toDoc(s);
     await s.wait(1200);
-    s.world.doc("passkey", { deleted: now() });
+    s.world.artifact("passkey", { deleted: now() });
     await s.wait(2200);
     s.tap(".dgone .btn");
     await s.wait(1900);
@@ -745,17 +745,17 @@ export const PLAYS: Record<Id, Play> = {
 
   // Artifacts
   "art-load": async ({ world, put, wait }) => {
-    const { docs } = world.store.state;
-    world.hide("docs");
+    const { artifacts } = world.store.state;
+    world.hide("artifacts");
     put("/artifacts");
     await wait(2200);
-    if (docs !== undefined) world.set({ docs });
+    if (artifacts !== undefined) world.set({ artifacts });
     await wait(1900);
   },
   "art-new-agent": async ({ world, put, wait }) => {
     put("/artifacts");
     await wait(1100);
-    world.docs.set("notif", {
+    world.artifacts.set("notif", {
       ...passkey({}, now()),
       id: "notif",
       title: "Notifications plan",
@@ -763,7 +763,7 @@ export const PLAYS: Record<Id, Play> = {
       pinned: false,
       comments: 0,
     });
-    world.doc("notif", {});
+    world.artifact("notif", {});
     await wait(2800);
   },
   "art-filter": async ({ put, wait, tap, type }) => {
@@ -779,17 +779,17 @@ export const PLAYS: Record<Id, Play> = {
     await wait(500);
   },
   "art-pin": async ({ world, put, wait, tap }) => {
-    world.doc("rules", { pinned: false });
-    world.doc("reader", { pinned: false });
+    world.artifact("rules", { pinned: false });
+    world.artifact("reader", { pinned: false });
     put("/artifacts");
     await wait(1100);
     tap('[data-key="rules"] .pinme');
     await wait(2100);
-    world.doc("rules", { pinned: false });
+    world.artifact("rules", { pinned: false });
     await wait(1700);
   },
   "art-delete": async ({ put, wait, tap, see, phone }) => {
-    // On the phone a doc is deleted from its own menu, which leads back to the list.
+    // On the phone an artifact is deleted from its own menu, which leads back to the list.
     const drop = async (): Promise<void> => {
       if (!phone) {
         tap('[data-key="fonts"] .del8');
@@ -824,19 +824,19 @@ export const PLAYS: Record<Id, Play> = {
     await wait(2800);
   },
   "art-reader": async ({ world, put, wait }) => {
-    world.force("docs/passkey");
+    world.force("artifacts/passkey");
     put("/artifacts/passkey");
     await wait(2200);
-    world.unforce("docs/passkey");
+    world.unforce("artifacts/passkey");
     await wait(1800);
   },
   "art-blank": async ({ world, put, wait, type, tap }) => {
-    const { id = "" } = await world.act({ do: "doc-new" });
+    const { id = "" } = await world.act({ do: "artifact-new" });
     put(`/artifacts/${id}`);
     await wait(500);
     const line = async (n: number, text: string, fast: number): Promise<void> => {
       const b = `n${String(n)}`;
-      if (n > 1) world.doc(id, (d) => ({ ...d, blocks: [...d.blocks, { id: b, t: "p", md: "" }] }));
+      if (n > 1) world.artifact(id, (d) => ({ ...d, blocks: [...d.blocks, { id: b, t: "p", md: "" }] }));
       await wait(120);
       tap(`[data-b="${b}"]`);
       if (document.querySelector(`[data-b="${b}"] .tapbar`) !== null) {
@@ -857,7 +857,7 @@ export const PLAYS: Record<Id, Play> = {
     await wait(1500);
   },
   "art-send": async (s) => {
-    s.world.doc("passkey", { comments_: notes("draft", 1) });
+    s.world.artifact("passkey", { comments_: notes("draft", 1) });
     s.put("/artifacts/passkey");
     await s.wait(1200);
     s.tap("[data-send]");
@@ -877,7 +877,7 @@ export const PLAYS: Record<Id, Play> = {
   "art-start": async (s) => {
     s.put("/artifacts/passkey");
     await s.wait(900);
-    s.ui().begin({ doc: { id: "passkey", title: "Passkey sign-in plan" }, text: "" });
+    s.ui().begin({ artifact: { id: "passkey", title: "Passkey sign-in plan" }, text: "" });
     await s.wait(800);
     await s.type(".nw .prompt", "Read the passkey plan, then build the first step.", 44);
     await s.wait(500);
@@ -888,15 +888,15 @@ export const PLAYS: Record<Id, Play> = {
   "art-git": async ({ world, put, wait }) => {
     put("/artifacts");
     await wait(900);
-    const d = world.store.state.docs;
+    const d = world.store.state.artifacts;
     if (d === undefined) return;
-    world.set({ docs: { ...d, waiting: 2 } });
+    world.set({ artifacts: { ...d, waiting: 2 } });
     await wait(2800);
-    world.set({ docs: d });
+    world.set({ artifacts: d });
     await wait(2400);
   },
   "art-empty": async ({ world, put, wait }) => {
-    world.set({ docs: { list: [], bin: [] } });
+    world.set({ artifacts: { list: [], bin: [] } });
     put("/artifacts");
     await wait(4200);
   },
@@ -1326,19 +1326,19 @@ export const PLAYS: Record<Id, Play> = {
   },
 };
 
-/** "Read the passkey plan, then build it": the doc comes up beside the session as it is read. */
+/** "Read the passkey plan, then build it": the artifact comes up beside the session as it is read. */
 async function readPlan(s: Stagehand): Promise<void> {
   const { world, wait } = s;
   const after = { blocks: plan({ access: true, pin: true, rest: true }) };
-  planned(s, "start", after, { docs: [] });
+  planned(s, "start", after, { artifacts: [] });
   await wait(1100);
   world.chatSet("passkey", planChat("reads"));
-  world.doc("passkey", { reading: true });
-  world.session("passkey", { docs: ["passkey"], doc: "passkey", status: "Reading a doc" });
+  world.artifact("passkey", { reading: true });
+  world.session("passkey", { artifacts: ["passkey"], artifact: "passkey", status: "Reading an artifact" });
   await wait(1500);
   toDoc(s);
   await wait(700);
-  world.doc("passkey", { reading: false });
+  world.artifact("passkey", { reading: false });
   world.chatSet("passkey", planChat("builds"));
   world.session("passkey", { status: "Writing code" });
   await wait(3200);

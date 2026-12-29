@@ -175,7 +175,7 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         (paths.config(), ""),
         (paths.gateway_config(), ""),
         (paths.devrex(), ""),
-        (paths.passkey(), ": the last link that made a passkey"),
+        (paths.passcode(), ": the last link of `devbox passcode`"),
         (paths.ssh_host_file(), ""),
         (paths.ssh_unban(), ": the SSH bans lifted by hand"),
         (paths.resize(), ": the size asked for at the devbox's next sleep"),
@@ -193,7 +193,7 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
     if !pass.done.is_empty() {
         pass.keep(
             &paths.state.join("gateway"),
-            "the gateway's SSH keys, which your computers pin, your passkeys, and what DevRex keeps",
+            "the gateway's SSH keys, which your computers pin, your passcode and passkeys, and what DevRex keeps",
         );
         pass.keep(&paths.authorized_keys(), "the keys that are let in over SSH");
         pass.keep(&paths.github_token(), "the GitHub token you gave");

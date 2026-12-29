@@ -13,7 +13,7 @@ use super::traefik;
 use super::vm::{self, CLOUD_INIT, Provision, Release, remembered};
 use super::{
     Action, Context, Desired, Network, Plan, Routing, SetupError, Step, docker_network, earlier,
-    existing_config, fail, files, firewall_rule, gateway_ids, passkey, read, run,
+    existing_config, fail, files, firewall_rule, gateway_ids, passcode, read, run,
 };
 use crate::config;
 use crate::firewall::{self, Manager};
@@ -720,8 +720,8 @@ fn devrex(
     domain: &str,
     same_domain: bool,
     code_host: &str,
-) -> Result<passkey::DevRex, SetupError> {
-    let was = passkey::devrex(c.system, c.paths);
+) -> Result<passcode::DevRex, SetupError> {
+    let was = passcode::devrex(c.system, c.paths);
     let host = c
         .options
         .dev_host
@@ -734,7 +734,7 @@ fn devrex(
         ));
     }
     let under = |host: &str| host.ends_with(&format!(".{domain}"));
-    Ok(passkey::DevRex {
+    Ok(passcode::DevRex {
         v: 1,
         party: if under(&host) { domain.to_owned() } else { host.clone() },
         host,

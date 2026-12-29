@@ -1,9 +1,10 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { Backend } from "./backend.ts";
-import { UiContext, useNow, usePart, useUi } from "./context.ts";
-import type { Begin, Toast, Ui } from "./context.ts";
+import type { Act, Backend, Problem } from "./backend.ts";
+import { UiContext, usePart, useUi } from "./context.ts";
+import type { Asks, Begin, Ui } from "./context.ts";
 import { after } from "./motion.ts";
+import { Mech } from "./mech/Mech.tsx";
 import { Artifacts, Reader } from "./pages/artifacts.tsx";
 import { Dashboard } from "./pages/dashboard.tsx";
 import { Devbox } from "./pages/devbox.tsx";
@@ -16,22 +17,13 @@ import { Sessions } from "./pages/sessions.tsx";
 import { Settings } from "./pages/settings.tsx";
 import { GoingDown, Mismatch, PowerUp, Stage, Standby } from "./pages/stages.tsx";
 import type { Store } from "./store.ts";
-import { span } from "./text.ts";
 import { NewSession } from "./ui/begin.tsx";
+import { Eyes } from "./ui/eyes.tsx";
 import { Overlay } from "./ui/kit.tsx";
-import {
-  LinePill,
-  Offline,
-  Palette,
-  Sidebar,
-  Tabs,
-  Toasts,
-  Warning,
-  depth,
-  detail,
-} from "./ui/shell.tsx";
+import { Away, Palette, Sidebar, Tabs, Warning, depth, detail } from "./ui/shell.tsx";
+import { Slips, say } from "./ui/slip.tsx";
 
-const narrow = window.matchMedia("(max-width: 760px)");
+const narrow = window.matchMedia("(max-width: 899px)");
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
 
 function useMedia(m: MediaQueryList): boolean {
@@ -103,20 +95,20 @@ export function App({
   const night = useMedia(dark);
   const here = (): string => location.pathname.slice(base.length) || "/";
   const count = useRef(0);
+  const last = useRef<{ act: Act; why: Problem }>(undefined);
   const [shown, show] = useState<Shown[]>(() => [{ path: here(), id: 0, as: "" }]);
-  const [toasts, say] = useState<(Toast & { out?: boolean })[]>([]);
   const [first, open] = useState<Begin>();
   const [sheet, put] = useState<SheetOf>();
   const [palette, find] = useState(false);
   const phoneNow = useRef(phone);
   phoneNow.current = phone;
 
-  const last = useRef(here());
+  const now_ = useRef(here());
 
   // Which turn of the pages is the last: what one that was overtaken still had to do is not done.
   const turns = useRef(0);
   const turn = useCallback((path: string, how: How) => {
-    last.current = path;
+    now_.current = path;
     if (how === "still") {
       // The same page with another part of it open.
       show((l) => l.map((p) => (staying(p) ? { ...p, path } : p)));
@@ -145,14 +137,27 @@ export function App({
     }
     show((l) => l.filter(staying).map((p) => ({ ...p, as: "leave" })));
     after(300, () => {
-      if (turns.current === id) show([{ path: last.current, id, as: "" }]);
+      if (turns.current === id) show([{ path: now_.current, id, as: "" }]);
     });
   }, []);
 
+  /** The backend, with the last thing it refused kept, for the message about it. */
+  const asks = useMemo<Backend>(() => {
+    const b = Object.create(backend) as Backend;
+    b.act = async (a): ReturnType<Backend["act"]> => {
+      try {
+        return await backend.act(a);
+      } catch (e) {
+        last.current = { act: a, why: e as Problem };
+        throw e;
+      }
+    };
+    return b;
+  }, [backend]);
   const ui = useMemo<Ui>(
     () => ({
       store,
-      backend,
+      backend: asks,
       phone,
       now,
       go: (path, how, from) => {
@@ -166,23 +171,43 @@ export function App({
         if (from !== undefined && !phoneNow.current) rise(from);
       },
       toast: (text, o = {}) => {
-        const id = ++count.current;
-        const ms = o.ms ?? (o.undo === undefined ? 2400 : 5000);
-        say((l) => [
-          ...l.slice(-1),
-          {
-            id,
-            text,
-            ms,
-            ...(o.tick === undefined ? {} : { tick: o.tick }),
-            ...(o.undo === undefined ? {} : { undo: o.undo }),
-          },
-        ]);
-        after(ms, () => {
-          say((l) => l.map((t) => (t.id === id ? { ...t, out: true } : t)));
+        say({
+          text,
+          mood: o.mood ?? "good",
+          ...(o.about === undefined ? {} : { about: o.about }),
+          ...(o.undo === undefined
+            ? { ms: 4000 }
+            : { ms: 6000, line: true, button: { label: "Undo", do: o.undo } }),
         });
-        after(ms + 300, () => {
-          say((l) => l.filter((t) => t.id !== id));
+      },
+      refused: () => {
+        const l = last.current;
+        const again = (): void => {
+          if (l === undefined) return;
+          asks.act(l.act).then(
+            () => {
+              ui.toast("Done.");
+            },
+            () => {
+              ui.refused();
+            },
+          );
+        };
+        say({
+          text: "That was not done.",
+          about: l === undefined || l.why.code === "line" ? "Nothing was changed." : l.why.text,
+          mood: "bad",
+          closes: true,
+          key: "refused",
+          ...(l === undefined ? { ms: 6000 } : { button: { label: "Try again", do: again } }),
+        });
+      },
+      ask: (o) => {
+        put({
+          id: ++count.current,
+          content: (close) => <Ask {...o} close={close} />,
+          name: o.title,
+          width: 440,
         });
       },
       begin: (o) => {
@@ -209,7 +234,7 @@ export function App({
         find(true);
       },
     }),
-    [store, backend, phone, now, base],
+    [store, asks, phone, now, base],
   );
 
   useEffect(() => {
@@ -222,7 +247,7 @@ export function App({
   useEffect(() => {
     const move = (): void => {
       const to = here();
-      const at = last.current;
+      const at = now_.current;
       const how: How = depth(to) < depth(at) ? "pop" : depth(to) > depth(at) ? "push" : "swap";
       turn(to, how);
     };
@@ -265,9 +290,43 @@ export function App({
           />
         )}
         {over}
-        <Toasts list={toasts} />
+        <Slips />
       </div>
     </UiContext.Provider>
+  );
+}
+
+/** The question before something that cannot be undone. DevRex looks over the edge. */
+function Ask({ title, about, verb, do: act, close }: Asks & { close: () => void }): JSX.Element {
+  const { refused } = useUi();
+  const [busy, set] = useState(false);
+  return (
+    <>
+      <div class="peek">
+        <Mech clip="keys" look={{ x: 0.4, y: 1 }} />
+      </div>
+      <h3>{title}</h3>
+      <p class="sub2">{about}</p>
+      <div class="shf">
+        <button type="button" class="btn" onClick={close}>
+          Stay
+        </button>
+        <button
+          type="button"
+          class="btn dg"
+          disabled={busy}
+          onClick={() => {
+            set(true);
+            act().then(close, () => {
+              close();
+              refused();
+            });
+          }}
+        >
+          {busy ? <Eyes mood="work" /> : verb}
+        </button>
+      </div>
+    </>
   );
 }
 
@@ -321,11 +380,10 @@ function Frame({
   const seen = usePart((s) => s.seen);
   const asleep = usePart((s) => s.power.state === "asleep" || s.power.state === "stopped");
   const warned = usePart((s) => s.power.sleeps !== undefined);
-  // Beside a doc there is half a page for each, and the sidebar makes room.
+  // Beside an artifact there is half a page for each, and the sidebar makes room.
   const id = path.startsWith("/sessions/") ? path.split("/")[2] : undefined;
-  const docs = usePart((s) => s.sessions?.find((x) => x.id === id)?.docs.length) ?? 0;
-  const rail = !phone && docs > 0 && path.split("/").length === 3;
-  const now = useNow();
+  const artifacts = usePart((s) => s.sessions?.find((x) => x.id === id)?.artifacts.length) ?? 0;
+  const rail = !phone && artifacts > 0 && path.split("/").length === 3;
   const off = line === "offline";
   const is = nightOf(look ?? chosen, night);
   useEffect(() => {
@@ -349,7 +407,6 @@ function Frame({
     >
       {phone ? null : <Sidebar path={path} />}
       <main class="main">
-        {off ? <Offline since={span(now - seen).replace(/ min$/, " minutes")} /> : null}
         <div class="views">
           {shown.map((p) => (
             <div class={`view ${p.as}`} key={p.id} inert={p.as === "leave" || p.as.endsWith("out")}>
@@ -360,7 +417,7 @@ function Frame({
       </main>
       {phone ? <Tabs path={path} /> : null}
       <Warning />
-      <LinePill line={line} />
+      <Away line={line} seen={seen} />
       <Power />
     </div>
   );

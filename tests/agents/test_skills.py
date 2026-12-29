@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parents[2] / "crates/devbox-core/vm/agents/skills"
-SHIPPED = {"dev-stack", "docs", "qa-web", "qa-backend", "qa-cli", "qa-mobile"}
+SHIPPED = {"dev-stack", "artifacts", "qa-web", "qa-backend", "qa-cli", "qa-mobile"}
 
 
 class Skills(unittest.TestCase):

@@ -99,7 +99,7 @@ function Details({ s, close }: { s: Session; close: () => void }): JSX.Element {
         press: () => {
           close();
           backend.act({ do: "here", session: s.id }).catch(() => {
-            toast("devbox did not take that");
+            refused();
           });
         },
       });
@@ -185,7 +185,7 @@ function askClose(ui: Ui, s: Session): void {
 
 /** What closing a session takes with it; what is not on GitHub is lost, and it says so first. */
 function CloseSheet({ s, close }: { s: Session; close: () => void }): JSX.Element {
-  const { backend, go, toast } = useUi();
+  const { backend, go, toast, refused } = useUi();
   const [what, know] = useState<Closing>();
   const [bad, fail] = useState(false);
   const [busy, set] = useState(false);
@@ -256,11 +256,11 @@ function CloseSheet({ s, close }: { s: Session; close: () => void }): JSX.Elemen
               () => {
                 close();
                 go("/sessions", "pop");
-                toast(`Closed ${s.title}`, { tick: true });
+                toast(`Closed ${s.title}`);
               },
               () => {
                 set(false);
-                toast("It was not closed");
+                refused();
               },
             );
           }}
@@ -294,7 +294,7 @@ export function ScheduleSheet({
   close: () => void;
   first?: Partial<Schedule>;
 }): JSX.Element {
-  const { backend, toast, go, phone } = useUi();
+  const { backend, toast, refused, go, phone } = useUi();
   const settings = usePart((s) => s.settings);
   const [text, type] = useState(first.text ?? "");
   const [repeat, choose] = useState<Schedule["repeat"]>(first.repeat ?? "weekdays");
@@ -399,7 +399,7 @@ export function ScheduleSheet({
                   go("/scheduled", phone ? "swap" : "swap");
                 },
                 () => {
-                  toast("It was not scheduled");
+                  refused();
                 },
               );
           }}

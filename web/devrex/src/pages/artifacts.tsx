@@ -6,24 +6,24 @@ import { useFlip, usePresence } from "../motion.ts";
 import type { Presence } from "../motion.ts";
 import { useLive } from "../store.ts";
 import { ago, plural, when } from "../text.ts";
-import type { Doc, DocInfo, Docs } from "../types.ts";
+import type { Artifact, ArtifactInfo, ArtifactList } from "../types.ts";
 import { ICON, Tick } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, Section, ShapeCard, ShapeHead, ShapeRows } from "../ui/kit.tsx";
-import { Send, Shown, Turned, Versions, byline, useTools } from "./doc.tsx";
+import { Send, Shown, Turned, Versions, byline, useTools } from "./artifact.tsx";
 
-/** The plans and other docs of the agents and the user, kept on devbox. */
+/** The plans and other artifacts of the agents and the user, kept on devbox. */
 export function Artifacts(): JSX.Element {
   const { backend, phone } = useUi();
-  const docs = usePart((s) => s.docs);
+  const artifacts = usePart((s) => s.artifacts);
   const asleep = usePart((s) => s.power.state === "asleep" || s.power.state === "stopped");
-  useEffect(() => backend.need("docs"), []);
+  useEffect(() => backend.need("artifacts"), []);
   if (phone && asleep) return <Asleep />;
   return (
-    <Page ready={docs !== undefined} shape={<Shape phone={phone} />}>
-      {docs === undefined ? null : docs.list.length === 0 && docs.bin.length === 0 ? (
+    <Page ready={artifacts !== undefined} shape={<Shape phone={phone} />}>
+      {artifacts === undefined ? null : artifacts.list.length === 0 && artifacts.bin.length === 0 ? (
         <None />
       ) : (
-        <List docs={docs} />
+        <List artifacts={artifacts} />
       )}
     </Page>
   );
@@ -37,7 +37,7 @@ const Asleep = (): JSX.Element => {
       <div class="emp it">
         <Mech clip="off" />
         <h2>devbox is asleep</h2>
-        <p>Your docs live on it.</p>
+        <p>Your artifacts live on it.</p>
         <button
           type="button"
           class="btn p"
@@ -95,23 +95,23 @@ export function AsleepPill({ short = false }: { short?: boolean }): JSX.Element 
 }
 
 function NewDoc({ small = false }: { small?: boolean }): JSX.Element {
-  const { backend, go, toast } = useUi();
+  const { backend, go, toast, refused } = useUi();
   return (
     <button
       type="button"
       class={`btn p ${small ? "sm8" : ""}`}
       onClick={() => {
-        backend.act({ do: "doc-new" }).then(
+        backend.act({ do: "artifact-new" }).then(
           ({ id }) => {
             if (id !== undefined) go(`/artifacts/${id}`, "push");
           },
           () => {
-            toast("The doc was not made");
+            refused();
           },
         );
       }}
     >
-      {ICON.plus}New doc
+      {ICON.plus}New artifact
     </button>
   );
 }
@@ -123,7 +123,7 @@ function None(): JSX.Element {
       <Head title="Artifacts" right={<NewDoc small={phone} />} />
       <div class="emp it">
         <Mech clip="watch" />
-        <h2>No docs yet</h2>
+        <h2>No artifacts yet</h2>
         <p>Ask any agent for a plan, or start one yourself. Everything written lands here.</p>
         <NewDoc />
       </div>
@@ -138,7 +138,7 @@ export const Card = ({
   is = "",
   open,
 }: {
-  d: DocInfo;
+  d: ArtifactInfo;
   pin?: boolean;
   lit?: boolean;
   is?: Presence;
@@ -155,7 +155,7 @@ export const Card = ({
       }}
     >
       <div class="mini" aria-hidden="true">
-        <div class="doc">
+        <div class="artifact">
           {d.top.map((b) => (
             <div
               key={b.id}
@@ -178,52 +178,52 @@ export const Card = ({
   );
 };
 
-function List({ docs }: { docs: Docs }): JSX.Element {
-  const { phone, backend, go, toast } = useUi();
+function List({ artifacts }: { artifacts: ArtifactList }): JSX.Element {
+  const { phone, backend, go, toast, refused } = useUi();
   const now = useNow();
   const [words, type] = useState("");
   const [repo, pick] = useState("All");
   const [bin, open] = useState(false);
   const [gone, hide] = useState<string[]>([]);
   const box = useRef<HTMLDivElement>(null);
-  const repos = ["All", ...new Set(docs.list.map((d) => d.repo).filter((r) => r !== ""))];
+  const repos = ["All", ...new Set(artifacts.list.map((d) => d.repo).filter((r) => r !== ""))];
   const q = words.trim().toLowerCase();
-  const list = docs.list
+  const list = artifacts.list
     .filter((d) => !gone.includes(d.id) && (repo === "All" || d.repo === repo))
     .filter((d) => q === "" || d.title.toLowerCase().includes(q));
   const quiet = repo + q;
   const pinned = usePresence(
     list.filter((d) => d.pinned),
     (d) => d.id,
-    quiet + pinsOf(docs),
+    quiet + pinsOf(artifacts),
   );
   const rest = usePresence(
     list.filter((d) => !d.pinned),
     (d) => d.id,
-    quiet + pinsOf(docs),
+    quiet + pinsOf(artifacts),
   );
   useFlip(box, [...pinned, ...rest].map((x) => x.item.id + x.is).join() + String(pinned.length));
-  const drop = (d: DocInfo): void => {
+  const drop = (d: ArtifactInfo): void => {
     hide((l) => [...l, d.id]);
     let back = false;
     toast(`Deleted ${d.title}`, {
       undo: () => {
         back = true;
         hide((l) => l.filter((x) => x !== d.id));
-        void backend.act({ do: "doc-restore", doc: d.id });
+        void backend.act({ do: "artifact-restore", artifact: d.id });
       },
     });
-    backend.act({ do: "doc-delete", doc: d.id }).then(
+    backend.act({ do: "artifact-delete", artifact: d.id }).then(
       () => {
         if (!back) hide((l) => l.filter((x) => x !== d.id));
       },
       () => {
         hide((l) => l.filter((x) => x !== d.id));
-        toast("It was not deleted");
+        refused();
       },
     );
   };
-  const waiting = docs.waiting ?? 0;
+  const waiting = artifacts.waiting ?? 0;
   return (
     <div data-flip="" ref={box}>
       <Head
@@ -233,8 +233,8 @@ function List({ docs }: { docs: Docs }): JSX.Element {
           : {
               about:
                 waiting > 0
-                  ? "Plans and docs, kept on devbox."
-                  : "Plans and docs, kept on devbox and backed up to your private repo.",
+                  ? "Plans and artifacts, kept on devbox."
+                  : "Plans and artifacts, kept on devbox and backed up to your private repo.",
             })}
         right={<NewDoc small={phone} />}
       />
@@ -245,8 +245,8 @@ function List({ docs }: { docs: Docs }): JSX.Element {
           <input
             type="search"
             value={words}
-            placeholder="Search docs"
-            aria-label="Search docs"
+            placeholder="Search artifacts"
+            aria-label="Search artifacts"
             onInput={(e) => {
               type(e.currentTarget.value);
             }}
@@ -275,12 +275,12 @@ function List({ docs }: { docs: Docs }): JSX.Element {
       {rest.length === 0 ? (
         pinned.length > 0 ? null : (
           <div class="emp">
-            <p>{q === "" ? "No doc is of that repository." : "No doc matches. Try fewer words."}</p>
+            <p>{q === "" ? "No artifact is of that repository." : "No artifact matches. Try fewer words."}</p>
           </div>
         )
       ) : (
         <>
-          <Section>{pinned.length > 0 ? "Everything else" : "Docs"}</Section>
+          <Section>{pinned.length > 0 ? "Everything else" : "Artifacts"}</Section>
           <div class="card it">
             {rest.map(({ item: d, is }) => (
               <div class={`row arow ${is}`} key={d.id} data-key={d.id}>
@@ -297,12 +297,12 @@ function List({ docs }: { docs: Docs }): JSX.Element {
                   class={`av ${d.by === "you" ? "dd" : d.by} pinme`}
                   aria-label={`Pin ${d.title}`}
                   onClick={() => {
-                    backend.act({ do: "doc-pin", doc: d.id, pinned: true }).catch(() => {
-                      toast("It was not pinned");
+                    backend.act({ do: "artifact-pin", artifact: d.id, pinned: true }).catch(() => {
+                      refused();
                     });
                   }}
                 >
-                  {ICON.doc}
+                  {ICON.artifact}
                   {ICON.pin}
                 </button>
                 <div>
@@ -337,7 +337,7 @@ function List({ docs }: { docs: Docs }): JSX.Element {
           </div>
         </>
       )}
-      {docs.bin.length === 0 ? null : (
+      {artifacts.bin.length === 0 ? null : (
         <>
           <button
             type="button"
@@ -351,7 +351,7 @@ function List({ docs }: { docs: Docs }): JSX.Element {
           </button>
           {bin ? (
             <div class="card opens8" style={{ marginTop: "10px" }}>
-              {docs.bin.map((d) => (
+              {artifacts.bin.map((d) => (
                 <div class="row" key={d.id}>
                   <span class="av dd">{ICON.bin}</span>
                   <div>
@@ -363,7 +363,7 @@ function List({ docs }: { docs: Docs }): JSX.Element {
                       type="button"
                       class="btn"
                       onClick={() => {
-                        void backend.act({ do: "doc-restore", doc: d.id });
+                        void backend.act({ do: "artifact-restore", artifact: d.id });
                       }}
                     >
                       Put back
@@ -379,8 +379,8 @@ function List({ docs }: { docs: Docs }): JSX.Element {
   );
 }
 
-const pinsOf = (docs: Docs): string =>
-  docs.list
+const pinsOf = (artifacts: ArtifactList): string =>
+  artifacts.list
     .filter((d) => d.pinned)
     .map((d) => d.id)
     .join();
@@ -425,26 +425,26 @@ function Backup({ waiting }: { waiting: number }): JSX.Element | null {
   );
 }
 
-/** One doc as a whole page. */
+/** One artifact as a whole page. */
 export function Reader({ id }: { id: string }): JSX.Element {
   const { backend, phone, go, begin } = useUi();
   const now = useNow();
-  const { value: doc, bad } = useLive<Doc>(backend, `docs/${id}`);
-  const { tools, raw, at, see } = useTools(doc, {
+  const { value: artifact, bad } = useLive<Artifact>(backend, `artifacts/${id}`);
+  const { tools, raw, at, see } = useTools(artifact, {
     pin: true,
     gone: () => {
       go("/artifacts", "pop");
     },
   });
   const back = { to: "/artifacts", label: "Artifacts" };
-  if (bad !== undefined || (doc?.deleted ?? 0) > 0) {
+  if (bad !== undefined || (artifact?.deleted ?? 0) > 0) {
     const name = id.startsWith("~") ? decodeURIComponent(id.slice(1)) : undefined;
     return (
       <Page ready shape={null}>
         <Head title="" back={back} />
         <div class="emp it">
           <Mech clip="watch" />
-          <h2>{name === undefined ? "That doc is not here" : `No doc is called ${name}`}</h2>
+          <h2>{name === undefined ? "That artifact is not here" : `No artifact is called ${name}`}</h2>
           <p>
             {name === undefined
               ? "It was deleted. Look in Recently deleted, where it stays for 30 days."
@@ -458,23 +458,23 @@ export function Reader({ id }: { id: string }): JSX.Element {
                 go("/artifacts", "pop");
                 return;
               }
-              void backend.act({ do: "doc-new" }).then(({ id: made }) => {
+              void backend.act({ do: "artifact-new" }).then(({ id: made }) => {
                 if (made === undefined) return;
-                void backend.act({ do: "doc-title", doc: made, title: name });
+                void backend.act({ do: "artifact-title", artifact: made, title: name });
                 go(`/artifacts/${made}`, "none");
               });
             }}
           >
-            {name === undefined ? "See all docs" : "Start it"}
+            {name === undefined ? "See all artifacts" : "Start it"}
           </button>
         </div>
       </Page>
     );
   }
-  const blank = doc?.blocks.length === 0 || (doc?.blocks.length === 1 && doc.title === "");
+  const blank = artifact?.blocks.length === 0 || (artifact?.blocks.length === 1 && artifact.title === "");
   return (
     <Page
-      ready={doc !== undefined}
+      ready={artifact !== undefined}
       fixed
       shape={
         <>
@@ -487,7 +487,7 @@ export function Reader({ id }: { id: string }): JSX.Element {
         </>
       }
     >
-      {doc === undefined ? null : (
+      {artifact === undefined ? null : (
         <>
           {phone ? (
             <Head title="" back={back} right={tools} bare />
@@ -504,12 +504,12 @@ export function Reader({ id }: { id: string }): JSX.Element {
                   {ICON.back}Artifacts
                 </button>
                 <span class="dtag" style={{ height: "28px" }}>
-                  {doc.repo === "" ? "No repo" : doc.repo}
+                  {artifact.repo === "" ? "No repo" : artifact.repo}
                 </span>
                 <span class="said8">
                   {blank
                     ? "Saved as you type"
-                    : `${byline(doc.by)}, ${when(now - doc.changed, doc.changed)}`}
+                    : `${byline(artifact.by)}, ${when(now - artifact.changed, artifact.changed)}`}
                 </span>
               </div>
               <div class="chips">
@@ -518,7 +518,7 @@ export function Reader({ id }: { id: string }): JSX.Element {
                   type="button"
                   class="btn p"
                   onClick={() => {
-                    begin({ doc: { id: doc.id, title: doc.title } });
+                    begin({ artifact: { id: artifact.id, title: artifact.title } });
                   }}
                 >
                   {ICON.plus}New session
@@ -527,11 +527,11 @@ export function Reader({ id }: { id: string }): JSX.Element {
             </header>
           )}
           <div class="rdc fillx wide it">
-            <Turned doc={doc} raw={raw} {...(at === undefined ? {} : { at })} />
-            <Send doc={doc} />
+            <Turned artifact={artifact} raw={raw} {...(at === undefined ? {} : { at })} />
+            <Send artifact={artifact} />
             {at === undefined ? null : (
               <Versions
-                doc={doc}
+                artifact={artifact}
                 at={at}
                 see={see}
                 restored={() => {

@@ -1,7 +1,7 @@
-import { source } from "../pages/doc.tsx";
-import type { Author, Block, Comment, Doc, DocInfo, Version } from "../types.ts";
+import { source } from "../pages/artifact.tsx";
+import type { Author, Block, Comment, Artifact, ArtifactInfo, Version } from "../types.ts";
 
-// The docs of the demo: plans and notes about invented work.
+// The artifacts of the demo: plans and notes about invented work.
 
 type Raw =
   | [t: "h1" | "h2" | "p" | "li", md: string]
@@ -251,7 +251,7 @@ export function version(n: number): Block[] {
   return plan({ access: true, pin: true, rest: true });
 }
 
-export function passkey(o: Partial<Doc> = {}, now = 0): Doc {
+export function passkey(o: Partial<Artifact> = {}, now = 0): Artifact {
   const list = o.blocks ?? plan();
   return {
     id: "passkey",
@@ -274,8 +274,8 @@ export function passkey(o: Partial<Doc> = {}, now = 0): Doc {
   };
 }
 
-export function docs(now: number): Map<string, Doc> {
-  const all = new Map<string, Doc>([["passkey", passkey({}, now)]]);
+export function artifacts(now: number): Map<string, Artifact> {
+  const all = new Map<string, Artifact>([["passkey", passkey({}, now)]]);
   for (const s of SEEDS) {
     const list = blocks(`${s.id}-`, s.raw);
     all.set(s.id, {
@@ -297,7 +297,7 @@ export function docs(now: number): Map<string, Doc> {
   return all;
 }
 
-export const info = (d: Doc): DocInfo => ({
+export const info = (d: Artifact): ArtifactInfo => ({
   id: d.id,
   title: d.title,
   repo: d.repo,

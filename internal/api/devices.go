@@ -2,11 +2,8 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"net/http"
-	"strings"
-	"time"
 
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/httpx"
@@ -14,12 +11,9 @@ import (
 
 var errRemoved = errors.New("this device was removed")
 
-// A passkey in the list of devices has an id of this kind.
-const keyID = "key."
-
 func (a *API) getDevices(w http.ResponseWriter, r *http.Request, v *visitor) {
 	list := []devapi.Device{}
-	rows, err := a.db.QueryContext(r.Context(), `SELECT id, name, how, seen FROM devices ORDER BY id = ? DESC, seen DESC`, v.device)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT id, name, how, kind, seen FROM devices ORDER BY id = ? DESC, seen DESC`, v.device)
 	if err != nil {
 		a.failed(w, r, err)
 		return
@@ -27,7 +21,7 @@ func (a *API) getDevices(w http.ResponseWriter, r *http.Request, v *visitor) {
 	defer rows.Close() //nolint:errcheck // read to its end below
 	for rows.Next() {
 		var d devapi.Device
-		if err := rows.Scan(&d.ID, &d.Name, &d.How, &d.Seen); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.How, &d.Kind, &d.Seen); err != nil {
 			a.failed(w, r, err)
 			return
 		}
@@ -38,33 +32,13 @@ func (a *API) getDevices(w http.ResponseWriter, r *http.Request, v *visitor) {
 		a.failed(w, r, err)
 		return
 	}
-	keys, err := a.db.QueryContext(r.Context(), `SELECT id, name, seen FROM passkeys ORDER BY made`)
-	if err != nil {
-		a.failed(w, r, err)
-		return
-	}
-	defer keys.Close() //nolint:errcheck // as above
-	for keys.Next() {
-		var id []byte
-		d := devapi.Device{How: "The passkey itself"}
-		if err := keys.Scan(&id, &d.Name, &d.Seen); err != nil {
-			a.failed(w, r, err)
-			return
-		}
-		d.ID, d.Name = keyID+base64.RawURLEncoding.EncodeToString(id), "Passkey made on "+d.Name
-		list = append(list, d)
-	}
-	if err := keys.Err(); err != nil {
-		a.failed(w, r, err)
-		return
-	}
 	devapi.Write(w, http.StatusOK, list)
 }
 
-// addDevice makes a link that brings one more device in, as `devbox passkey` does.
+// addDevice makes a link that lets one more device in, once.
 func (a *API) addDevice(w http.ResponseWriter, r *http.Request, _ *visitor) {
 	key := token()
-	if err := a.AddLink(r.Context(), digest(key), a.now().Add(linkFor)); err != nil {
+	if err := a.AddLink(r.Context(), deviceLink+digest(key), a.now().Add(linkFor)); err != nil {
 		a.failed(w, r, err)
 		return
 	}
@@ -73,29 +47,6 @@ func (a *API) addDevice(w http.ResponseWriter, r *http.Request, _ *visitor) {
 
 func (a *API) dropDevice(w http.ResponseWriter, r *http.Request, v *visitor) {
 	id := r.PathValue("id")
-	if key, ok := strings.CutPrefix(id, keyID); ok {
-		raw, err := base64.RawURLEncoding.DecodeString(key)
-		if err != nil {
-			devapi.Refuse(w, http.StatusNotFound, devapi.CodeGone, "That passkey is gone already.")
-			return
-		}
-		var left int
-		if err := a.db.QueryRowContext(r.Context(), `SELECT (SELECT count(*) FROM passkeys WHERE id <> ?) + (SELECT count(*) FROM pin WHERE hash <> '')`, raw).Scan(&left); err != nil {
-			a.failed(w, r, err)
-			return
-		}
-		if left == 0 {
-			devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, "This is the only way in. Make another passkey first, or set a PIN.")
-			return
-		}
-		if _, err := a.db.ExecContext(r.Context(), `DELETE FROM passkeys WHERE id = ?`, raw); err != nil {
-			a.failed(w, r, err)
-			return
-		}
-		a.Say("device", map[string]string{"id": id, "what": "removed"})
-		devapi.Write(w, http.StatusOK, struct{}{})
-		return
-	}
 	if err := a.remove(r.Context(), id); err != nil {
 		a.failed(w, r, err)
 		return
@@ -112,13 +63,18 @@ func (a *API) remove(ctx context.Context, id string) error {
 		return err
 	}
 	a.in.forget()
+	a.endAll(id)
+	a.Say("device", map[string]string{"id": id, "what": "removed"})
+	return nil
+}
+
+// endAll ends what a device or a token has open.
+func (a *API) endAll(id string) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	for end := range a.open[id] {
 		(*end)(errRemoved)
 	}
-	a.mu.Unlock()
-	a.Say("device", map[string]string{"id": id, "what": "removed"})
-	return nil
 }
 
 // hold ties something open to its device: the context ends when the device is removed or the
@@ -151,5 +107,3 @@ func (a *API) Looking() bool {
 	defer a.mu.Unlock()
 	return len(a.open) > 0
 }
-
-const writeWait = 10 * time.Second

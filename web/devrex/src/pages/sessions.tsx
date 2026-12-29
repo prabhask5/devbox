@@ -169,7 +169,7 @@ function coming(t: number, now: number): string {
 
 /** What runs by itself, with its next time and a switch. */
 function Scheduled(): JSX.Element {
-  const { phone, backend, toast, sheet, begin } = useUi();
+  const { phone, backend, toast, refused, sheet, begin } = useUi();
   const list = usePart((s) => s.schedules);
   const now = useNow();
   useEffect(() => backend.need("schedules"), []);
@@ -225,10 +225,10 @@ function Scheduled(): JSX.Element {
                   onClick={() => {
                     backend.act({ do: "schedule-run", id: s.id }).then(
                       () => {
-                        toast(`${s.title} starts`, { tick: true });
+                        toast(`${s.title} starts`);
                       },
                       () => {
-                        toast("It did not start");
+                        refused();
                       },
                     );
                   }}
@@ -241,7 +241,7 @@ function Scheduled(): JSX.Element {
                 on={s.on}
                 set={(on) => {
                   backend.act({ do: "schedule", schedule: { ...s, on } }).catch(() => {
-                    toast("It was not saved");
+                    refused();
                   });
                 }}
               />

@@ -1,94 +1,67 @@
 package api
 
 import (
-	"context"
+	"cmp"
 	"encoding/json"
-	"errors"
+	"fmt"
+	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
-	"github.com/coder/websocket"
-
 	"github.com/prabhask5/devbox/internal/devapi"
-	"github.com/prabhask5/devbox/internal/httpx"
 )
 
-// What a WebSocket is closed with when its device was removed: the app signs out.
-const closeRemoved = websocket.StatusCode(4001)
-
-// accept takes a WebSocket from a page of DevRex or of its editor.
-func (a *API) accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
-	p, _, _ := a.Place(httpx.RequestHost(r))
-	from := []string{p.Host}
-	if p.Code != "" {
-		from = append(from, p.Code)
-	}
-	return websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: from, CompressionMode: websocket.CompressionDisabled})
-}
-
-// end closes a WebSocket for what ended it.
-func end(ctx context.Context, c *websocket.Conn) {
-	switch cause := context.Cause(ctx); {
-	case errors.Is(cause, errRemoved):
-		_ = c.Close(closeRemoved, "removed")
-	case cause != nil:
-		_ = c.Close(websocket.StatusGoingAway, "")
-	default:
-		_ = c.Close(websocket.StatusNormalClosure, "")
-	}
-}
-
-// serveLive is the one line every page follows. It says "ready" with the last number once what
-// was missed is out and the sources that are there are connected, "reset" when the client was
-// away for too long, and "beat" every 15 seconds. It never wakes devbox, and holding it open
-// never keeps devbox awake.
+// serveLive is the one stream every page and every program follows, as server-sent events. "ready"
+// comes at once, then a "change" for whatever was missed since the number the client saw last
+// (`?after=`, or Last-Event-ID), then one for each thing as it changes, and a comment every 20
+// seconds. It never wakes devbox, and holding it open never keeps devbox awake.
 func (a *API) serveLive(w http.ResponseWriter, r *http.Request, v *visitor) {
-	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	c, err := a.accept(w, r)
-	if err != nil {
-		return
-	}
-	defer c.CloseNow() //nolint:errcheck // closed below when it can be
+	after, _ := strconv.ParseInt(cmp.Or(r.URL.Query().Get("after"), r.Header.Get("Last-Event-ID")), 10, 64)
 	ctx, let := a.hold(r.Context(), v.device)
 	defer let()
-	// The client says only what is open on its screen. A read that is cancelled ends the line
-	// without a word, so it has a context of its own.
-	left, over := context.WithCancel(context.WithoutCancel(ctx))
-	go func() {
-		defer over()
-		a.follow(left, c)
+	id := token()[:16]
+	a.mu.Lock()
+	a.lines[id] = &watched{device: v.device}
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.lines, id)
+		a.mu.Unlock()
 	}()
 
-	send := func(e devapi.Event) error {
-		data, err := json.Marshal(e)
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache, no-transform")
+	h.Set("X-Accel-Buffering", "no") // a proxy in front passes each on as it comes
+	out := http.NewResponseController(w)
+	send := func(text string) error {
+		_ = out.SetWriteDeadline(time.Now().Add(writeWait))
+		if _, err := io.WriteString(w, text); err != nil {
+			return err
+		}
+		return out.Flush()
+	}
+	event := func(name string, n int64, data any) error {
+		text, err := json.Marshal(data)
 		if err != nil {
 			return err
 		}
-		// Not cut by what ends the line, which says so itself.
-		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeWait)
-		defer cancel()
-		return c.Write(wctx, websocket.MessageText, data)
+		return send(fmt.Sprintf("event: %s\nid: %d\ndata: %s\n\n", name, n, text))
 	}
+	change := func(e devapi.Event) error {
+		return event("change", e.N, devapi.Change{Event: e, Names: names(e)})
+	}
+
 	line, last, known := a.hub.Follow(after)
 	defer line.Close()
-	if after != 0 && !known && send(devapi.Event{N: last, Kind: "reset"}) != nil {
-		return
+	from := last
+	if after != 0 && known {
+		from = after
 	}
-	a.box.connected(ctx)
-	said := last
-	for more := true; more; {
-		select {
-		case e, ok := <-line.C:
-			if !ok || send(e) != nil {
-				return
-			}
-			said = e.N
-		default:
-			more = false
-		}
-	}
-	if send(devapi.Event{N: max(said, last), Kind: "ready"}) != nil {
+	if event("ready", from, devapi.Ready{N: from, Line: id, Again: after == 0 || !known}) != nil {
 		return
 	}
 	beat := time.NewTicker(a.o.Timings.Beat)
@@ -96,58 +69,87 @@ func (a *API) serveLive(w http.ResponseWriter, r *http.Request, v *visitor) {
 	for {
 		select {
 		case e, ok := <-line.C:
-			if !ok {
-				_ = c.Close(websocket.StatusPolicyViolation, "too slow")
+			// One that is too slow for it comes again, and is told what it missed or to read again.
+			if !ok || change(e) != nil {
 				return
 			}
-			if send(e) != nil {
-				return
-			}
-			said = e.N
 		case <-beat.C:
-			if send(devapi.Event{N: max(said, last), Kind: "beat"}) != nil {
+			if send(": beat\n\n") != nil {
 				return
 			}
-		case <-left.Done():
-			return
 		case <-ctx.Done():
-			end(ctx, c)
 			return
 		}
 	}
 }
 
-// follow hears what is open on a page's screen: a path while somebody looks at it, "" while it is in
-// the background. No notification is sent about that.
-func (a *API) follow(ctx context.Context, c *websocket.Conn) {
-	c.SetReadLimit(4 << 10)
-	defer func() {
-		a.mu.Lock()
-		delete(a.looks, c)
-		a.mu.Unlock()
-	}()
-	for {
-		_, data, err := c.Read(ctx)
-		if err != nil {
-			return
-		}
-		var m struct {
-			Look *string `json:"look"`
-		}
-		if json.Unmarshal(data, &m) == nil && m.Look != nil {
-			a.mu.Lock()
-			a.looks[c] = *m.Look
-			a.mu.Unlock()
-		}
+// names are the paths of this API that answer something else after an event.
+func names(e devapi.Event) []string {
+	var of struct {
+		ID string `json:"id"`
 	}
+	_ = json.Unmarshal(e.V, &of)
+	one := func(list string, more ...string) []string {
+		all := []string{list}
+		if of.ID != "" && of.ID != "~" {
+			all = append(all, list+"/"+of.ID)
+		}
+		return append(all, more...)
+	}
+	switch e.Kind {
+	case "power":
+		return []string{"power", "power/log", "instance"}
+	case "box":
+		return slices.Sorted(maps.Keys(lists))
+	case "session":
+		return one("sessions", "history")
+	case "screens":
+		return []string{"sessions/" + of.ID + "/screens"}
+	case "artifact":
+		return one("artifacts")
+	case "schedule":
+		return []string{"schedules"}
+	case "settings":
+		return []string{"settings", "me"}
+	case "passkey":
+		return []string{"auth/passkeys", "me"}
+	case "device", "token", "computer", "agent", "connection", "repo":
+		return []string{e.Kind + "s"}
+	}
+	return []string{e.Kind}
+}
+
+// watched is what a stream's client has on its screen.
+type watched struct{ device, look string }
+
+// look hears what is open on a client's screen: a path while somebody looks at it, "" while it is in
+// the background. No notification is sent about that.
+func (a *API) look(w http.ResponseWriter, r *http.Request, v *visitor) {
+	body, ok := read[struct {
+		Look string `json:"look"`
+	}](w, r)
+	if !ok {
+		return
+	}
+	a.mu.Lock()
+	line := a.lines[r.PathValue("line")]
+	if ok = line != nil && line.device == v.device; ok {
+		line.look = body.Look
+	}
+	a.mu.Unlock()
+	if !ok {
+		devapi.Refuse(w, http.StatusNotFound, devapi.CodeGone, "That stream is over.")
+		return
+	}
+	devapi.Write(w, http.StatusOK, struct{}{})
 }
 
 // shown says whether a page that shows path is in front of somebody. Home shows every question.
 func (a *API) shown(n Notice) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, look := range a.looks {
-		if look != "" && (look == n.Path || look == "/" && n.Kind == NoticeNeeds) {
+	for _, line := range a.lines {
+		if line.look != "" && (line.look == n.Path || line.look == "/" && n.Kind == NoticeNeeds) {
 			return true
 		}
 	}

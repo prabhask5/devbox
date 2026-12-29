@@ -1,34 +1,70 @@
 // The page's side of the service worker (sw/worker.ts).
 
-/** Something the user wrote is on the page, and a page load would lose it. */
-const written = (): boolean =>
-  [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")].some(
-    (i) => i.value !== "" && !i.classList.contains("xterm-helper-textarea"),
-  ) || document.querySelector("[contenteditable=true]:focus") !== null;
+let renewed = (): void => undefined;
 
-/** Keeps the app in this browser, and goes where a notification that was tapped leads. */
-export function startWorker(go: (path: string) => void): void {
-  if (!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.addEventListener("message", (m) => {
-    const said = m.data as { go?: string; new?: boolean };
-    if (said.go !== undefined) go(said.go);
-    if (said.new === true) renew();
+/** Keeps the app in this browser, goes where a notification that was tapped leads, and says that
+ * there is a newer release. It never loads by itself: that is the user's to say. */
+export function startWorker(go: (path: string) => void, fresh: () => void): void {
+  renewed = fresh;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") lookForNew();
   });
-  navigator.serviceWorker.register("/sw.js").catch(() => {
+  if (!("serviceWorker" in navigator)) {
+    lookForNew();
+    return;
+  }
+  navigator.serviceWorker.addEventListener("message", (m) => {
+    const said = m.data as { go?: string };
+    if (said.go !== undefined) go(said.go);
+  });
+  navigator.serviceWorker.register("/sw.js").then(lookForNew, () => {
     // Without it the app is as before: it needs the line to open, and gets no notifications.
   });
 }
 
-let waiting = false;
-/** There is a newer release: it takes this one's place the next time nobody looks. */
-function renew(): void {
-  if (waiting) return;
-  waiting = true;
-  const now = (): void => {
-    if (document.visibilityState === "hidden" && !written()) location.reload();
-  };
-  document.addEventListener("visibilitychange", now);
-  now();
+/** The files this page was made of. */
+const mine = (): string[] =>
+  [...document.querySelectorAll<HTMLElement>("script[src], link[rel=stylesheet]")]
+    .map((e) => new URL(e.getAttribute("src") ?? e.getAttribute("href") ?? "", location.href))
+    .filter((u) => u.origin === location.origin && u.pathname.startsWith("/assets/"))
+    .map((u) => u.pathname);
+
+let looking = false;
+/** Looks whether the server has a newer release than this page: when the app opens, when it comes
+ * back to the screen, and when the live stream comes back after the server restarted. */
+export function lookForNew(): void {
+  if (looking) return;
+  looking = true;
+  void (async (): Promise<void> => {
+    try {
+      const r = await fetch("/files.json", { cache: "no-cache", redirect: "error" });
+      const { files } = (await r.json()) as { files: string[] };
+      if (mine().every((f) => files.includes(f))) return;
+      await kept();
+      renewed();
+    } catch {
+      // No signal, or a sign-in in front of the address: it is looked at again.
+    } finally {
+      looking = false;
+    }
+  })();
+}
+
+/** Has the worker keep the new release first, which is what a reload is given. */
+function kept(): Promise<void> {
+  return new Promise((yes) => {
+    const worker = "serviceWorker" in navigator ? navigator.serviceWorker.controller : null;
+    if (worker === null) {
+      yes();
+      return;
+    }
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      yes();
+    };
+    setTimeout(yes, 20_000);
+    worker.postMessage({ look: true }, [port2]);
+  });
 }
 
 /** What a notification was about is on the page: it goes from the Lock Screen too. */

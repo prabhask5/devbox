@@ -1,29 +1,53 @@
-import type { Act, Backend, Part, Problem, TerminalLine, TerminalSink } from "../backend.ts";
+import type { Act, Backend, Done, Part, Problem, TerminalLine, TerminalSink } from "../backend.ts";
 import { EMPTY, Store } from "../store.ts";
 import type { State } from "../store.ts";
 import type { Chat, ChatItem, Gate, Power, Session, Settings } from "../types.ts";
 import type { Http } from "./http.ts";
 import { Refused } from "./http.ts";
+import { dropLock } from "../lock.ts";
 import { forget, keep, readKept } from "./kept.ts";
 import type { Kept } from "./kept.ts";
 import { Line } from "./line.ts";
 import type { Event } from "./line.ts";
 import { makePasskey, usePasskey } from "./passkey.ts";
+import { glow } from "./glow.ts";
 import { subscribe } from "./push.ts";
-import { seen } from "./worker.ts";
+import { lookForNew, seen } from "./worker.ts";
 import { Wire } from "./wire.ts";
 
 interface Me {
   gate?: Gate;
   device?: string;
+  /** There is no passcode yet, and nobody was asked for one. */
+  choose?: boolean;
   version: string;
 }
+
+/** That this device was signed out with no signal: the server is told once there is one. */
+const OUT = "devrex-signed-out";
+const flag = {
+  is: (): boolean => {
+    try {
+      return localStorage.getItem(OUT) !== null;
+    } catch {
+      return false;
+    }
+  },
+  set: (on: boolean): void => {
+    try {
+      if (on) localStorage.setItem(OUT, "1");
+      else localStorage.removeItem(OUT);
+    } catch {
+      // Without storage the server is told at once, or not at all.
+    }
+  },
+};
 
 /** The parts of the store that are one answer of the API each. */
 const PATH: Partial<Record<Part, string>> = {
   sessions: "sessions",
   load: "load",
-  docs: "docs",
+  artifacts: "artifacts",
   history: "history",
   schedules: "schedules",
   log: "power/log",
@@ -31,24 +55,24 @@ const PATH: Partial<Record<Part, string>> = {
 
 /** What the settings are put together from: each asked for by itself, so that one that can't be
  * reached leaves the others. */
-const SETTINGS = ["settings", "agents", "connections", "computers", "devices", "repos"] as const;
+const SETTINGS = [
+  "settings",
+  "agents",
+  "connections",
+  "computers",
+  "devices",
+  "repos",
+  "auth/passkeys",
+  "tokens",
+] as const;
 
-/** Whether an event makes a path old. */
-function old(e: Event, path: string): boolean {
-  const id = typeof e.v === "string" ? e.v : ((e.v as { id?: string } | null)?.id ?? "");
-  const under = (p: string): boolean =>
-    path === p || path.startsWith(`${p}/`) || path.startsWith(`${p}?`);
-  switch (e.k) {
-    case "session":
-      return under(`sessions/${id}`);
-    case "screens":
-      return under(`sessions/${id}/screens`);
-    case "doc":
-      return under(`docs/${id}`) || path.startsWith("docs/~");
-    default:
-      return false;
-  }
-}
+/** Whether what changed at a name is on a path: a list's own, or everything under one thing. */
+const under = (name: string, path: string): boolean =>
+  path === name ||
+  path.startsWith(`${name}?`) ||
+  (name.includes("/") && path.startsWith(`${name}/`));
+
+const MINE = 1500;
 
 const after = (ms: number): Promise<void> =>
   new Promise((yes) => {
@@ -62,7 +86,9 @@ interface Reader {
 }
 
 const problem = (e: unknown): Problem =>
-  e instanceof Refused ? { code: e.code, text: e.text } : { code: "line", text: String(e) };
+  e instanceof Refused
+    ? { code: e.code, text: e.text, wait: e.wait }
+    : { code: "line", text: String(e) };
 
 /** devbox, over its API. */
 export class Devbox implements Backend {
@@ -84,12 +110,18 @@ export class Devbox implements Backend {
     private readonly go: (path: string) => void = () => undefined,
   ) {
     this.line = new Line({
-      url: (after) => http.url(`live?after=${String(after)}`, "ws"),
+      url: (after) => http.url(`live${after === 0 ? "" : `?after=${String(after)}`}`),
+      look: (line, path) => {
+        void http.call("PUT", `live/${line}`, { look: path }).catch(() => undefined);
+      },
       on: (e) => {
         this.heard(e);
       },
       again: () => {
         this.everything();
+      },
+      back: () => {
+        lookForNew();
       },
       state: (s) => {
         this.store.set(
@@ -97,9 +129,16 @@ export class Devbox implements Backend {
         );
       },
       removed: () => {
-        void this.out({ is: "removed" });
+        void this.who().catch(() => this.out({ is: "removed" }));
       },
     });
+    // Whatever the stream missed without knowing: a list that did not change costs nothing.
+    setInterval(() => {
+      if (!this.in || document.visibilityState !== "visible" || !navigator.onLine) return;
+      this.line.try();
+      void this.fetch("power");
+      void this.fetch("sessions");
+    }, 30_000);
     setInterval(() => {
       if (this.store.state.line === "live") this.beat = Date.now();
     }, 5000);
@@ -118,11 +157,21 @@ export class Devbox implements Backend {
   async open(): Promise<void> {
     this.kept = await readKept();
     this.fromKept();
+    if (flag.is()) {
+      // Signed out with no signal: nothing of before is shown, and the server hears of it first.
+      this.kept.clear();
+      this.store.reset({ ...EMPTY, gate: { is: "out" }, seen: Date.now() });
+    }
     const link = /^\/link\/([\w-]+)$/.exec(location.pathname)?.[1];
     if (link !== undefined) {
       history.replaceState({}, "", "/");
       try {
-        await this.http.call("POST", `auth/link/${link}`);
+        const me = (await this.http.call("POST", `auth/link/${link}`)) as Me;
+        flag.set(false);
+        if (me.gate?.is === "first") {
+          await this.out(me.gate);
+          return;
+        }
       } catch (e) {
         this.store.set({ link: problem(e).text });
       }
@@ -140,6 +189,14 @@ export class Devbox implements Backend {
   }
 
   private async who(): Promise<void> {
+    if (flag.is()) {
+      try {
+        await this.http.call("POST", "auth/out");
+      } catch (e) {
+        if (problem(e).code !== "sign-in") throw e;
+      }
+      flag.set(false);
+    }
     const [{ value: me }, { value: power }] = await Promise.all([
       this.http.get<Me>("me"),
       this.http.get<Power>("power"),
@@ -147,6 +204,10 @@ export class Devbox implements Backend {
     this.store.set({ power, line: "live", seen: Date.now() });
     if (me.gate !== undefined) {
       await this.out(me.gate);
+      return;
+    }
+    if (me.choose === true) {
+      this.store.set({ gate: { is: "choose" } });
       return;
     }
     this.enter();
@@ -159,26 +220,32 @@ export class Devbox implements Backend {
     this.everything();
   }
 
+  /** Nobody is in: what this browser kept of devbox goes. */
   private async out(gate: Gate): Promise<void> {
     this.in = false;
     this.line.stop();
     await forget();
+    dropLock();
     this.kept.clear();
     this.store.reset({ ...EMPTY, power: this.store.state.power, gate, seen: Date.now() });
     void this.watchPower();
   }
 
+  private watching = false;
   /** While nobody is in, how devbox stands is asked for: a wake that runs is shown to anyone. */
   private async watchPower(): Promise<void> {
+    if (this.watching) return;
+    this.watching = true;
     while (!this.in) {
       await after(this.store.state.power.state === "waking" ? 700 : 5000);
       if (this.inside() || document.visibilityState !== "visible") continue;
       try {
-        this.store.set({ power: (await this.http.get<Power>("power")).value });
+        this.store.set({ power: (await this.http.get<Power>("power")).value, line: "live" });
       } catch {
-        // Asked again.
+        this.store.set({ line: navigator.onLine ? "trying" : "offline" });
       }
     }
+    this.watching = false;
   }
 
   // Reading
@@ -230,6 +297,7 @@ export class Devbox implements Backend {
     for (const r of [...this.readers]) if (r.path === path) r.got(value);
     const part = Object.entries(PATH).find(([, p]) => p === path)?.[0];
     if (part !== undefined) this.store.set({ [part]: value });
+    if (path === "power") this.store.set({ power: value as Power });
     if (SETTINGS.some((p) => p === path)) {
       const settings = this.settingsOf((p) => this.kept.get(p)?.value);
       if (settings !== undefined) this.store.set({ settings });
@@ -247,12 +315,13 @@ export class Devbox implements Backend {
 
   private settingsOf(read: (path: string) => unknown): Settings | undefined {
     const own = read("settings") as Settings | undefined;
-    if (own === undefined) return undefined;
+    // One of the release before may be kept here still.
+    if (own?.models === undefined) return undefined;
     const agents = read("agents") as Settings["agents"] | undefined;
     const connections = read("connections") as Settings["connections"] | undefined;
     const computers = read("computers") as Pick<Settings, "computers" | "mac"> | undefined;
     const devices = read("devices") as Settings["devices"] | undefined;
-    const repos = read("repos") as Pick<Settings, "repos" | "docsRepo"> | undefined;
+    const repos = read("repos") as Pick<Settings, "repos" | "artifactsRepo"> | undefined;
     return {
       ...own,
       agents: agents ?? [],
@@ -260,8 +329,10 @@ export class Devbox implements Backend {
       computers: computers?.computers ?? [],
       ...(computers?.mac === undefined ? {} : { mac: computers.mac }),
       devices: devices ?? [],
+      passkeys: (read("auth/passkeys") as Settings["passkeys"] | undefined) ?? [],
+      tokens: (read("tokens") as Settings["tokens"] | undefined) ?? [],
       repos: repos?.repos ?? [],
-      docsRepo: repos?.docsRepo ?? null,
+      artifactsRepo: repos?.artifactsRepo ?? null,
     };
   }
 
@@ -270,7 +341,7 @@ export class Devbox implements Backend {
     if (this.gate) return;
     void this.fetch("power/log");
     void this.fetch("sessions");
-    void this.fetch("docs");
+    void this.fetch("artifacts");
     void this.fetch("load");
     for (const part of this.wanted.keys()) this.part(part);
     for (const path of new Set([...this.readers].map((r) => r.path))) void this.fetch(path);
@@ -355,25 +426,21 @@ export class Devbox implements Backend {
       case "session":
         this.session(e.v as Session | { id: string; gone: true });
         break;
-      case "schedule":
-        void this.fetch("schedules");
-        return;
-      case "doc":
-        void this.fetch("docs");
-        break;
-      case "settings":
-      case "device":
-      case "repo":
-      case "agent":
-      case "connection":
-      case "computer":
-        if (this.wanted.has("settings"))
-          for (const p of SETTINGS) if (p === "settings" || p.startsWith(e.k)) void this.fetch(p);
-        break;
+      default:
+        for (const name of e.names) {
+          const part = Object.entries(PATH).find(([, p]) => p === name)?.[0] as Part | undefined;
+          if (name === "artifacts" || (part !== undefined && this.wanted.has(part)))
+            void this.fetch(name);
+          if (this.wanted.has("settings") && SETTINGS.some((p) => p === name))
+            void this.fetch(name);
+        }
+        if (Date.now() - this.acted > MINE) glow(e.names);
     }
     for (const path of new Set([...this.readers].map((r) => r.path)))
-      if (old(e, path)) void this.fetch(path);
+      if (e.names.some((name) => under(name, path))) void this.fetch(path);
   }
+  /** When this device last changed something: what changes right after is its own doing. */
+  private acted = 0;
 
   private session(s: Session | { id: string; gone: true }): void {
     const list = this.store.state.sessions ?? [];
@@ -467,6 +534,11 @@ export class Devbox implements Backend {
   /** Messages the agent's own transcript does not have yet. */
   private readonly sent = new Set<string>();
 
+  again(): void {
+    if (this.in) this.line.try();
+    else void this.who().catch(() => undefined);
+  }
+
   look(path: string): void {
     this.line.look(path);
     void seen(path);
@@ -553,16 +625,17 @@ export class Devbox implements Backend {
     };
   }
 
-  async act(a: Act): Promise<{ id?: string }> {
+  async act(a: Act): Promise<Done> {
     const { http, store } = this;
+    this.acted = Date.now();
     const none = (): (() => void) => () => undefined;
     const call = (
       method: "POST" | "PUT" | "PATCH" | "DELETE",
       path: string,
       body?: unknown,
       change: () => () => void = none,
-    ): Promise<{ id?: string }> =>
-      this.at(change, () => http.call(method, path, body) as Promise<{ id?: string }>);
+    ): Promise<Done> =>
+      this.at(change, () => http.call(method, path, body) as Promise<Done>);
     switch (a.do) {
       case "answer":
         return call(
@@ -683,77 +756,124 @@ export class Devbox implements Backend {
         });
       case "sign-in":
         if (a.how === "passkey") await usePasskey(http);
-        else await http.call("POST", "auth/pin", { pin: a.pin });
-        return {};
-      case "passkey-make":
-        await makePasskey(http);
+        else await http.call("POST", "auth/passcode", { passcode: a.passcode });
         return {};
       case "in":
         this.enter();
         return {};
+      case "sign-out":
+        // The device is cleared at once; with no signal the server hears of it when there is one.
+        flag.set(true);
+        await this.out({ is: "out" });
+        this.go("/");
+        void this.who().catch(() => undefined);
+        return {};
+      case "sign-out-all":
+        await http.call("POST", "auth/out/everywhere");
+        await this.who();
+        this.go("/");
+        return {};
+      case "passcode":
+        await http.call("PUT", "auth/passcode", {
+          passcode: a.passcode,
+          ...(a.was === undefined ? {} : { was: a.was }),
+        });
+        return {};
+      case "passcode-check":
+        await http.call("POST", "auth/passcode/check", { passcode: a.passcode });
+        return {};
+      case "passcode-later":
+        await http.call("POST", "auth/passcode/later");
+        return {};
+      case "passkey-make":
+        await makePasskey(http);
+        return {};
+      case "passkey-drop":
+        return call("DELETE", `auth/passkeys/${a.id}`);
+      case "device-out":
+        return call("DELETE", `devices/${a.id}`);
+      case "device-add":
+        return (await http.call("POST", "devices")) as Done;
+      case "token-make": {
+        const made = (await http.call("POST", "tokens", { name: a.name })) as {
+          token: string;
+          url: string;
+        };
+        return { id: made.token, url: made.url };
+      }
+      case "token-stop":
+        return call("DELETE", `tokens/${a.id}`);
+      case "agent-in":
+        return call("POST", `agents/${a.kind}/in`);
+      case "agent-answer":
+        return call("PUT", `agents/${a.kind}/in`, { text: a.text });
+      case "agent-cancel":
+        return call("DELETE", `agents/${a.kind}/in`);
       case "pushes":
         await subscribe(http);
         return {};
       case "set":
         return this.set(a.key, a.value);
-      case "doc-new":
-        return call("POST", "docs");
-      case "doc-title":
-        return call("PATCH", `docs/${a.doc}`, { title: a.title });
-      case "doc-pin":
-        return call("PATCH", `docs/${a.doc}`, { pinned: a.pinned }, () => {
-          const had = store.state.docs;
-          const list = had?.list.map((d) => (d.id === a.doc ? { ...d, pinned: a.pinned } : d));
-          if (had !== undefined && list !== undefined) store.set({ docs: { ...had, list } });
+      case "artifact-new":
+        return call("POST", "artifacts");
+      case "artifact-title":
+        return call("PATCH", `artifacts/${a.artifact}`, { title: a.title });
+      case "artifact-pin":
+        return call("PATCH", `artifacts/${a.artifact}`, { pinned: a.pinned }, () => {
+          const had = store.state.artifacts;
+          const list = had?.list.map((d) => (d.id === a.artifact ? { ...d, pinned: a.pinned } : d));
+          if (had !== undefined && list !== undefined) store.set({ artifacts: { ...had, list } });
           return () => {
-            if (had !== undefined) store.set({ docs: had });
+            if (had !== undefined) store.set({ artifacts: had });
           };
         });
-      case "doc-edit":
-        return call("PUT", `docs/${a.doc}/blocks/${a.block}`, { markdown: a.markdown });
-      case "doc-hold":
-        return call(a.on ? "POST" : "DELETE", `docs/${a.doc}/blocks/${a.block}/hold`);
-      case "doc-check":
-        return call("PUT", `docs/${a.doc}/blocks/${a.block}`, { done: a.done });
-      case "doc-delete":
-        return call("DELETE", `docs/${a.doc}`);
-      case "doc-restore":
-        return call("POST", `docs/${a.doc}/restore`);
-      case "doc-version":
-        return call("POST", `docs/${a.doc}/versions/${String(a.version)}/restore`);
+      case "artifact-edit":
+        return call("PUT", `artifacts/${a.artifact}/blocks/${a.block}`, { markdown: a.markdown });
+      case "artifact-hold":
+        return call(a.on ? "POST" : "DELETE", `artifacts/${a.artifact}/blocks/${a.block}/hold`);
+      case "artifact-check":
+        return call("PUT", `artifacts/${a.artifact}/blocks/${a.block}`, { done: a.done });
+      case "artifact-delete":
+        return call("DELETE", `artifacts/${a.artifact}`);
+      case "artifact-restore":
+        return call("POST", `artifacts/${a.artifact}/restore`);
+      case "artifact-version":
+        return call("POST", `artifacts/${a.artifact}/versions/${String(a.version)}/restore`);
       case "comment": {
-        const { do: _, doc, ...comment } = a;
-        return call("POST", `docs/${doc}/comments`, comment);
+        const { do: _, artifact, ...comment } = a;
+        return call("POST", `artifacts/${artifact}/comments`, comment);
       }
       case "comment-drop":
-        return call("DELETE", `docs/${a.doc}/comments/${a.id}`);
+        return call("DELETE", `artifacts/${a.artifact}/comments/${a.id}`);
       case "comment-reply":
-        return call("POST", `docs/${a.doc}/comments/${a.id}/reply`, { text: a.text });
+        return call("POST", `artifacts/${a.artifact}/comments/${a.id}/reply`, { text: a.text });
       case "comments-send":
-        return call("POST", `docs/${a.doc}/comments/send`, { to: a.to });
+        return call("POST", `artifacts/${a.artifact}/comments/send`, { to: a.to });
     }
   }
 
-  private async thenLoad(done: Promise<{ id?: string }>): Promise<{ id?: string }> {
+  private async thenLoad(done: Promise<Done>): Promise<Done> {
     const v = await done;
     void this.fetch("load");
     return v;
   }
 
   /** One setting, by the name its page gives it. What a page opens with it comes back as `id`. */
-  private async set(key: string, value: unknown): Promise<{ id?: string }> {
+  private async set(key: string, value: unknown): Promise<Done> {
     const { http } = this;
     const all = this.store.state.settings;
     const [part = "", name = ""] = key.split(".");
     const id = String(value);
-    const open = (v: unknown): { id?: string } => {
-      const url = (v as { url?: string }).url;
+    const open = (v: unknown): Done => {
+      const url = (v as Done).url;
       return url === undefined ? {} : { id: url };
     };
     switch (part) {
       case "notify":
       case "quiet":
       case "start":
+      case "models":
+      case "efforts":
         // The page has put the whole of it in the store already.
         await http.call("PATCH", "settings", {
           [part]:
@@ -766,13 +886,6 @@ export class Devbox implements Backend {
       case "look":
         await http.call("PATCH", "settings", { [part]: value });
         return {};
-      case "pin":
-        await http.call("PUT", "auth/pin", { pin: id });
-        return {};
-      case "agent": {
-        const { session } = (await http.call("POST", `agents/${name}/in`)) as { session: string };
-        return { id: `/sessions/${session}` };
-      }
       case "connection":
         if (name === "remove") await http.call("DELETE", `connections/${id}`);
         else if (name === "signin") return open(await http.call("POST", `connections/${id}/in`));
@@ -790,15 +903,6 @@ export class Devbox implements Backend {
         return {};
       case "connect":
         return { id: ((await http.call("POST", "computers")) as { line: string }).line };
-      case "device":
-        if (name === "remove") await http.call("DELETE", `devices/${id}`);
-        else return open(await http.call("POST", "devices"));
-        return {};
-      case "sign-out":
-        await http.call("POST", "auth/out");
-        await this.out((await http.get<Me>("me")).value.gate ?? { is: "setup" });
-        this.go("/");
-        return {};
       case "sync":
         await http.call("POST", "repos/sync");
         void this.fetch("repos");

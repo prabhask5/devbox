@@ -8,16 +8,42 @@ package devapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"time"
 )
 
 // Version is the part of every path that says which API this is.
 const Version = "/api/v1"
 
 // Problem is every answer that is not what was asked for: a code for programs, a sentence for a
-// person.
+// person. On the wire it is {"error": {"code": …, "message": …}}.
 type Problem struct {
-	Code string `json:"code"`
-	Text string `json:"text"`
+	Code string
+	Text string
+}
+
+type wire struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// MarshalJSON writes the one shape every error has.
+func (p Problem) MarshalJSON() ([]byte, error) {
+	var w wire
+	w.Error.Code, w.Error.Message = p.Code, p.Text
+	return json.Marshal(w)
+}
+
+// UnmarshalJSON reads it; what is no error leaves the code empty.
+func (p *Problem) UnmarshalJSON(data []byte) error {
+	var w wire
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	p.Code, p.Text = w.Error.Code, w.Error.Message
+	return nil
 }
 
 // Error makes a refusal an error, with its sentence.
@@ -36,7 +62,7 @@ const (
 	CodeGone    = "gone"    // it is not there (any more)
 	CodeRefused = "refused" // asked for, and not done
 	CodeWrong   = "wrong"   // the request does not make sense
-	CodeLocked  = "locked"  // too many wrong tries
+	CodeWait    = "wait"    // too many wrong tries: Retry-After says how long
 	CodeRex     = "rex"     // Rex speaks an API devbox was not tested with
 )
 
@@ -56,9 +82,18 @@ func Write(w http.ResponseWriter, code int, v any) {
 	_, _ = w.Write(append(body, '\n'))
 }
 
-// Refuse answers with a problem.
+// Refuse answers with a problem. A status that means "later" says when.
 func Refuse(w http.ResponseWriter, status int, code, text string) {
+	if h := w.Header(); h.Get("Retry-After") == "" && (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) {
+		h.Set("Retry-After", "5")
+	}
 	Write(w, status, Problem{Code: code, Text: text})
+}
+
+// RefuseFor is [Refuse] for something that is done again after a while.
+func RefuseFor(w http.ResponseWriter, status int, code, text string, after time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(max(1, int((after+time.Second-1)/time.Second))))
+	Refuse(w, status, code, text)
 }
 
 // Power is whether devbox is there, and what it does on the way.
@@ -122,31 +157,81 @@ type PowerNote struct {
 
 // Gate is what stands before the app when somebody is not in it.
 type Gate struct {
-	Is      string `json:"is"` // setup, out, first or removed
-	Passkey bool   `json:"passkey,omitempty"`
-	PIN     bool   `json:"pin,omitempty"`
-	Locked  int64  `json:"locked,omitempty"` // the PIN is locked until then
+	Is       string `json:"is"`                 // setup, out, first or removed
+	Passkey  bool   `json:"passkey,omitempty"`  // there is one that works at this address
+	Passcode bool   `json:"passcode,omitempty"` // there is one
+	Digits   int    `json:"digits,omitempty"`   // how many it has: the last one sends it
+	Wait     int64  `json:"wait,omitempty"`     // seconds until a passcode is looked at again
 }
 
 // Me is who asks.
 type Me struct {
 	Gate    *Gate  `json:"gate,omitempty"` // nil: signed in
 	Device  string `json:"device,omitempty"`
+	Choose  bool   `json:"choose,omitempty"` // there is no passcode yet, and nobody was asked for one
 	Version string `json:"version"`
 }
 
-// Device is one that is signed in, or a passkey.
+// Instance is what anybody may know of this DevRex.
+type Instance struct {
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	APIVersion int    `json:"api_version"`
+	Configured bool   `json:"configured"` // somebody can sign in
+	Power      string `json:"power"`      // whether devbox is there: Power's state
+}
+
+// Device is one that is signed in.
 type Device struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	How  string `json:"how"`
+	How  string `json:"how"` // its browser, and what it came in with
+	Kind string `json:"kind"`
 	Here bool   `json:"here"`
 	Seen int64  `json:"seen"`
+}
+
+// Passkey is one of the user's.
+type Passkey struct {
+	ID   string `json:"id"`
+	Name string `json:"name"` // what it was made on
+	Made int64  `json:"made"`
+	Seen int64  `json:"seen"`
+}
+
+// Token opens the API for a program: the iPhone app, a script.
+type Token struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Start string `json:"start"` // how it begins, to tell one from another
+	Made  int64  `json:"made"`
+	Seen  int64  `json:"seen,omitempty"` // when it was last used; 0: never
+}
+
+// NewToken is one that was just made: the only time all of it is shown.
+type NewToken struct {
+	Token
+	Secret string `json:"token"`
+	URL    string `json:"url"` // the address it is for
 }
 
 // Event is one thing that changed, numbered in one sequence for every client.
 type Event struct {
 	N    int64           `json:"n"`
-	Kind string          `json:"k"` // power, session, doc, …; ready, beat and reset are the line's own
+	Kind string          `json:"k"` // power, session, artifact, …
 	V    json.RawMessage `json:"v,omitempty"`
+}
+
+// Change is an event as the live stream says it: with the paths of this API that answer something
+// else now.
+type Change struct {
+	Event
+	Names []string `json:"names"`
+}
+
+// Ready is how the stream begins, after what was missed.
+type Ready struct {
+	N     int64  `json:"n"`     // the last number: `?after=` it, to get what comes later
+	Line  string `json:"line"`  // this stream, for `PUT live/{line}`
+	Again bool   `json:"again"` // what was missed is not known any more: read again what is shown
 }

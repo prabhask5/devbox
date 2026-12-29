@@ -300,7 +300,7 @@ func newEnvironment() (*environment, error) {
 	env.stop, env.stopped = cancel, make(chan error, 1)
 	go func() { env.stopped <- env.gateway.Run(ctx) }()
 
-	in, err := owner.SignIn(filepath.Join(dir, "etc", "passkey.json"), "http://"+env.gatewayAddr)
+	in, err := owner.SignIn(filepath.Join(dir, "etc", "passcode.json"), "http://"+env.gatewayAddr)
 	if err != nil {
 		return nil, err
 	}

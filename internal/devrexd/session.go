@@ -24,37 +24,37 @@ import (
 
 // kept is what is written down of a session.
 type kept struct {
-	ID       string       `json:"id"`
-	Agent    string       `json:"agent"`
-	Title    string       `json:"title"`
-	Named    bool         `json:"named,omitempty"` // by the user, or by the agent: not made from the first words any more
-	First    string       `json:"first,omitempty"` // the first message
-	Place    string       `json:"place"`
-	Repo     string       `json:"repo,omitempty"`
-	Dir      string       `json:"dir"`              // where it works
-	Branch   string       `json:"branch,omitempty"` // of its own copy
-	Base     string       `json:"base,omitempty"`   // the commit it began at
-	New      bool         `json:"new,omitempty"`    // the branch was made for it
-	Net      int          `json:"net,omitempty"`    // its network, from 1
-	Port     int          `json:"port,omitempty"`   // where its agent's own server listens
-	Secret   string       `json:"secret,omitempty"` // and what it asks for
-	Started  int64        `json:"started"`
-	Ended    int64        `json:"ended,omitempty"`
-	Model    string       `json:"model,omitempty"`
-	Effort   string       `json:"effort,omitempty"`
-	Terminal rex.Terminal `json:"terminal"`
-	Thread   string       `json:"thread,omitempty"` // what the agent calls this conversation
-	Script   string       `json:"script,omitempty"` // where it writes it
-	Docs     []string     `json:"docs,omitempty"`
-	Doc      string       `json:"doc,omitempty"`
-	Plan     bool         `json:"plan,omitempty"`
-	State    string       `json:"state"`
-	Status   string       `json:"status"`
-	Resumes  int64        `json:"resumes,omitempty"`
-	Tokens   int64        `json:"tokens,omitempty"`
-	Schedule string       `json:"schedule,omitempty"`
-	Here     bool         `json:"here,omitempty"`  // its user lets heavy work run on devbox when GitHub has no machine
-	Skips    bool         `json:"skips,omitempty"` // and has it skipped where GitHub cannot have one
+	ID        string       `json:"id"`
+	Agent     string       `json:"agent"`
+	Title     string       `json:"title"`
+	Named     bool         `json:"named,omitempty"` // by the user, or by the agent: not made from the first words any more
+	First     string       `json:"first,omitempty"` // the first message
+	Place     string       `json:"place"`
+	Repo      string       `json:"repo,omitempty"`
+	Dir       string       `json:"dir"`              // where it works
+	Branch    string       `json:"branch,omitempty"` // of its own copy
+	Base      string       `json:"base,omitempty"`   // the commit it began at
+	New       bool         `json:"new,omitempty"`    // the branch was made for it
+	Net       int          `json:"net,omitempty"`    // its network, from 1
+	Port      int          `json:"port,omitempty"`   // where its agent's own server listens
+	Secret    string       `json:"secret,omitempty"` // and what it asks for
+	Started   int64        `json:"started"`
+	Ended     int64        `json:"ended,omitempty"`
+	Model     string       `json:"model,omitempty"`
+	Effort    string       `json:"effort,omitempty"`
+	Terminal  rex.Terminal `json:"terminal"`
+	Thread    string       `json:"thread,omitempty"` // what the agent calls this conversation
+	Script    string       `json:"script,omitempty"` // where it writes it
+	Artifacts []string     `json:"docs,omitempty"`
+	Artifact  string       `json:"doc,omitempty"`
+	Plan      bool         `json:"plan,omitempty"`
+	State     string       `json:"state"`
+	Status    string       `json:"status"`
+	Resumes   int64        `json:"resumes,omitempty"`
+	Tokens    int64        `json:"tokens,omitempty"`
+	Schedule  string       `json:"schedule,omitempty"`
+	Here      bool         `json:"here,omitempty"`  // its user lets heavy work run on devbox when GitHub has no machine
+	Skips     bool         `json:"skips,omitempty"` // and has it skipped where GitHub cannot have one
 }
 
 type session struct {
@@ -120,7 +120,7 @@ func (s *session) shape() devapi.Session {
 	k := &s.k
 	out := devapi.Session{
 		ID: k.ID, Agent: k.Agent, Title: k.Title, Place: k.Place, State: k.State, Status: k.Status, Started: k.Started,
-		Preview: s.preview, Activity: s.curveNow(), Ask: s.ask, Docs: k.Docs, Doc: k.Doc, Repo: k.Repo, Branch: k.Branch, Resumes: k.Resumes,
+		Preview: s.preview, Activity: s.curveNow(), Ask: s.ask, Artifacts: k.Artifacts, Artifact: k.Artifact, Repo: k.Repo, Branch: k.Branch, Resumes: k.Resumes,
 	}
 	if k.State == devapi.Stopped {
 		out.Ended = k.Ended
@@ -128,8 +128,8 @@ func (s *session) shape() devapi.Session {
 	if out.Preview == nil {
 		out.Preview = [][]devapi.Piece{}
 	}
-	if out.Docs == nil {
-		out.Docs = []string{}
+	if out.Artifacts == nil {
+		out.Artifacts = []string{}
 	}
 	if k.Agent == devapi.Plain {
 		out.Note = cmp.Or(s.files, "bash")
@@ -476,11 +476,11 @@ func (d *Daemon) begin(ctx context.Context, a devapi.Start, schedule string) (*s
 			k.Dir, k.Place, k.Title = filepath.Join(d.o.Code, repo), repo, "~/code/"+repo
 		}
 	}
-	if a.Doc != "" {
-		k.Docs, k.Doc = []string{a.Doc}, a.Doc
+	if a.Artifact != "" {
+		k.Artifacts, k.Artifact = []string{a.Artifact}, a.Artifact
 	}
 	s := d.newSession(k)
-	first := message{id: "first", text: a.Text, images: d.uploaded(a.Images), plan: a.Plan, doc: a.Doc}
+	first := message{id: "first", text: a.Text, images: d.uploaded(a.Images), plan: a.Plan, artifact: a.Artifact}
 	if s.bot != nil {
 		s.chat.put(devapi.Item{ID: first.id, K: "you", Text: a.Text, Images: a.Images})
 	}

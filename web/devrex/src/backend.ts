@@ -1,5 +1,5 @@
 import type { Store } from "./store.ts";
-import type { AgentKind, Load, Schedule } from "./types.ts";
+import type { AgentKind, Bot, Load, Schedule } from "./types.ts";
 
 /** Something the user does. The page shows its result at once; a refusal puts it back and is said. */
 export type Act =
@@ -24,26 +24,42 @@ export type Act =
   | { do: "sleep" }
   | { do: "wake" }
   | { do: "stay" }
-  | { do: "sign-in"; how: "passkey" | "pin"; pin?: string }
-  | { do: "passkey-make" }
+  | { do: "sign-in"; how: "passkey" | "passcode"; passcode?: string }
   /** The sign-in was shown to have worked, and the app may come. */
   | { do: "in" }
+  | { do: "sign-out" }
+  | { do: "sign-out-all" }
+  /** Chooses the passcode; `was` is the one there is. */
+  | { do: "passcode"; passcode: string; was?: string }
+  | { do: "passcode-check"; passcode: string }
+  | { do: "passcode-later" }
+  | { do: "passkey-make" }
+  | { do: "passkey-drop"; id: string }
+  | { do: "device-out"; id: string }
+  /** A link that lets one more device in: it comes back as `url`. */
+  | { do: "device-add" }
+  /** The token itself comes back as `id`, once, and the address it is for as `url`. */
+  | { do: "token-make"; name: string }
+  | { do: "token-stop"; id: string }
+  | { do: "agent-in"; kind: Bot }
+  | { do: "agent-answer"; kind: Bot; text: string }
+  | { do: "agent-cancel"; kind: Bot }
   | { do: "pushes" }
   | { do: "set"; key: string; value: unknown }
-  | { do: "doc-new" }
-  | { do: "doc-title"; doc: string; title: string }
-  | { do: "doc-edit"; doc: string; block: string; markdown: string }
+  | { do: "artifact-new" }
+  | { do: "artifact-title"; artifact: string; title: string }
+  | { do: "artifact-edit"; artifact: string; block: string; markdown: string }
   /** The user is in an element, or left it: what others change in it waits meanwhile. */
-  | { do: "doc-hold"; doc: string; block: string; on: boolean }
-  | { do: "doc-check"; doc: string; block: string; done: boolean }
-  | { do: "doc-pin"; doc: string; pinned: boolean }
-  | { do: "doc-delete"; doc: string }
-  | { do: "doc-restore"; doc: string }
-  | { do: "doc-version"; doc: string; version: number }
-  | { do: "comment"; doc: string; block: string; words?: string; text: string; id: string }
-  | { do: "comment-drop"; doc: string; id: string }
-  | { do: "comment-reply"; doc: string; id: string; text: string }
-  | { do: "comments-send"; doc: string; to: string };
+  | { do: "artifact-hold"; artifact: string; block: string; on: boolean }
+  | { do: "artifact-check"; artifact: string; block: string; done: boolean }
+  | { do: "artifact-pin"; artifact: string; pinned: boolean }
+  | { do: "artifact-delete"; artifact: string }
+  | { do: "artifact-restore"; artifact: string }
+  | { do: "artifact-version"; artifact: string; version: number }
+  | { do: "comment"; artifact: string; block: string; words?: string; text: string; id: string }
+  | { do: "comment-drop"; artifact: string; id: string }
+  | { do: "comment-reply"; artifact: string; id: string; text: string }
+  | { do: "comments-send"; artifact: string; to: string };
 
 interface Start {
   agent: AgentKind;
@@ -51,7 +67,7 @@ interface Start {
   text: string;
   /** The branch it goes on; a new one from the default branch when absent. */
   branch?: string;
-  doc?: string;
+  artifact?: string;
   model?: string;
   effort?: string;
   plan?: boolean;
@@ -72,11 +88,19 @@ export interface TerminalSink {
   ended(): void;
 }
 
-/** Why something could not be read. */
+/** What something that was done comes back with. */
+export interface Done {
+  id?: string;
+  url?: string;
+}
+
+/** Why something could not be read or done. */
 export interface Problem {
   /** `line`, `gone`, or what the server's answer said. */
   code: string;
   text: string;
+  /** Seconds until it is worth another try. */
+  wait?: number;
 }
 
 /** Where the app's data comes from: devbox, or the demo. */
@@ -84,7 +108,7 @@ export interface Backend {
   readonly demo: boolean;
   /** Reads parts of the store, and keeps them read until the returned function is called. */
   need(...parts: Part[]): () => void;
-  act(a: Act): Promise<{ id?: string }>;
+  act(a: Act): Promise<Done>;
   /**
    * Reads what one page shows, by its path in the API, and gives it again whenever it changes,
    * until the returned function is called.
@@ -95,6 +119,8 @@ export interface Backend {
   read<T>(path: string): Promise<T>;
   /** Holds a session's chat open until the returned function is called. */
   chat(session: string): () => void;
+  /** Tries at once to reach a server that does not answer. */
+  again(): void;
   /** Says which page the user looks at. */
   look(path: string): void;
   terminal(session: string, sink: TerminalSink): TerminalLine;
@@ -102,7 +128,7 @@ export interface Backend {
   upload(file: File): Promise<string>;
 }
 
-export type Part = "sessions" | "load" | "docs" | "history" | "settings" | "schedules" | "log";
+export type Part = "sessions" | "load" | "artifacts" | "history" | "settings" | "schedules" | "log";
 
 export interface App {
   store: Store;

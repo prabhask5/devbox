@@ -26,16 +26,21 @@ const others: Plugin = {
   name: "others",
   apply: "build",
   enforce: "post",
-  /** What the service worker keeps: the app's files, without the demo's. */
+  /** What the service worker keeps: the app's files, and apart from them what only the demo has. */
   generateBundle(_, bundle) {
-    const files = Object.keys(bundle)
-      .filter((f) => f.startsWith("assets/") && !/\/(Demo|shots)-/.test(f))
+    const all = Object.keys(bundle)
+      .filter((f) => f.startsWith("assets/"))
       .map((f) => `/${f}`)
       .toSorted();
+    const theirs = (f: string): boolean => /\/(Demo|shots)-/.test(f);
     this.emitFile({
       type: "asset",
       fileName: "files.json",
-      source: JSON.stringify({ files, page: hash(bundle["index.html"]) }),
+      source: JSON.stringify({
+        files: all.filter((f) => !theirs(f)),
+        demo: all.filter(theirs),
+        page: hash(bundle["index.html"]),
+      }),
     });
   },
   async closeBundle() {

@@ -5,16 +5,16 @@ import { Mech } from "../mech/Mech.tsx";
 import { after } from "../motion.ts";
 import { useLive } from "../store.ts";
 import { span } from "../text.ts";
-import type { Chat as ChatData, Doc, DocInfo, Session as SessionData } from "../types.ts";
+import type { Chat as ChatData, Artifact, ArtifactInfo, Session as SessionData } from "../types.ts";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
 import { Card } from "./artifacts.tsx";
 import { alone, Chat, RunHere, Strip } from "./chat.tsx";
-import { Send, Turned, Versions, useTools } from "./doc.tsx";
+import { Send, Turned, Versions, useTools } from "./artifact.tsx";
 import { useDetails } from "./sheets.tsx";
 import { Terminal } from "./terminal.tsx";
 
-type View = "chat" | "term" | "doc";
+type View = "chat" | "term" | "artifact";
 
 export function Session({ id }: { id: string }): JSX.Element {
   const { backend, phone, go } = useUi();
@@ -22,7 +22,7 @@ export function Session({ id }: { id: string }): JSX.Element {
   const chat = usePart((s) => s.chats[id]);
   const s = sessions?.find((x) => x.id === id);
   const agent = s !== undefined && s.agent !== "tm";
-  useEffect(() => backend.need("sessions", "docs"), []);
+  useEffect(() => backend.need("sessions", "artifacts"), []);
   useEffect(() => (agent ? backend.chat(id) : undefined), [id, agent]);
   if (sessions !== undefined && s === undefined) {
     return (
@@ -163,9 +163,9 @@ function Title({
 function Agent({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
   const { phone } = useUi();
   const details = useDetails(s);
-  const all = usePart((st) => st.docs?.list);
-  const docs = s.docs.flatMap((id) => all?.find((d) => d.id === id) ?? []);
-  const has = s.docs.length > 0;
+  const all = usePart((st) => st.artifacts?.list);
+  const artifacts = s.artifacts.flatMap((id) => all?.find((d) => d.id === id) ?? []);
+  const has = s.artifacts.length > 0;
   const [view, see] = useState<View>("chat");
   // The switch is a set piece: the chat tilts away, the terminal wipes in behind a line of light.
   const [turn, set] = useState<"" | "tilt" | "back">("");
@@ -175,7 +175,7 @@ function Agent({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
     const from = view;
     see(to);
     if (phone && has) {
-      // With a doc there are three views side by side, and the finger moves them.
+      // With an artifact there are three views side by side, and the finger moves them.
       move({ from, to });
       after(450, () => {
         move(undefined);
@@ -200,31 +200,31 @@ function Agent({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
     };
   }, [view]);
   const swipe = useSwipe(phone && has, (by) => {
-    const order: View[] = ["chat", "term", "doc"];
+    const order: View[] = ["chat", "term", "artifact"];
     const to = order[order.indexOf(view) + by];
     if (to !== undefined) flip(to);
   });
 
-  // An agent that touches a doc lights it up; it stays lit until it is looked at.
+  // An agent that touches an artifact lights it up; it stays lit until it is looked at.
   const [lit, light] = useState<string>();
-  const last = s.doc;
+  const last = s.artifact;
   const seen = useRef(last);
   const [chosen, choose] = useState<string | null | undefined>(
-    s.docs.length === 1 ? s.docs[0] : undefined,
+    s.artifacts.length === 1 ? s.artifacts[0] : undefined,
   );
-  const open = chosen === undefined ? s.docs[0] : chosen;
+  const open = chosen === undefined ? s.artifacts[0] : chosen;
   useEffect(() => {
     if (last === undefined || last === seen.current) return;
     seen.current = last;
-    if (open === last && (view === "doc" || !phone)) return;
-    if (!has || s.docs.length === 1) choose(last);
+    if (open === last && (view === "artifact" || !phone)) return;
+    if (!has || s.artifacts.length === 1) choose(last);
     light(last);
   }, [last]);
   useEffect(() => {
-    if (lit !== undefined && open === lit && (!phone || view === "doc")) light(undefined);
+    if (lit !== undefined && open === lit && (!phone || view === "artifact")) light(undefined);
   }, [open, view, lit]);
   useEffect(() => {
-    if (!has && view === "doc") see("chat");
+    if (!has && view === "artifact") see("chat");
   }, [has]);
 
   const pick = (
@@ -233,19 +233,19 @@ function Agent({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
       options={[
         { value: "chat", label: "Chat" },
         { value: "term", label: "Terminal" },
-        ...(phone && has ? [{ value: "doc" as const, label: "Doc" }] : []),
+        ...(phone && has ? [{ value: "artifact" as const, label: "Artifact" }] : []),
       ]}
       value={view}
       pick={flip}
-      lit={lit === undefined ? undefined : "doc"}
+      lit={lit === undefined ? undefined : "artifact"}
     />
   );
-  const O: View[] = ["chat", "term", "doc"];
+  const O: View[] = ["chat", "term", "artifact"];
   const back = slide !== undefined && O.indexOf(slide.to) < O.indexOf(slide.from) ? "rev" : "";
   const as = (v: View): string =>
     slide?.from === v ? `slA ${back}` : slide?.to === v ? `slB ${back}` : "";
   const shows = slide === undefined ? view : slide.from;
-  const panel = <DocSide s={s} chat={chat} docs={docs} open={open} choose={choose} lit={lit} />;
+  const panel = <DocSide s={s} chat={chat} artifacts={artifacts} open={open} choose={choose} lit={lit} />;
   const sess = useRef<HTMLDivElement>(null);
   return (
     <>
@@ -273,7 +273,7 @@ function Agent({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
       )}
       <div class={`sess fillx it ${has && !phone ? "two" : ""}`} ref={sess}>
         <div
-          class={`vp ${shows === "term" && turn !== "tilt" ? "t" : shows === "doc" ? "dv" : ""} ${turn}`}
+          class={`vp ${shows === "term" && turn !== "tilt" ? "t" : shows === "artifact" ? "dv" : ""} ${turn}`}
           {...swipe}
         >
           <i class="sline" />
@@ -281,7 +281,7 @@ function Agent({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
             <Chat s={s} chat={chat} />
           </div>
           <Terminal session={s.id} on={view === "term"} as={as("term")} />
-          {phone && has ? <div class={`side8 d8 ${as("doc")}`}>{panel}</div> : null}
+          {phone && has ? <div class={`side8 d8 ${as("artifact")}`}>{panel}</div> : null}
         </div>
         {phone ? null : has ? (
           <>
@@ -319,7 +319,7 @@ function useSwipe(
 }
 
 const WIDE = "devrex-panel";
-/** Between the session and its doc; it keeps the width it is given. */
+/** Between the session and its artifact; it keeps the width it is given. */
 function Divider({ box }: { box: { current: HTMLDivElement | null } }): JSX.Element {
   const [held, hold] = useState(false);
   const put = (w: number): void => {
@@ -347,7 +347,7 @@ function Divider({ box }: { box: { current: HTMLDivElement | null } }): JSX.Elem
       class={`dvd ${held ? "on" : ""}`}
       role="separator"
       tabIndex={0}
-      aria-label="The width of the doc"
+      aria-label="The width of the artifact"
       aria-orientation="vertical"
       onKeyDown={(e) => {
         const d = box.current?.querySelector<HTMLElement>(".dp");
@@ -372,36 +372,36 @@ function Divider({ box }: { box: { current: HTMLDivElement | null } }): JSX.Elem
   );
 }
 
-const TABS = ["Docs", "To-dos", "Files"] as const;
+const TABS = ["Artifacts", "To-dos", "Files"] as const;
 
-/** What the session has written: its docs, and beside them its to-dos and files. */
+/** What the session has written: its artifacts, and beside them its to-dos and files. */
 function DocSide({
   s,
   chat,
-  docs,
+  artifacts,
   open,
   choose,
   lit,
 }: {
   s: SessionData;
   chat: ChatData;
-  docs: DocInfo[];
+  artifacts: ArtifactInfo[];
   open: string | null | undefined;
   choose: (id: string | null) => void;
   lit: string | undefined;
 }): JSX.Element {
   const { backend, phone } = useUi();
-  const [tab, turn] = useState<(typeof TABS)[number]>("Docs");
-  const { value: doc } = useLive<Doc>(backend, open == null ? undefined : `docs/${open}`);
-  const gone = (doc?.deleted ?? 0) > 0;
-  const { tools, raw, at, see } = useTools(gone ? undefined : doc);
-  const names = open == null ? [] : [open, ...s.docs.filter((d) => d !== open)];
+  const [tab, turn] = useState<(typeof TABS)[number]>("Artifacts");
+  const { value: artifact } = useLive<Artifact>(backend, open == null ? undefined : `artifacts/${open}`);
+  const gone = (artifact?.deleted ?? 0) > 0;
+  const { tools, raw, at, see } = useTools(gone ? undefined : artifact);
+  const names = open == null ? [] : [open, ...s.artifacts.filter((d) => d !== open)];
   const nameOf = (id: string): string =>
-    docs.find((d) => d.id === id)?.title ?? (doc?.id === id ? doc.title : "");
+    artifacts.find((d) => d.id === id)?.title ?? (artifact?.id === id ? artifact.title : "");
   const right =
-    tab !== "Docs" && !phone ? null : doc?.writing !== undefined ? (
+    tab !== "Artifacts" && !phone ? null : artifact?.writing !== undefined ? (
       <span class="wr">
-        <Avatar kind={doc.writing} small />
+        <Avatar kind={artifact.writing} small />
         Writing
       </span>
     ) : (
@@ -423,23 +423,23 @@ function DocSide({
         </div>
       ) : (
         <>
-          {s.docs.length < 2 ? null : (
+          {s.artifacts.length < 2 ? null : (
             <div class="dsw">
               <button
                 type="button"
                 class="dall"
                 aria-pressed={open === null}
-                aria-label="All the docs in this session"
+                aria-label="All the artifacts in this session"
                 onClick={() => {
                   choose(null);
                 }}
               >
                 {ICON.all}
-                {s.docs.length}
+                {s.artifacts.length}
               </button>
               {open === null ? (
                 <span class="dchip" style={{ color: "var(--fa)" }}>
-                  All the docs in this session
+                  All the artifacts in this session
                 </span>
               ) : (
                 names.map((id) => (
@@ -457,16 +457,16 @@ function DocSide({
               )}
             </div>
           )}
-          {gone && doc !== undefined ? (
+          {gone && artifact !== undefined ? (
             <div class="dgone in8">
               {ICON.bin}
-              <b>This doc was deleted</b>
+              <b>This artifact was deleted</b>
               <p>You deleted it from Artifacts just now. It can come back for 30 days.</p>
               <button
                 type="button"
                 class="btn p"
                 onClick={() => {
-                  void backend.act({ do: "doc-restore", doc: doc.id });
+                  void backend.act({ do: "artifact-restore", artifact: artifact.id });
                 }}
               >
                 Put it back
@@ -475,7 +475,7 @@ function DocSide({
           ) : open === null ? (
             <div class="dsc out8">
               <div class="dgrid">
-                {docs.map((d) => (
+                {artifacts.map((d) => (
                   <Card
                     key={d.id}
                     d={d}
@@ -487,17 +487,17 @@ function DocSide({
                 ))}
               </div>
             </div>
-          ) : doc === undefined ? (
+          ) : artifact === undefined ? (
             <div class="dsc" />
           ) : (
-            <Turned key={doc.id} doc={doc} raw={raw} {...(at === undefined ? {} : { at })} />
+            <Turned key={artifact.id} artifact={artifact} raw={raw} {...(at === undefined ? {} : { at })} />
           )}
-          {doc === undefined || gone || open === null ? null : (
+          {artifact === undefined || gone || open === null ? null : (
             <>
-              <Send doc={doc} to={s.id} />
+              <Send artifact={artifact} to={s.id} />
               {at === undefined ? null : (
                 <Versions
-                  doc={doc}
+                  artifact={artifact}
                   at={at}
                   see={see}
                   restored={() => {

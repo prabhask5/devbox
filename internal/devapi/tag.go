@@ -50,6 +50,14 @@ type tagger struct {
 
 func (t *tagger) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
+// FlushError sends what goes out as it comes; what waits for its tag waits.
+func (t *tagger) FlushError() error {
+	if !t.through {
+		return nil
+	}
+	return http.NewResponseController(t.ResponseWriter).Flush()
+}
+
 func (t *tagger) WriteHeader(code int) {
 	if t.wrote {
 		return

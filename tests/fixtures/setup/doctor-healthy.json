@@ -91,7 +91,7 @@
       "title": "devbox.example.com port 22 is the gateway, from the internet"
     },
     {
-      "detail": "a passkey is made",
+      "detail": "a passcode is chosen",
       "id": "passkey",
       "result": "ok",
       "title": "Somebody can sign in to DevRex"

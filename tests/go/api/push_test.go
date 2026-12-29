@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-
 	"github.com/prabhask5/devbox/internal/api"
 )
 
@@ -50,12 +48,10 @@ func TestNotificationsReachTheDevicesThatTakeThem(t *testing.T) {
 
 	// Not about what is open on a screen; and again once it is in the background.
 	c := p.live("")
-	next(t, c)
+	c.next()
+	b.want(404, "PUT", "live/"+c.line, map[string]string{"look": "/"}) // another device's
 	look := func(path string) {
-		if err := c.Write(t.Context(), websocket.MessageText, []byte(`{"look":"`+path+`"}`)); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(50 * time.Millisecond)
+		p.want(200, "PUT", "live/"+c.line, map[string]string{"look": path})
 	}
 	look("/sessions/s1")
 	w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: "Fix the login", Body: "Done", Path: "/sessions/s1"})

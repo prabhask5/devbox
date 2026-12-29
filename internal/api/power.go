@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/prabhask5/devbox/internal/devapi"
 )
@@ -58,6 +59,10 @@ func (a *API) PowerChanged() {
 
 func (a *API) name(r *http.Request, v *visitor) string {
 	name := "a device"
+	if id, ok := strings.CutPrefix(v.device, tokenID); ok {
+		_ = a.db.QueryRowContext(r.Context(), `SELECT name FROM api_tokens WHERE id = ?`, id).Scan(&name)
+		return name
+	}
 	_ = a.db.QueryRowContext(r.Context(), `SELECT name FROM devices WHERE id = ?`, v.device).Scan(&name)
 	return name
 }

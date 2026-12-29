@@ -802,7 +802,7 @@ button.srow,
   animation: grown8 0.42s var(--e);
   overflow: hidden;
 }
-/* docs */
+/* artifacts */
 .dsc {
   overflow-y: auto;
   scrollbar-width: none;

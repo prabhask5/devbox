@@ -40,9 +40,9 @@ export interface Session {
   /** The last minutes' output, oldest first, 0 to 100. */
   activity: number[];
   ask?: Ask;
-  docs: string[];
-  /** The doc its agent touched last. */
-  doc?: string;
+  artifacts: string[];
+  /** The artifact its agent touched last. */
+  artifact?: string;
   /** What it works in. */
   repo?: string;
   branch?: string;
@@ -193,9 +193,60 @@ export interface Machine {
 }
 
 export interface Model {
+  /** What its agent calls it, when that is not its name. */
+  id?: string;
+  /** With its version: "Opus 5.6". */
   name: string;
   about: string;
   efforts: string[];
+  /** The effort it takes by itself, when its agent says. */
+  effort?: string;
+  /** What its agent takes by itself. */
+  default?: boolean;
+}
+
+/** The three agents; a terminal has none of what they have. */
+export type Bot = Exclude<AgentKind, "tm">;
+
+/** A sign-in to an agent under way: what to show, and what it waits for. */
+export interface SigningIn {
+  step: "starts" | "choose" | "type" | "page" | "checks" | "done" | "failed";
+  label?: string;
+  options?: { value: string; label: string; note?: string }[];
+  placeholder?: string;
+  secret?: boolean;
+  /** The page to open. */
+  url?: string;
+  /** What is typed there. */
+  code?: string;
+  /** The page gives a code to bring back. */
+  takes?: boolean;
+  text?: string;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  how: string;
+  kind: "phone" | "tablet" | "computer";
+  here: boolean;
+  seen: number;
+}
+
+export interface Passkey {
+  id: string;
+  name: string;
+  made: number;
+  seen: number;
+}
+
+/** What opens the API for a program. */
+export interface Token {
+  id: string;
+  name: string;
+  start: string;
+  made: number;
+  seen?: number;
 }
 
 export type When = "now" | "batched" | "off";
@@ -203,16 +254,23 @@ export type When = "now" | "batched" | "off";
 export interface Settings {
   notify: { needs: When; system: When };
   quiet: { on: boolean; from: string; to: string; zone?: string };
-  agents: { kind: AgentKind; signedIn: boolean; plan?: string; models: Model[] }[];
+  agents: { kind: Bot; signedIn: boolean; plan?: string; models: Model[] }[];
   /** What new sessions start with. */
-  start: { agent: AgentKind | "last"; model: string; effort: string };
+  start: { agent: Bot | "last" };
+  /** Each agent's model and effort for a new session; "" is what the agent takes by itself. */
+  models: Record<Bot, string>;
+  efforts: Record<Bot, string>;
   connections: { id: string; name: string; state: "in" | "out"; builtIn?: string }[];
   mac?: { name: string; connected: boolean; about: string; agents: boolean };
   computers: { id: string; name: string; seen: number }[];
-  devices: { id: string; name: string; how: string; here: boolean; seen: number }[];
-  pin: boolean;
+  devices: Device[];
+  passkeys: Passkey[];
+  tokens: Token[];
+  /** There is a passcode, of so many digits. */
+  passcode: boolean;
+  digits: number;
   repos: { name: string; state: string; kept?: boolean }[];
-  docsRepo: { name: string; waiting: number } | null;
+  artifactsRepo: { name: string; waiting: number } | null;
   version: string;
   keys: string[];
   look: "system" | "night" | "day";
@@ -230,7 +288,7 @@ export type Block =
   | { id: string; t: "html"; html: string }
   | { id: string; t: "rule" };
 
-export interface DocInfo {
+export interface ArtifactInfo {
   id: string;
   title: string;
   repo: string;
@@ -263,7 +321,7 @@ export interface Version {
   at: number;
 }
 
-export interface Doc extends DocInfo {
+export interface Artifact extends ArtifactInfo {
   blocks: Block[];
   markdown: string;
   comments_: Comment[];
@@ -278,9 +336,9 @@ export interface Doc extends DocInfo {
   kept?: string[];
 }
 
-export interface Docs {
-  list: DocInfo[];
-  bin: DocInfo[];
+export interface ArtifactList {
+  list: ArtifactInfo[];
+  bin: ArtifactInfo[];
   /** Changes GitHub does not have yet, when it cannot be reached. */
   waiting?: number;
 }
@@ -299,7 +357,7 @@ export interface Tool {
   /** The user stopped it. */
   stopped?: boolean;
   diff?: [op: "+" | "-" | " ", text: string][];
-  doc?: string;
+  artifact?: string;
 }
 
 interface Sub {
@@ -353,7 +411,7 @@ export type ChatItem =
   | { id: string; k: "shots"; count: number; changed: number; first: Shot[] }
   | { id: string; k: "note"; text: string; icon: "stop" | "clock" }
   | { id: string; k: "dead"; agent: AgentKind; at: number; text: string }
-  | { id: string; k: "comments"; doc: string; texts: string[]; fresh?: boolean }
+  | { id: string; k: "comments"; artifact: string; texts: string[]; fresh?: boolean }
   | { id: string; k: "say"; text: string; streaming?: boolean; quiet?: boolean }
   | { id: string; k: "tools"; tools: Tool[] }
   | { id: string; k: "ask"; ask: Ask };
@@ -373,7 +431,7 @@ export interface Chat {
 
 /** Something @ or the palette found. */
 export interface Found {
-  kind: "file" | "folder" | "doc";
+  kind: "file" | "folder" | "artifact";
   name: string;
   where: string;
   value: string;
@@ -386,13 +444,16 @@ export type LineState = "live" | "trying" | "reading" | "offline";
 export type Gate =
   | { is: "setup" }
   | {
-      is: "out";
-      /** There is a passkey for this address, and a PIN. */
-      passkey: boolean;
-      pin: boolean;
-      /** The PIN is locked until then. */
-      locked?: number;
+      is: "out" | "removed";
+      /** There is a passkey that works at this address. */
+      passkey?: boolean;
+      passcode?: boolean;
+      /** How many digits it has: the last one sends it. */
+      digits?: number;
+      /** Seconds until a passcode is looked at again. */
+      wait?: number;
     }
-  /** The first time: `phone` is the link for the phone, when it is known already; there may be a PIN. */
-  | { is: "first"; phone?: string; pin?: boolean; step?: number; typed?: string }
-  | { is: "removed" };
+  /** The server's link was opened: a passcode is chosen now. */
+  | { is: "first" }
+  /** Somebody is in, and there is no passcode yet: one is asked for once. */
+  | { is: "choose" };

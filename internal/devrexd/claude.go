@@ -51,12 +51,6 @@ type claudeCall struct {
 	began time.Time
 }
 
-var claudeModels = []devapi.Model{
-	{ID: "opus", Name: "Opus", About: "for hard work", Efforts: []string{"Low", "Medium", "High", "Xhigh", "Max"}},
-	{ID: "sonnet", Name: "Sonnet", About: "quicker", Efforts: []string{"Low", "Medium", "High", "Xhigh", "Max"}},
-	{ID: "haiku", Name: "Haiku", About: "quickest", Efforts: []string{}},
-}
-
 // claudeHooks are the hooks DevRex listens to; each only tells devrexd, and never holds Claude
 // Code up.
 var claudeHooks = []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "MessageDisplay", "SubagentStart", "SubagentStop", "Notification", "Stop", "StopFailure", "Interrupt", "PostCompact", "SessionEnd"}
@@ -96,7 +90,7 @@ func (c *claude) start(_ context.Context, p *plan, first message, resume bool) e
 		p.Args = append(p.Args, "--mcp-config", string(data))
 	}
 	if k.Model != "" {
-		p.Args = append(p.Args, "--model", modelID(claudeModels, k.Model))
+		p.Args = append(p.Args, "--model", modelID(c.s.d.models(devapi.Claude), k.Model))
 	}
 	if k.Effort != "" {
 		p.Args = append(p.Args, "--effort", strings.ToLower(k.Effort))
@@ -125,7 +119,7 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + 
 
 func modelID(all []devapi.Model, name string) string {
 	for _, m := range all {
-		if m.Name == name || m.ID == name {
+		if m.Name == name || strings.EqualFold(m.ID, name) {
 			return cmp.Or(m.ID, m.Name)
 		}
 	}
@@ -220,7 +214,7 @@ func (c *claude) interrupt(ctx context.Context) error { return c.s.write(ctx, "\
 func (c *claude) model(ctx context.Context, model, effort string) error {
 	k := c.s.now()
 	if model != "" && model != k.Model {
-		if err := c.s.paste(ctx, "/model "+modelID(claudeModels, model)); err != nil {
+		if err := c.s.paste(ctx, "/model "+modelID(c.s.d.models(devapi.Claude), model)); err != nil {
 			return err
 		}
 		// With a conversation behind it, it asks whether to: yes.
@@ -339,12 +333,24 @@ func pause(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// offers puts Claude Code's models in the chat, which has no way to ask it for them itself.
+func (c *claude) offers() {
+	models, model := c.s.d.models(devapi.Claude), c.s.now().Model
+	for _, m := range models {
+		if model == "" && m.Default || strings.EqualFold(m.ID, model) {
+			model = m.Name
+		}
+	}
+	c.s.chat.meta(map[string]any{"models": models, "model": model})
+}
+
 func (c *claude) follow(ctx context.Context) {
 	k := c.s.now()
 	c.mu.Lock()
 	c.wake = make(chan struct{}, 1)
 	c.mu.Unlock()
-	c.s.chat.meta(map[string]any{"models": claudeModels, "model": cmp.Or(k.Model, "Opus"), "effort": cmp.Or(k.Effort, "High"), "commands": c.s.d.commands(k)})
+	c.s.chat.meta(map[string]any{"effort": k.Effort, "commands": c.s.d.commands(k)})
+	c.offers()
 	c.open(k.Script)
 	slow, fast := 10*c.s.d.o.Quick, c.s.d.o.Quick
 	for {
@@ -677,7 +683,7 @@ func (c *claude) began(p claudePart, at time.Time) {
 	switch p.Name {
 	case "Bash":
 		t.Name, t.Arg = "Run", squeeze(arg("command"))
-		if s, ok := docStep(t); ok {
+		if s, ok := artifactStep(t); ok {
 			t = s
 		}
 	case "Read", "Edit", "Write":

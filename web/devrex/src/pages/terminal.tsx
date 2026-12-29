@@ -55,7 +55,7 @@ export function Terminal({
 }: {
   session: string;
   on: boolean;
-  /** How it moves now, beside the chat and the doc. */
+  /** How it moves now, beside the chat and the artifact. */
   as?: string;
   /** The search over what scrolled by is open. */
   find?: boolean;

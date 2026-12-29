@@ -4,19 +4,22 @@ import { useContext, useEffect, useState } from "preact/hooks";
 import type { App } from "./backend.ts";
 import { useStore } from "./store.ts";
 import type { State } from "./store.ts";
+import type { Mood } from "./ui/eyes.tsx";
 
-export interface Toast {
-  id: number;
-  text: string;
-  tick?: boolean;
-  undo?: () => void;
-  ms: number;
+/** What cannot be undone, asked about first. */
+export interface Asks {
+  title: string;
+  /** One line about what happens. */
+  about: string;
+  /** The action's own verb, on the red button. */
+  verb: string;
+  do: () => Promise<unknown>;
 }
 
 /** What a new session starts from. */
 export interface Begin {
   text?: string;
-  doc?: { id: string; title: string };
+  artifact?: { id: string; title: string };
   later?: boolean;
   /** A plain terminal, not an agent. */
   terminal?: boolean;
@@ -27,7 +30,12 @@ export interface Ui extends App {
   /** The time the page goes by: the clock, or the demo's own. */
   now: () => number;
   go: (path: string, how?: "swap" | "push" | "pop" | "none" | "still", from?: DOMRect) => void;
-  toast: (text: string, o?: { tick?: boolean; undo?: () => void; ms?: number }) => void;
+  /** Says that something was done; with `undo`, how to take it back. */
+  toast: (text: string, o?: { undo?: () => void; about?: string; mood?: Mood }) => void;
+  /** Says that the last thing the user did was refused, and is as it was. */
+  refused: () => void;
+  /** Asks before something that cannot be undone. */
+  ask: (o: Asks) => void;
   /** Opens the new-session sheet, with what it starts from in it. */
   begin: (o?: Begin) => void;
   /** Shows a sheet over the page; it closes with the function its content is given. */

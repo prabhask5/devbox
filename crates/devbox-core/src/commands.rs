@@ -1,4 +1,4 @@
-//! The host commands as a person runs them: `up`, `down`, `passkey`, `update`, `status`, `doctor`
+//! The host commands as a person runs them: `up`, `down`, `passcode`, `update`, `status`, `doctor`
 //! and `ssh`, with their questions, their live progress on the terminal ([`crate::ui`])
 //! and the text they print. `devbox` runs them, and so does every program that embeds devbox
 //! (`moi devbox …`): one copy of each flow, so both say and show the same.
@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::time::Duration;
 
-use crate::setup::passkey::{self, LinkState};
+use crate::setup::passcode::{self, LinkState};
 use crate::setup::ssh::SshOptions;
 use crate::setup::update::{UpdateOptions, UpdateOutcome};
 use crate::setup::{
@@ -112,7 +112,7 @@ impl fmt::Display for Failed {
 impl std::error::Error for Failed {}
 
 /// Runs a command with what it writes and what it fails with as the user types it: under an
-/// embedder, `` `devbox passkey` `` is `` `moi devbox passkey` ``, wherever deep in the library the text
+/// embedder, `` `devbox passcode` `` is `` `moi devbox passcode` ``, wherever deep in the library the text
 /// was made (an error of `setup`, a banner, a step). Line by line, so a live command shows what it
 /// says as it says it.
 fn typed<T>(
@@ -266,8 +266,8 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         flags: &["--json", "--fix"],
     },
     HostCommand {
-        name: "passkey",
-        about: "Give the link that makes a passkey, which signs you in to DevRex; once, for 10 minutes",
+        name: "passcode",
+        about: "Give the link where you choose the passcode of DevRex, first or forgotten; once, for 10 minutes",
         activity: None,
         flags: &["--json"],
     },
@@ -295,7 +295,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
 /// lists (`status`, `sleep`, `archive`, `log`) run in both places, each about where it runs.
 pub const DEVBOX_COMMANDS: &[&str] = &[
     "status", "sleep", "archive", "log", "sync", "busy", "awake", "wake", "maintain", "clean",
-    "undo", "doc", "ask", "show", "schedule", "machine", "dotfiles", "context",
+    "undo", "artifact", "ask", "show", "schedule", "machine", "dotfiles", "context",
 ];
 
 /// The host command of that name ([`HOST_COMMANDS`]).
@@ -765,7 +765,7 @@ fn planned_undo(plan: &setup::Plan, program: &str) -> String {
 }
 
 /// `up`: its questions, the plan, "Apply?", and the plan's application; at its end, while nobody
-/// can sign in to DevRex, the passkey. With `--yes`, `--dry-run` or nobody at a terminal,
+/// can sign in to DevRex, the link for its passcode. With `--yes`, `--dry-run` or nobody at a terminal,
 /// nothing is asked.
 ///
 /// # Errors
@@ -870,9 +870,9 @@ fn up_here(
     }
     // Asked only when something was set up: an `up` with nothing to do stays quick.
     if report.outcome == setup::Outcome::Applied
-        && passkey::made(system, &options.paths) == Some(false)
+        && passcode::made(system, &options.paths) == Some(false)
     {
-        first_passkey(front, flags.yes, out)?;
+        first_passcode(front, flags.yes, out)?;
     }
     Ok(Done { code: 0, changed: report.changes > 0 || theirs || freed })
 }
@@ -950,74 +950,77 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
     }
 }
 
-/// The end of an `up` on a server where nobody can sign in to DevRex yet: the link that makes the
-/// passkey, waited for; with `--yes`, or nobody at a terminal, the command that gives it.
-fn first_passkey(front: &Front<'_>, yes: bool, out: &mut dyn Write) -> Result<(), Failed> {
+/// The end of an `up` on a server where nobody can sign in to DevRex yet: the link where
+/// the passcode is chosen, waited for; with `--yes`, or nobody at a terminal, the command that gives it.
+fn first_passcode(front: &Front<'_>, yes: bool, out: &mut dyn Write) -> Result<(), Failed> {
     if yes || !front.terminal.at_terminal() {
         let _ = writeln!(
             out,
-            "\nNobody can sign in to DevRex yet: `devbox passkey` on this server gives the link that makes your passkey."
+            "\nNobody can sign in to DevRex yet: `devbox passcode` on this server gives the link where you choose your passcode."
         );
         return Ok(());
     }
     let _ = writeln!(out);
-    if passkey_waited(front, out)? {
+    if passcode_waited(front, out)? {
         let _ = writeln!(out, "Your devbox is ready.");
     }
     Ok(())
 }
 
-// ------------------------------------------------------------------------------------- passkey
+// ------------------------------------------------------------------------------------ passcode
 
-/// `passkey`: a link that makes a passkey for DevRex, once, for 10 minutes. At a terminal it comes
-/// with a code for the phone's camera, and the command ends once the passkey is made; anywhere
-/// else only the link is printed.
+/// `passcode`: a link where the passcode of DevRex is chosen, once, for 10 minutes: the first time,
+/// and when it is forgotten. At a terminal it comes with a code for the phone's camera, and the
+/// command ends once the passcode is chosen; anywhere else only the link is printed.
 ///
 /// # Errors
 ///
 /// Why it failed, as it is printed.
-pub fn passkey(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+pub fn passcode(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
     typed(front, out, |out| {
         if json || !front.terminal.at_terminal() {
-            let link = passkey::link(front.system, &paths(front))
-                .map_err(|error| Failed::of("passkey", error))?;
+            let link = passcode::link(front.system, &paths(front))
+                .map_err(|error| Failed::of("passcode", error))?;
             let _ = write!(out, "{}", shown(&link, json));
             return Ok(Done::CHANGED);
         }
-        let made = passkey_waited(front, out)?;
+        let made = passcode_waited(front, out)?;
         Ok(Done { code: if made { 0 } else { EXIT_UNHEALTHY }, changed: made })
     })
 }
 
+/// Its name before; an embedder may still use it.
+pub use self::passcode as passkey;
+
 /// How often the gateway is asked what became of the link, and for how long it may say that it
-/// knows of none: it reads the file `passkey` writes every two seconds.
+/// knows of none: it reads the file `passcode` writes every two seconds.
 const ASK_EVERY: Duration = Duration::from_secs(2);
 const TAKEN_WITHIN: u32 = 5;
 
-/// Gives a link and waits until it made a passkey, or holds no longer; whether it did.
-fn passkey_waited(front: &Front<'_>, out: &mut dyn Write) -> Result<bool, Failed> {
+/// Gives a link and waits until a passcode was chosen with it, or it holds no longer; which.
+fn passcode_waited(front: &Front<'_>, out: &mut dyn Write) -> Result<bool, Failed> {
     let (system, paths) = (front.system, paths(front));
-    let link = passkey::link(system, &paths).map_err(|error| Failed::of("passkey", error))?;
+    let link = passcode::link(system, &paths).map_err(|error| Failed::of("passcode", error))?;
     let steps = talk::Steps::new(
-        "On your phone or your computer: make your passkey",
-        "Face ID or Touch ID opens DevRex and the editor from then on, on every device your passkeys sync to.",
-        "the page says why; `devbox passkey` gives another link.",
+        "On your phone or your computer: choose your passcode",
+        "It opens DevRex and the editor from then on, on every device. Face ID or Touch ID can do it too: the page offers that next.",
+        "the page says why; `devbox passcode` gives another link.",
     )
     .at(
         "Open this link, or point the phone's camera at the code below. It works once, for 10 minutes.",
         link.url.clone(),
     )
-    .step("Tap Create passkey, and confirm with your face or your finger.");
+    .step("Choose six digits or more, then type them once more.");
     let _ =
         write!(out, "{}\n{}\n", steps.render(talk::width()).trim_start_matches('\n'), link.code());
     let _ = out.flush();
-    let waiting = ui::current().task("Waiting for the passkey").explain(
-        "This ends by itself once it is made; Ctrl-C ends it now, and the link still holds",
+    let waiting = ui::current().task("Waiting for the passcode").explain(
+        "This ends by itself once it is chosen; Ctrl-C ends it now, and the link still holds",
     );
     let mut unknown = 0;
     let made = loop {
         system.sleep(ASK_EVERY);
-        match passkey::state(system, &paths, &link) {
+        match passcode::state(system, &paths, &link) {
             LinkState::Used => break true,
             LinkState::Open => waiting.say("the link is open on a device"),
             LinkState::New => {}
@@ -1030,7 +1033,7 @@ fn passkey_waited(front: &Front<'_>, out: &mut dyn Write) -> Result<bool, Failed
         if unknown > TAKEN_WITHIN {
             waiting.end(false, "the gateway does not know the link");
             return Err(Failed::of(
-                "passkey",
+                "passcode",
                 "the gateway does not take the link: `devbox doctor` says what is wrong with it.",
             ));
         }
@@ -1041,15 +1044,15 @@ fn passkey_waited(front: &Front<'_>, out: &mut dyn Write) -> Result<bool, Failed
             front.terminal,
             talk::Change::new(
                 talk::Place::Server,
-                "a passkey for DevRex",
-                format!("you made it with the link of `{} passkey`", front.program),
+                "the passcode of DevRex",
+                format!("you chose it with the link of `{} passcode`", front.program),
             )
-            .before("not there")
-            .after("made")
-            .undo("none here: DevRex, Settings, Passkeys removes it"),
+            .before("none, or the one before")
+            .after("chosen")
+            .undo("none here: DevRex, Settings, Passcode changes it"),
         );
     } else {
-        let _ = writeln!(out, "Nobody used the link. `devbox passkey` gives another.");
+        let _ = writeln!(out, "Nobody used the link. `devbox passcode` gives another.");
     }
     Ok(made)
 }
@@ -1214,7 +1217,7 @@ pub trait UpdateExtras {
         Ok(())
     }
 
-    /// After the new release is in use, and before the first passkey is waited for.
+    /// After the new release is in use, and before the first passcode is waited for.
     fn after(&mut self, updated: &setup::update::UpdateReport, out: &mut dyn Write) {
         let _ = (updated, out);
     }
@@ -1307,10 +1310,10 @@ fn update_here(
     }
     if report.outcome == UpdateOutcome::Updated
         && !json
-        && passkey::devrex(system, paths).is_some()
-        && passkey::made(system, paths) == Some(false)
+        && passcode::devrex(system, paths).is_some()
+        && passcode::made(system, paths) == Some(false)
     {
-        first_passkey(front, yes, out)?;
+        first_passcode(front, yes, out)?;
     }
     let changed = matches!(report.outcome, UpdateOutcome::Updated | UpdateOutcome::RolledBack);
     Ok(Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed })

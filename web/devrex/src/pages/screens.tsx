@@ -43,7 +43,7 @@ function useEscape(to: string): void {
 
 /** Every screen a session changed, as its agent photographed them. */
 export function Screens({ id }: { id: string }): JSX.Element {
-  const { backend, phone, go, toast } = useUi();
+  const { backend, phone, go, toast, refused } = useUi();
   const now = useNow();
   const title = titleOf(id);
   const { value } = useLive<Shots>(backend, `sessions/${id}/screens`);
@@ -68,11 +68,11 @@ export function Screens({ id }: { id: string }): JSX.Element {
         ask(true);
         backend.act({ do: "shots", session: id }).then(
           () => {
-            toast("Asked its agent to take them again", { tick: true });
+            toast("Asked its agent to take them again");
           },
           () => {
             ask(false);
-            toast("devbox did not take that");
+            refused();
           },
         );
       }}
@@ -138,7 +138,7 @@ export function Screens({ id }: { id: string }): JSX.Element {
 
 /** One picture: how it is, how it was, and what to say about a spot of it. */
 export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element {
-  const { backend, phone, toast } = useUi();
+  const { backend, phone, toast, refused } = useUi();
   const { value } = useLive<Shots>(backend, `sessions/${id}/screens`);
   const agent = usePart((s) => s.sessions?.find((x) => x.id === id)?.agent) ?? "cc";
   const x = value?.list.find((s) => s.id === shot);
@@ -199,7 +199,7 @@ export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element 
                       id: crypto.randomUUID(),
                     })
                     .catch(() => {
-                      toast("It was not saved");
+                      refused();
                     });
                 }}
               />
@@ -211,10 +211,10 @@ export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element 
                 onClick={() => {
                   backend.act({ do: "spots-send", session: id }).then(
                     () => {
-                      toast(`Sent to ${AGENT[agent]}`, { tick: true });
+                      toast(`Sent to ${AGENT[agent]}`);
                     },
                     () => {
-                      toast("devbox did not take the comments");
+                      refused();
                     },
                   );
                 }}

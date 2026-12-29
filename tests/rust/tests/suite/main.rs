@@ -19,7 +19,7 @@ mod incus;
 mod kits;
 mod maintain;
 mod metrics;
-mod passkey;
+mod passcode;
 mod pool;
 mod resize;
 mod schema_formats;

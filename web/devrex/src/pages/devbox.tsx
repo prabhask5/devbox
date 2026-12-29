@@ -23,7 +23,7 @@ export function Devbox(): JSX.Element {
 }
 
 function Full({ load }: { load: Load }): JSX.Element {
-  const { phone, backend, toast, begin } = useUi();
+  const { phone, backend, toast, refused, begin } = useUi();
   const power = usePart((s) => s.power);
   const log = usePart((s) => s.log) ?? [];
   const now = useNow();
@@ -41,7 +41,7 @@ function Full({ load }: { load: Load }): JSX.Element {
   const rest = (): void => {
     const sleep = (): void => {
       backend.act({ do: "sleep" }).catch((e: unknown) => {
-        toast(e instanceof Error ? e.message : "devbox stays awake");
+        refused();
       });
     };
     const busy = load.keeping.map((k) => k.name);
@@ -149,11 +149,11 @@ function Full({ load }: { load: Load }): JSX.Element {
               stop(load.keeping.map((k) => k.id));
               backend.act({ do: "stop-rest" }).then(
                 () => {
-                  toast("Stopped, except agents", { tick: true });
+                  toast("Stopped, except agents");
                 },
                 () => {
                   stop([]);
-                  toast("Not everything stopped");
+                  refused();
                 },
               );
             }}
@@ -186,14 +186,11 @@ function Full({ load }: { load: Load }): JSX.Element {
                     stop((l) => [...l, k.id]);
                     backend.act({ do: "stop", keeper: k.id }).then(
                       () => {
-                        toast(k.bytes > 0 ? `Stopped, ${size(k.bytes)} back` : "Stopped", {
-                          tick: true,
-                          ms: 2000,
-                        });
+                        toast(k.bytes > 0 ? `Stopped, ${size(k.bytes)} back` : "Stopped");
                       },
                       () => {
                         stop((l) => l.filter((x) => x !== k.id));
-                        toast("It did not stop");
+                        refused();
                       },
                     );
                   };
@@ -216,7 +213,7 @@ function Full({ load }: { load: Load }): JSX.Element {
                   class="btn"
                   onClick={() => {
                     backend.act({ do: "keep", keeper: k.id }).catch(() => {
-                      toast("It was not kept");
+                      refused();
                     });
                   }}
                 >

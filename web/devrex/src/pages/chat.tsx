@@ -151,7 +151,7 @@ function Item({
         <div class={`msg mc ${item.fresh === true ? "in" : ""}`}>
           <b>
             {ICON.comment}
-            {item.texts.length} {plural(item.texts.length, "comment")} on {item.doc}
+            {item.texts.length} {plural(item.texts.length, "comment")} on {item.artifact}
           </b>
           {item.texts.map((t) => (
             <span key={t}>{t}</span>
@@ -227,7 +227,7 @@ export const Strip = ({ shots, open }: { shots: Shot[]; open: () => void }): JSX
 );
 
 function Dead({ item, s }: { item: ChatItem & { k: "dead" }; s: Session }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, toast, refused } = useUi();
   const [busy, set] = useState(false);
   const [last, show] = useState(false);
   const old = useRef(performance.now());
@@ -250,7 +250,7 @@ function Dead({ item, s }: { item: ChatItem & { k: "dead" }; s: Session }): JSX.
             set(true);
             backend.act({ do: "resume", session: s.id }).catch(() => {
               set(false);
-              toast("It could not be resumed");
+              refused();
             });
           }}
         >
@@ -310,7 +310,7 @@ function Subs({
 
 /** Questions of an agent, one card after another; the answers go together. */
 function Asked({ ask, s }: { ask: Ask; s: Session }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, toast, refused } = useUi();
   const [at, step] = useState(0);
   const [answers, set] = useState<string[][]>(() => ask.questions.map(() => []));
   const [own, write] = useState("");
@@ -330,7 +330,7 @@ function Asked({ ask, s }: { ask: Ask; s: Session }): JSX.Element {
     send(true);
     backend.act({ do: "answer", session: s.id, ask: ask.id, answers: all }).catch(() => {
       send(false);
-      toast("devbox did not take the answer");
+      refused();
     });
   };
   const fresh = performance.now() - old.current < 50 ? "new" : "";
@@ -496,7 +496,7 @@ export const alone = (chat: ChatData): boolean =>
 
 /** Sends what waits for a machine of GitHub's to devbox. */
 export function RunHere({ s }: { s: Session }): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, toast, refused } = useUi();
   const [sent, send] = useState(false);
   return (
     <button
@@ -507,7 +507,7 @@ export function RunHere({ s }: { s: Session }): JSX.Element {
         send(true);
         backend.act({ do: "here", session: s.id }).catch(() => {
           send(false);
-          toast("devbox did not take that");
+          refused();
         });
       }}
     >
@@ -560,7 +560,7 @@ function ToolRow({
             {t.where === "github" ? "GitHub" : "Your Mac"}
           </span>
         )}
-        {t.doc === undefined ? t.arg : <span class="dl">{t.arg}</span>}
+        {t.artifact === undefined ? t.arg : <span class="dl">{t.arg}</span>}
       </span>
       <em>
         {t.stopped === true
@@ -573,15 +573,15 @@ function ToolRow({
       </em>
     </>
   );
-  const doc = t.doc;
-  if (doc !== undefined) {
+  const artifact = t.artifact;
+  if (artifact !== undefined) {
     return (
       <div class="tool">
         <button
           type="button"
           class="th"
           onClick={() => {
-            go(`/artifacts/${doc}`, "push");
+            go(`/artifacts/${artifact}`, "push");
           }}
         >
           {head}

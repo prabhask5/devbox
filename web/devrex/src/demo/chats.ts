@@ -322,7 +322,7 @@ export const CHANGES: FileDiff[] = [
 
 // The conversation about the plan.
 const DOC = (more: Partial<Tool>): Omit<Tool, "id"> => ({
-  name: "Doc",
+  name: "Artifact",
   arg: "Passkey sign-in plan",
   ...more,
 });
@@ -344,19 +344,19 @@ export function planChat(k: PlanScene): Chat {
       case "done":
         return [
           ASKED,
-          tools("p2", did("Read", "gateway/auth.go", 0.1), DOC({ said: "new", doc: "passkey" })),
+          tools("p2", did("Read", "gateway/auth.go", 0.1), DOC({ said: "new", artifact: "passkey" })),
           say("p3", HERE),
         ];
       case "sent":
       case "changing":
       case "changed":
         return [
-          tools("p2", DOC({ said: "new", doc: "passkey" })),
+          tools("p2", DOC({ said: "new", artifact: "passkey" })),
           say("p3", HERE),
           {
             id: "p4",
             k: "comments",
-            doc: "the plan",
+            artifact: "the plan",
             fresh: k === "sent",
             texts: [
               "Show Access in front.",
@@ -366,7 +366,7 @@ export function planChat(k: PlanScene): Chat {
           },
           ...(k === "sent"
             ? []
-            : [tools("p5", DOC(k === "changing" ? {} : { said: "3 changes", doc: "passkey" }))]),
+            : [tools("p5", DOC(k === "changing" ? {} : { said: "3 changes", artifact: "passkey" }))]),
           ...(k === "changed"
             ? [
                 say(
@@ -384,7 +384,7 @@ export function planChat(k: PlanScene): Chat {
             : [
                 tools(
                   "p1",
-                  DOC(k === "reads" ? {} : { said: "read", doc: "passkey" }),
+                  DOC(k === "reads" ? {} : { said: "read", artifact: "passkey" }),
                   ...(k === "builds" ? [does("Edit", "auth/passkey.go")] : []),
                 ),
               ]),

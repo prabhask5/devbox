@@ -54,23 +54,23 @@ type Ask struct {
 
 // Session is one agent or terminal.
 type Session struct {
-	ID       string    `json:"id"`
-	Agent    string    `json:"agent"`
-	Title    string    `json:"title"`
-	Place    string    `json:"place"`
-	Note     string    `json:"note,omitempty"`
-	State    string    `json:"state"`
-	Status   string    `json:"status"`
-	Started  int64     `json:"started"`
-	Preview  [][]Piece `json:"preview"`
-	Activity []int     `json:"activity"`
-	Ask      *Ask      `json:"ask,omitempty"`
-	Docs     []string  `json:"docs"`
-	Doc      string    `json:"doc,omitempty"`
-	Repo     string    `json:"repo,omitempty"`
-	Branch   string    `json:"branch,omitempty"`
-	Resumes  int64     `json:"resumes,omitempty"`
-	Ended    int64     `json:"ended,omitempty"`
+	ID        string    `json:"id"`
+	Agent     string    `json:"agent"`
+	Title     string    `json:"title"`
+	Place     string    `json:"place"`
+	Note      string    `json:"note,omitempty"`
+	State     string    `json:"state"`
+	Status    string    `json:"status"`
+	Started   int64     `json:"started"`
+	Preview   [][]Piece `json:"preview"`
+	Activity  []int     `json:"activity"`
+	Ask       *Ask      `json:"ask,omitempty"`
+	Artifacts []string  `json:"artifacts"`
+	Artifact  string    `json:"artifact,omitempty"`
+	Repo      string    `json:"repo,omitempty"`
+	Branch    string    `json:"branch,omitempty"`
+	Resumes   int64     `json:"resumes,omitempty"`
+	Ended     int64     `json:"ended,omitempty"`
 }
 
 // Model is one an agent offers.
@@ -79,6 +79,47 @@ type Model struct {
 	Name    string   `json:"name"`
 	About   string   `json:"about"`
 	Efforts []string `json:"efforts"`
+	Effort  string   `json:"effort,omitempty"`  // the one it takes by itself
+	Default bool     `json:"default,omitempty"` // it is what its agent takes by itself
+}
+
+// Agent is one of the three: whether somebody is signed in to it, and what it offers.
+type Agent struct {
+	Kind     string  `json:"kind"`
+	SignedIn bool    `json:"signedIn"`
+	Plan     string  `json:"plan,omitempty"`
+	Models   []Model `json:"models"`
+}
+
+// The steps of signing in to an agent.
+const (
+	SignStarts = "starts"
+	SignChoose = "choose" // one of Options
+	SignType   = "type"   // some words, or a key: Secret
+	SignPage   = "page"   // open URL; Code is typed there, or Takes: it gives one to bring back
+	SignChecks = "checks"
+	SignDone   = "done"
+	SignFailed = "failed"
+)
+
+// SigningIn is a sign-in to an agent under way: what to show, and what it waits for.
+type SigningIn struct {
+	Step        string   `json:"step"`
+	Label       string   `json:"label,omitempty"` // what is chosen or typed
+	Options     []Choice `json:"options,omitempty"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Secret      bool     `json:"secret,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	Code        string   `json:"code,omitempty"`
+	Takes       bool     `json:"takes,omitempty"`
+	Text        string   `json:"text,omitempty"` // what went wrong, or what the agent says of it
+}
+
+// Choice is one of the things to choose from.
+type Choice struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+	Note  string `json:"note,omitempty"`
 }
 
 // DiffLine is a line of a change: [op, text], the op "+", "-", " " or "@".
@@ -86,17 +127,17 @@ type DiffLine [2]string
 
 // Tool is one step of an agent.
 type Tool struct {
-	ID      string     `json:"id"`
-	Name    string     `json:"name"`
-	Arg     string     `json:"arg"`
-	Where   string     `json:"where,omitempty"` // github or mac, when not devbox
-	Ms      *int64     `json:"ms,omitempty"`    // absent while it runs
-	Said    string     `json:"said,omitempty"`
-	Failed  bool       `json:"failed,omitempty"`
-	Stopped bool       `json:"stopped,omitempty"`
-	Diff    []DiffLine `json:"diff,omitempty"`
-	Out     string     `json:"out,omitempty"` // the end of what it printed
-	Doc     string     `json:"doc,omitempty"`
+	ID       string     `json:"id"`
+	Name     string     `json:"name"`
+	Arg      string     `json:"arg"`
+	Where    string     `json:"where,omitempty"` // github or mac, when not devbox
+	Ms       *int64     `json:"ms,omitempty"`    // absent while it runs
+	Said     string     `json:"said,omitempty"`
+	Failed   bool       `json:"failed,omitempty"`
+	Stopped  bool       `json:"stopped,omitempty"`
+	Diff     []DiffLine `json:"diff,omitempty"`
+	Out      string     `json:"out,omitempty"` // the end of what it printed
+	Artifact string     `json:"artifact,omitempty"`
 }
 
 // Sub is an agent a session's agent started.
@@ -125,7 +166,7 @@ type Item struct {
 	Count     int      `json:"count,omitempty"`
 	Changed   int      `json:"changed,omitempty"`
 	First     []Shot   `json:"first,omitempty"`
-	Doc       string   `json:"doc,omitempty"`
+	Artifact  string   `json:"artifact,omitempty"`
 	Texts     []string `json:"texts,omitempty"`
 }
 
@@ -273,7 +314,7 @@ type Ended struct {
 
 // Found is what @ and the palette find.
 type Found struct {
-	Kind  string `json:"kind"` // file, folder or doc
+	Kind  string `json:"kind"` // file, folder or artifact
 	Name  string `json:"name"`
 	Where string `json:"where"`
 	Value string `json:"value"`
@@ -281,16 +322,16 @@ type Found struct {
 
 // Start is what a new session is asked to be.
 type Start struct {
-	Agent  string   `json:"agent"`
-	Text   string   `json:"text"`
-	Images []string `json:"images,omitempty"`
-	Repo   string   `json:"repo,omitempty"`
-	Branch string   `json:"branch,omitempty"`
-	Model  string   `json:"model,omitempty"`
-	Effort string   `json:"effort,omitempty"`
-	Plan   bool     `json:"plan,omitempty"`
-	Doc    string   `json:"doc,omitempty"` // it starts from this doc
-	Title  string   `json:"title,omitempty"`
+	Agent    string   `json:"agent"`
+	Text     string   `json:"text"`
+	Images   []string `json:"images,omitempty"`
+	Repo     string   `json:"repo,omitempty"`
+	Branch   string   `json:"branch,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Effort   string   `json:"effort,omitempty"`
+	Plan     bool     `json:"plan,omitempty"`
+	Artifact string   `json:"artifact,omitempty"` // it starts from this artifact
+	Title    string   `json:"title,omitempty"`
 }
 
 // Schedule is a session that begins at a set time.
