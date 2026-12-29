@@ -14,6 +14,12 @@ body {
   overscroll-behavior: none;
   background: #0e1225;
 }
+@media (prefers-color-scheme: light) {
+  html:not([data-night]),
+  html:not([data-night]) body {
+    background: #eceef6;
+  }
+}
 html[data-night="0"],
 html[data-night="0"] body {
   background: #eceef6;

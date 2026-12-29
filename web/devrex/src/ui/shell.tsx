@@ -98,7 +98,7 @@ export function Sidebar({ path }: { path: string }): JSX.Element {
 export function Tabs({ path }: { path: string }): JSX.Element {
   const { go, begin, backend } = useUi();
   const asleep = usePart((s) => s.power.state === "asleep" || s.power.state === "stopped");
-  const needs = usePart((s) => s.sessions?.filter((x) => x.state === "need").length ?? 0);
+  const needs = usePart((s) => s.sessions?.filter((x) => x.ask !== undefined).length ?? 0);
   const runs = usePart((s) => s.sessions?.some((x) => x.state === "run") === true);
   const at = NAV.findIndex((n) => n.path === owner(path));
   const was = useRef(at);

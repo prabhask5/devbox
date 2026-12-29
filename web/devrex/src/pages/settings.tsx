@@ -83,6 +83,7 @@ export function Settings({ at }: { at?: string }): JSX.Element {
   return (
     <Page
       ready={all !== undefined}
+      of={["settings"]}
       shape={
         <>
           <ShapeHead />

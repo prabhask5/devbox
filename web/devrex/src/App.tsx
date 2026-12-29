@@ -22,6 +22,7 @@ import { GoingDown, Mismatch, PowerUp, Stage, Standby } from "./pages/stages.tsx
 import { useStore } from "./store.ts";
 import type { Store } from "./store.ts";
 import { NewSession } from "./ui/begin.tsx";
+import { keepLook, paint } from "./viewport.ts";
 import { Eyes } from "./ui/eyes.tsx";
 import { Overlay } from "./ui/kit.tsx";
 import { Away, Palette, Sidebar, Tabs, Warning, depth, detail } from "./ui/shell.tsx";
@@ -332,9 +333,6 @@ function Ask({ title, about, verb, mild, do: act, close }: Asks & { close: () =>
       <h3>{title}</h3>
       <p class="sub2">{about}</p>
       <div class="shf">
-        <button type="button" class="btn" onClick={close}>
-          Stay
-        </button>
         <button
           type="button"
           class={`btn ${mild === true ? "p" : "dg"}`}
@@ -348,6 +346,9 @@ function Ask({ title, about, verb, mild, do: act, close }: Asks & { close: () =>
           }}
         >
           {busy ? <Eyes mood="work" /> : verb}
+        </button>
+        <button type="button" class="btn" onClick={close}>
+          Stay
         </button>
       </div>
     </>
@@ -411,11 +412,11 @@ function Frame({
   const off = line === "offline" || line === "trying";
   const is = nightOf(look ?? chosen, night);
   useEffect(() => {
-    document.documentElement.dataset.night = is;
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", is === "1" ? "#0e1225" : "#eceef6");
+    paint(is === "1");
   }, [is]);
+  useEffect(() => {
+    if (chosen !== undefined && look === undefined) keepLook(chosen);
+  }, [chosen]);
   return (
     <div
       class={[

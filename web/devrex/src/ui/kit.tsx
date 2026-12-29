@@ -1,7 +1,9 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { useUi } from "../context.ts";
+import { usePart, useUi } from "../context.ts";
+import { Mech } from "../mech/Mech.tsx";
 import { after, stagger, useRoll, useSize } from "../motion.ts";
+import { Empty } from "./empty.tsx";
 import { ICON } from "./icons.tsx";
 
 interface Kids {
@@ -234,10 +236,13 @@ export function Page({
   shape,
   children,
   fixed,
+  of,
   class: name = "",
 }: Kids & {
   ready: boolean;
   shape: ComponentChildren;
+  /** What the page is made of, by its paths in the API: it says when one of them can't be read. */
+  of?: string[];
   fixed?: boolean;
   class?: string;
 }): JSX.Element {
@@ -280,6 +285,20 @@ export function Page({
     });
   }, [ready, first]);
 
+  const { backend } = useUi();
+  const line = usePart((s) => s.line);
+  const why = usePart((s) => of?.map((p) => s.failed?.[p]).find((p) => p !== undefined));
+  const [long, is] = useState(false);
+  useEffect(() => {
+    is(false);
+    return ready
+      ? undefined
+      : after(900, () => {
+          is(true);
+        });
+  }, [ready]);
+  const cut = line === "offline" || line === "trying";
+  const lost = !ready && long && (cut || why !== undefined);
   return (
     <>
       <i
@@ -290,13 +309,52 @@ export function Page({
         }}
       />
       <div
-        class={`pg ${ready ? mode : "loading"} ${fixed === true ? "fixed" : ""} ${name}`}
+        class={`pg ${ready ? mode : lost ? "arrive" : "loading"} ${fixed === true ? "fixed" : ""} ${name}`}
         ref={root}
-        key={ready ? "page" : "shape"}
-        aria-busy={!ready}
+        key={ready ? "page" : lost ? "lost" : "shape"}
+        aria-busy={!ready && !lost}
         data-scroll
       >
-        {ready ? children : shape}
+        {ready ? (
+          children
+        ) : lost ? (
+          <Empty
+            scene={cut ? "signal" : "belt"}
+            title={cut ? "Not on this device yet" : "This did not arrive"}
+            about={
+              cut
+                ? "Without a line to devbox only what you opened before is here."
+                : (why?.text ?? "devbox did not answer.")
+            }
+          >
+            <button
+              type="button"
+              class="btn p"
+              data-local
+              onClick={() => {
+                is(false);
+                backend.again();
+                after(1500, () => {
+                  is(true);
+                });
+              }}
+            >
+              Try again
+            </button>
+          </Empty>
+        ) : (
+          <>
+            {shape}
+            {long ? (
+              <div class="fetch9" role="status">
+                <span>
+                  <Mech clip="walk" />
+                </span>
+                Fetching it from devbox
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
     </>
   );
@@ -421,6 +479,47 @@ export function Overlay({
   const [is, set] = useState(open);
   const [out, leave] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const pull = useRef<{ y: number; at: number; by: number }>(undefined);
+  /** A sheet is pulled down by its handle: it follows, and goes when it is let go far or fast enough. */
+  const drag = {
+    onPointerDown: (e: PointerEvent & { currentTarget: HTMLDivElement }): void => {
+      if (!(e.target instanceof Element) || e.target.closest(".grab") === null) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.currentTarget.classList.add("held");
+      pull.current = { y: e.clientY, at: e.timeStamp, by: 0 };
+    },
+    onPointerMove: (e: PointerEvent & { currentTarget: HTMLDivElement }): void => {
+      const p = pull.current;
+      if (p === undefined) return;
+      p.by = e.clientY - p.y;
+      // Upwards it gives a little, as something heavy would.
+      const y = p.by > 0 ? p.by : -((-p.by) ** 0.7);
+      e.currentTarget.style.transform = `translateY(${y.toFixed(1)}px)`;
+    },
+    onPointerUp: (e: PointerEvent & { currentTarget: HTMLDivElement }): void => {
+      const p = pull.current;
+      if (p === undefined) return;
+      pull.current = undefined;
+      const sheet = e.currentTarget;
+      const fast = p.by / Math.max(1, e.timeStamp - p.at) > 0.5;
+      const goes = p.by > 110 || (fast && p.by > 24);
+      const from = sheet.style.transform;
+      sheet.style.transform = "";
+      if (!goes) {
+        sheet.animate([{ transform: from }, { transform: "none" }], {
+          duration: 340,
+          easing: "cubic-bezier(.3,1.35,.5,1)",
+        });
+        return;
+      }
+      sheet.animate([{ transform: from }, { transform: "translateY(105%)" }], {
+        duration: 200,
+        easing: "ease-in",
+        fill: "forwards",
+      });
+      close();
+    },
+  };
   useEffect(() => {
     if (open) {
       set(true);
@@ -461,7 +560,12 @@ export function Overlay({
         if (e.target === box.current) close();
       }}
     >
-      <div class="sheet" style={width === undefined ? {} : { width: `${String(width)}px` }}>
+      <div
+        class="sheet"
+        style={width === undefined ? {} : { width: `${String(width)}px` }}
+        {...drag}
+        onPointerCancel={drag.onPointerUp}
+      >
         {children}
       </div>
     </div>

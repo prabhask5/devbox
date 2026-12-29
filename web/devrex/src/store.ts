@@ -33,6 +33,8 @@ export interface State {
   /** What devbox did in the last days, newest first. */
   log?: PowerNote[];
   chats: Record<string, Chat>;
+  /** What could not be read the last time it was asked for, by its path in the API. */
+  failed?: Record<string, Problem>;
 }
 
 export const EMPTY: State = {

@@ -1729,7 +1729,7 @@ html[data-keys] .ph .slips {
 .peek .mz {
   position: absolute;
   left: 50%;
-  top: 2px;
+  top: -16px;
   width: 176px;
   height: 165px;
   margin-left: -88px;
@@ -2004,4 +2004,257 @@ html[data-keys] .ph .slips {
   width: 100%;
   height: var(--screen, 100%);
   cursor: pointer;
+}
+
+/* ---- a terminal on a phone: from edge to edge, down to the bottom of the screen */
+.ph .vp .term {
+  inset: 0 -18px calc(-24px - var(--sab));
+  border-radius: 24px 24px 0 0;
+  padding: 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
+}
+.ph .term .xt {
+  inset: 14px 8px calc(62px + max(10px, var(--sab))) 14px;
+  touch-action: none;
+}
+.ph .term .keys {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  gap: 6px;
+  padding: 8px 10px max(10px, var(--sab));
+  background: linear-gradient(transparent, #0d1122 22%);
+}
+.app .keys button {
+  height: 44px;
+  border-radius: 13px;
+  background: linear-gradient(#232b52, #1a2042);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 2px 0 #06080f;
+  font-size: 13px;
+  transition:
+    transform 0.1s,
+    background 0.25s;
+}
+.app .keys button:active {
+  transform: translateY(2px);
+  background: #8fe8cf;
+  color: #0b1a17;
+}
+html[data-keys] .ph .vp .term {
+  bottom: -24px;
+}
+html[data-keys] .ph .term .keys {
+  padding-bottom: 8px;
+}
+html[data-keys] .ph .term .xt {
+  bottom: 62px;
+}
+.picked9 {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: calc(74px + max(10px, var(--sab)));
+  translate: -50% 0;
+  display: flex;
+  gap: 8px;
+  animation: slip9 0.4s var(--sp) both;
+}
+.hd .bk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+.app .hd .bk {
+  color: var(--qt);
+  font-weight: 550;
+  font-size: 14px;
+}
+.hd .bk svg {
+  width: 17px;
+  height: 17px;
+  transition: transform 0.3s var(--sp);
+}
+.hd .bk:hover svg {
+  transform: translateX(-4px);
+}
+
+/* ---- signs of life */
+.pulse9 {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  width: 17px;
+  height: 14px;
+  flex: none;
+}
+.pulse9 i {
+  width: 2.75px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--acc);
+  animation: pulse9 1.1s ease-in-out infinite;
+}
+.pulse9 i:nth-child(2) {
+  animation-delay: -0.75s;
+}
+.pulse9 i:nth-child(3) {
+  animation-delay: -0.35s;
+}
+.pulse9 i:nth-child(4) {
+  animation-delay: -0.95s;
+}
+@keyframes pulse9 {
+  0%,
+  100% {
+    transform: scaleY(0.25);
+  }
+  45% {
+    transform: scaleY(1);
+  }
+}
+/* an agent at work: a mark goes round its sign */
+.row.run > .av,
+.sc.run .av,
+.runc .av {
+  position: relative;
+}
+.row.run > .av::after,
+.sc.run .av::after,
+.runc .av::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 14px;
+  padding: 2px;
+  background: conic-gradient(from var(--turn9, 0deg), var(--acc), transparent 32% 100%);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  animation: turn9 2.4s linear infinite;
+}
+@property --turn9 {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes turn9 {
+  to {
+    --turn9: 360deg;
+  }
+}
+/* one that waits for its user calls, now and then */
+.row.need > .av,
+.need.lead .av {
+  animation: knock9 5s 1.5s infinite;
+}
+@keyframes knock9 {
+  0%,
+  8%,
+  100% {
+    transform: none;
+  }
+  2%,
+  6% {
+    transform: rotate(-9deg) scale(1.06);
+  }
+  4% {
+    transform: rotate(9deg) scale(1.06);
+  }
+}
+.nd,
+.ask.dead {
+  position: relative;
+  isolation: isolate;
+}
+.perch9 {
+  position: absolute;
+  right: 8px;
+  z-index: -1;
+  bottom: 100%;
+  width: 92px;
+  height: 58px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.nd > .perch9 {
+  bottom: auto;
+  top: -58px;
+}
+.perch9 .mz {
+  position: absolute;
+  left: -26px;
+  top: -16px;
+  width: 132px;
+  height: 124px;
+  animation: peek9 0.7s 0.5s var(--sp) both;
+}
+.ask.dead {
+  margin-top: 66px;
+}
+.busy9 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--qt);
+  font-size: 14px;
+  font-weight: 550;
+  animation: rise 0.4s var(--sp) both;
+}
+.busy9 span {
+  animation: flips9 0.35s var(--sp);
+}
+.busy9 em {
+  font-style: normal;
+  font-weight: 450;
+  color: var(--fa);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- on its way, and it takes a while */
+.fetch9 {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: 30px;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 58px;
+  padding: 0 20px 0 10px;
+  border-radius: 20px;
+  background: var(--c2);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  animation: slip9 0.5s var(--sp) both;
+}
+.ph .fetch9 {
+  bottom: calc(var(--foot) + 80px);
+}
+.ph.detail .fetch9 {
+  bottom: calc(var(--sab) + 24px);
+}
+.fetch9 > span {
+  position: relative;
+  width: 60px;
+  height: 54px;
+  overflow: hidden;
+  border-radius: 14px;
+}
+.fetch9 .mz {
+  position: absolute;
+  left: -2px;
+  top: 0;
+  width: 62px;
+  height: 58px;
 }

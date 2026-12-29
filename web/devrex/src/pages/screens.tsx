@@ -82,7 +82,7 @@ export function Screens({ id }: { id: string }): JSX.Element {
     </button>
   );
   return (
-    <Page ready={value !== undefined} shape={<Shape />}>
+    <Page ready={value !== undefined} of={[`sessions/${id}/screens`]} shape={<Shape />}>
       <Head
         title="Screens"
         back={back}
@@ -151,7 +151,7 @@ export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element 
   const back = { to: `/sessions/${id}/screens`, label: "Screens" };
   useEscape(back.to);
   return (
-    <Page ready={value !== undefined} shape={<Shape />}>
+    <Page ready={value !== undefined} of={[`sessions/${id}/screens`]} shape={<Shape />}>
       <Head
         title={x === undefined ? "Screen" : `${x.name}, ${x.phone ? "phone" : "computer"}`}
         back={back}
@@ -375,7 +375,7 @@ export function Changes({ id }: { id: string }): JSX.Element {
   const files = value?.files ?? [];
   const shown = open ?? files.slice(0, 1).map((f) => f.path);
   return (
-    <Page ready={value !== undefined} shape={<Shape />}>
+    <Page ready={value !== undefined} of={[`sessions/${id}/changes`]} shape={<Shape />}>
       <Head
         title="Changes"
         back={{ to: `/sessions/${id}`, label: title }}

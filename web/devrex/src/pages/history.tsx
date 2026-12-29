@@ -16,6 +16,7 @@ export function History(): JSX.Element {
   return (
     <Page
       ready={list !== undefined}
+      of={["history"]}
       shape={
         <>
           <ShapeHead />

@@ -4,7 +4,9 @@ import { useNow, useUi } from "../context.ts";
 import { useLive } from "../store.ts";
 import { AGENT, plural, span } from "../text.ts";
 import type { Ask, Chat as ChatData, ChatItem, Question, Session, Shot, Tool } from "../types.ts";
+import { Eyes } from "../ui/eyes.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
+import { Perch } from "./cards.tsx";
 import { Composer } from "./composer.tsx";
 
 /** A session's conversation, or one of its subagents'. */
@@ -114,6 +116,25 @@ function Messages({
           {m.text}
         </div>
       ))}
+      {s.state === "run" && sub !== undefined ? <Busy s={s} items={items} /> : null}
+    </div>
+  );
+}
+
+/** What the agent does now, and for how long: under everything it said, while it works. */
+function Busy({ s, items }: { s: Session; items: ChatItem[] }): JSX.Element | null {
+  const last = items.at(-1);
+  const now = useNow(1000);
+  const since = useRef({ of: "", at: now });
+  const of = `${s.status}${last?.id ?? ""}`;
+  if (since.current.of !== of) since.current = { of, at: now };
+  // Its words come letter by letter: that says enough.
+  if (last?.k === "say" && last.streaming === true) return null;
+  return (
+    <div class="busy9">
+      <Eyes mood="work" />
+      <span key={s.status}>{s.status}</span>
+      <em>{span(now - since.current.at)}</em>
     </div>
   );
 }
@@ -234,6 +255,7 @@ function Dead({ item, s }: { item: ChatItem & { k: "dead" }; s: Session }): JSX.
   const at = new Date(item.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   return (
     <div class={`ask dead ${performance.now() - old.current < 50 ? "new" : ""}`}>
+      <Perch clip="fault" />
       <b>{AGENT[item.agent]} stopped unexpectedly</b>
       <p>
         Its program ended at {at}

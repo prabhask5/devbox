@@ -5,9 +5,10 @@ import "./styles/fonts.css";
 import "./styles/app.css";
 import "./styles/real.css";
 import "./styles/parts.css";
-import { launchImage, roomForKeyboard, wholeScreen } from "./viewport.ts";
+import { launchImage, paintFirst, roomForKeyboard, wholeScreen } from "./viewport.ts";
 
 const root = document.getElementById("app");
+paintFirst();
 roomForKeyboard();
 wholeScreen();
 // At the editor's address this page stands in for the editor, and there is no demo.

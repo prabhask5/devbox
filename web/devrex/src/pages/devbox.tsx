@@ -16,7 +16,7 @@ export function Devbox(): JSX.Element {
   const load = usePart((s) => s.load);
   useEffect(() => backend.need("load", "log"), []);
   return (
-    <Page ready={load !== undefined} shape={<Shape phone={phone} />}>
+    <Page ready={load !== undefined} of={["load"]} shape={<Shape phone={phone} />}>
       {load === undefined ? null : <Full load={load} />}
     </Page>
   );
@@ -187,7 +187,7 @@ function Full({ load }: { load: Load }): JSX.Element {
                 disabled={stopping.includes(k.id)}
                 onClick={() => {
                   ask({
-                    title: `Stop ${k.name}?`,
+                    title: `Stop ${k.name.replace(/^The /, "the ")}?`,
                     about:
                       k.agent === true
                         ? "Its agent is at work. What it does now ends; its session stays open."

@@ -59,3 +59,30 @@ export function roomForKeyboard(): void {
     for (const ms of [250, 600, 1200]) setTimeout(fit, ms);
   });
 }
+
+const LOOK = "devrex-look";
+/** Night or day, on the page itself: what a browser paints beyond the app, and above and below an
+ * iPhone's screen, is taken from there. Kept, so that the next start has it with its first frame. */
+export function paint(night: boolean): void {
+  const root = document.documentElement;
+  root.dataset.night = night ? "1" : "0";
+  for (const m of document.querySelectorAll('meta[name="theme-color"]'))
+    m.setAttribute("content", night ? "#0e1225" : "#eceef6");
+}
+export function keepLook(look: string | undefined): void {
+  try {
+    if (look === "night" || look === "day") localStorage.setItem(LOOK, look);
+    else localStorage.removeItem(LOOK);
+  } catch {
+    // Without storage it is the system's for the first frame.
+  }
+}
+export function paintFirst(): void {
+  let look: string | null = null;
+  try {
+    look = localStorage.getItem(LOOK);
+  } catch {
+    // As above.
+  }
+  paint(look === null ? mm("(prefers-color-scheme: dark)") : look === "night");
+}

@@ -9,7 +9,7 @@ import { Empty } from "../ui/empty.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, ShapeCard, ShapeHead, ShapeRows, Switch } from "../ui/kit.tsx";
 import { WhileAsleep } from "../ui/shell.tsx";
-import { Preview, SessionRow, Status } from "./cards.tsx";
+import { Preview, Pulse, SessionRow, Status } from "./cards.tsx";
 import { AsleepPill } from "./artifacts.tsx";
 import { NewButton } from "./dashboard.tsx";
 import { ScheduleSheet } from "./sheets.tsx";
@@ -35,7 +35,7 @@ export function Sessions({ first = "All" }: { first?: Filter }): JSX.Element {
     pick(first);
   }, [first]);
   return (
-    <Page ready={all !== undefined} shape={<Shape phone={phone} />}>
+    <Page ready={all !== undefined} of={["sessions"]} shape={<Shape phone={phone} />}>
       {all === undefined ? null : <List all={all} filter={filter} pick={pick} />}
     </Page>
   );
@@ -169,7 +169,8 @@ function Cards({ list, filter }: { list: Session[]; filter: Filter }): JSX.Eleme
         <button
           key={s.id}
           type="button"
-          class={`sc ${is}`}
+          class={`sc ${s.state} ${is}`}
+          data-of={`sessions/${s.id}`}
           data-key={s.id}
           onClick={(e) => {
             go(`/sessions/${s.id}`, "swap", e.currentTarget.getBoundingClientRect());
@@ -182,7 +183,7 @@ function Cards({ list, filter }: { list: Session[]; filter: Filter }): JSX.Eleme
               <b>{s.title}</b>
               <small>
                 <span class="st" style={{ fontWeight: 450 }}>
-                  <Dot state={s.state} />
+                  {s.state === "run" ? <Pulse /> : <Dot state={s.state} />}
                   <Status text={s.status} />
                 </span>
               </small>

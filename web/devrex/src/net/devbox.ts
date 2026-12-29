@@ -294,6 +294,11 @@ export class Devbox implements Backend {
   }
 
   private show(path: string, value: unknown): void {
+    const { failed } = this.store.state;
+    if (failed?.[path] !== undefined)
+      this.store.set({
+        failed: Object.fromEntries(Object.entries(failed).filter(([p]) => p !== path)),
+      });
     for (const r of [...this.readers]) if (r.path === path) r.got(value);
     const part = Object.entries(PATH).find(([, p]) => p === path)?.[0];
     if (part !== undefined) this.store.set({ [part]: value });
@@ -310,6 +315,7 @@ export class Devbox implements Backend {
       void this.who().catch(() => undefined);
       return;
     }
+    this.store.set({ failed: { ...this.store.state.failed, [path]: p } });
     for (const r of [...this.readers]) if (r.path === path) r.bad(p);
   }
 
@@ -535,8 +541,10 @@ export class Devbox implements Backend {
   private readonly sent = new Set<string>();
 
   again(): void {
-    if (this.in) this.line.try();
-    else void this.who().catch(() => undefined);
+    if (this.in) {
+      this.line.try();
+      for (const path of Object.keys(this.store.state.failed ?? {})) void this.fetch(path);
+    } else void this.who().catch(() => undefined);
   }
 
   look(path: string): void {

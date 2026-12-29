@@ -19,7 +19,7 @@ export function Artifacts(): JSX.Element {
   useEffect(() => backend.need("artifacts"), []);
   if (phone && asleep) return <Asleep />;
   return (
-    <Page ready={artifacts !== undefined} shape={<Shape phone={phone} />}>
+    <Page ready={artifacts !== undefined} of={["artifacts"]} shape={<Shape phone={phone} />}>
       {artifacts === undefined ? null : artifacts.list.length === 0 && artifacts.bin.length === 0 ? (
         <None />
       ) : (
@@ -437,7 +437,7 @@ export function Reader({ id }: { id: string }): JSX.Element {
     },
   });
   const back = { to: "/artifacts", label: "Artifacts" };
-  if (bad !== undefined || (artifact?.deleted ?? 0) > 0) {
+  if ((bad !== undefined && bad.code !== "line") || (artifact?.deleted ?? 0) > 0) {
     const name = id.startsWith("~") ? decodeURIComponent(id.slice(1)) : undefined;
     return (
       <Page ready shape={null}>
@@ -476,6 +476,7 @@ export function Reader({ id }: { id: string }): JSX.Element {
   return (
     <Page
       ready={artifact !== undefined}
+      of={[`artifacts/${id}`]}
       fixed
       shape={
         <>

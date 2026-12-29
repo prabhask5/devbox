@@ -51,7 +51,7 @@ export function Session({ id }: { id: string }): JSX.Element {
   }
   const ready = s !== undefined && (!agent || chat !== undefined);
   return (
-    <Page ready={ready} fixed shape={<Shape phone={phone} />}>
+    <Page ready={ready} of={["sessions"]} fixed shape={<Shape phone={phone} />}>
       {!ready ? null : s.agent === "tm" ? (
         <Plain s={s} />
       ) : chat === undefined ? null : (

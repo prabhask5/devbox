@@ -9,7 +9,7 @@ import { few, gib, plural, span, wholeGib } from "../text.ts";
 import type { Load, Session } from "../types.ts";
 import { Empty } from "../ui/empty.tsx";
 import { Gauge } from "../ui/gauge.tsx";
-import { Avatar, Dot, ICON } from "../ui/icons.tsx";
+import { Avatar, ICON } from "../ui/icons.tsx";
 import {
   Bar,
   Block,
@@ -23,7 +23,7 @@ import {
   ShapeRows,
 } from "../ui/kit.tsx";
 import { WhileAsleep } from "../ui/shell.tsx";
-import { Activity, Need, SessionRow, Status } from "./cards.tsx";
+import { Activity, Need, Perch, Pulse, SessionRow, Status } from "./cards.tsx";
 import type { Asking } from "./cards.tsx";
 
 const TONE = { cc: "--pch", cx: "--blu", oc: "--lil", tm: "--gray" } as const;
@@ -51,7 +51,7 @@ export function Dashboard(): JSX.Element {
   useEffect(() => backend.need("sessions", "load"), []);
   const ready = sessions !== undefined && load !== undefined;
   return (
-    <Page ready={ready} shape={<Shape phone={phone} />}>
+    <Page ready={ready} of={["sessions", "load"]} shape={<Shape phone={phone} />}>
       {ready ? <Full sessions={sessions} load={load} /> : null}
     </Page>
   );
@@ -105,6 +105,7 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
   );
   const needs = (
     <div class="nd it" ref={box} data-flip="">
+      <Perch />
       {shown.map((x, i) => (
         <Need key={x.item.id} s={x.item} lead={i === lead} is={x.is} />
       ))}
@@ -120,12 +121,7 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
             <SessionRow
               key={s.id}
               s={s}
-              right={
-                <>
-                  <span class="ela">{span(now - s.started)}</span>
-                  <Dot state="run" />
-                </>
-              }
+              right={<span class="ela">{span(now - s.started)}</span>}
             />
           ))}
         </div>
@@ -178,7 +174,7 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
             <Activity values={s.activity} />
             <span class="ft">
               <span class="st">
-                <Dot state="run" />
+                <Pulse />
                 <Status text={s.status} />
               </span>
               <span class="ela">{span(now - s.started)}</span>
