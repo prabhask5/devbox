@@ -43,7 +43,8 @@ fn the_link_is_printed_once_and_the_gateway_gets_a_hash_of_its_key() {
         serde_json::json!({"v": 1, "hash": devbox_core::sha256::hex(key.as_bytes()), "until": 1_798_000_600_000_i64})
     );
     let golden: serde_json::Value =
-        serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/passcode.json")).unwrap();
+        serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/passcode.json"))
+            .unwrap();
     let keys =
         |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     assert_eq!((keys(&file), &file["until"]), (keys(&golden), &golden["until"]));
