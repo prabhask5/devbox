@@ -4,8 +4,12 @@ import { useNow, usePart, useUi } from "../context.ts";
 import type { Ui } from "../context.ts";
 import { plural, span } from "../text.ts";
 import type { Closing, Schedule, Session } from "../types.ts";
+import { Eyes } from "../ui/eyes.tsx";
 import { ICON } from "../ui/icons.tsx";
 import { Choice } from "../ui/kit.tsx";
+import { startsWith } from "../ui/model.tsx";
+import type { Picked } from "../ui/model.tsx";
+import { Mood } from "../ui/mood.tsx";
 import { alone } from "./chat.tsx";
 
 interface Line {
@@ -50,7 +54,7 @@ export function useDetails(s: Session): () => void {
 
 function Details({ s, close }: { s: Session; close: () => void }): JSX.Element {
   const ui = useUi();
-  const { backend, go, phone, sheet, toast } = ui;
+  const { backend, go, phone, sheet, toast, refused } = ui;
   const chat = usePart((st) => st.chats[s.id]);
   const now = useNow();
   const to = (path: string): void => {
@@ -265,7 +269,7 @@ function CloseSheet({ s, close }: { s: Session; close: () => void }): JSX.Elemen
             );
           }}
         >
-          {busy ? <span class="spin" /> : lost ? "Close and lose them" : "Close"}
+          {busy ? <Eyes mood="work" /> : lost ? "Close and lose them" : "Close"}
         </button>
       </div>
     </>
@@ -304,8 +308,14 @@ export function ScheduleSheet({
   useEffect(() => backend.need("settings"), []);
   const kinds = settings?.agents.filter((a) => a.signedIn) ?? [];
   const names = { cc: "Claude Code", cx: "Codex", oc: "opencode", tm: "Terminal" };
-  const model = first.model ?? settings?.start.model ?? "";
-  const effort = first.effort ?? settings?.start.effort ?? "";
+  const [picked, chooses] = useState<Picked | undefined>(
+    first.model === undefined && first.effort === undefined
+      ? undefined
+      : { model: first.model ?? "", effort: first.effort ?? "" },
+  );
+  const models = settings?.agents.find((a) => a.kind === agent)?.models ?? [];
+  const { model, effort } =
+    picked ?? (agent === "tm" ? { model: "", effort: "" } : startsWith(settings, agent));
   return (
     <>
       <h3>{first.id === undefined ? "New session, later" : "Change the schedule"}</h3>
@@ -360,15 +370,21 @@ export function ScheduleSheet({
           aria-label="Agent"
           onChange={(e) => {
             take(e.currentTarget.value as Schedule["agent"]);
+            chooses(undefined);
           }}
         >
           {(kinds.length === 0 ? [{ kind: agent }] : kinds).map((k) => (
             <option key={k.kind} value={k.kind}>
-              {[names[k.kind], model, effort.toLowerCase()].filter(Boolean).join(", ")}
+              {names[k.kind]}
             </option>
           ))}
         </select>
       </label>
+      {models.length === 0 ? null : (
+        <div class="chips opts8">
+          <Mood models={models} value={{ model, effort }} set={chooses} />
+        </div>
+      )}
       <div class="shf">
         <span class="fit">It wakes devbox by itself</span>
         <button
@@ -409,42 +425,4 @@ export function ScheduleSheet({
       </div>
     </>
   );
-}
-
-/** Asks before something that cannot simply be pressed again. */
-export function useAsk(): (o: {
-  title: string;
-  text: string;
-  yes: string;
-  danger?: boolean;
-  go: () => void;
-}) => void {
-  const { sheet } = useUi();
-  return (o) => {
-    sheet(
-      (close) => (
-        <>
-          <h3>{o.title}?</h3>
-          <p class="sub2">{o.text}</p>
-          <div class="two">
-            <button type="button" class="btn" onClick={close}>
-              Not now
-            </button>
-            <button
-              type="button"
-              class={`btn ${o.danger === true ? "dg" : "p"}`}
-              onClick={() => {
-                close();
-                o.go();
-              }}
-            >
-              {o.yes}
-            </button>
-          </div>
-        </>
-      ),
-      o.title,
-      420,
-    );
-  };
 }

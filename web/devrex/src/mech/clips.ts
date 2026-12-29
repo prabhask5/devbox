@@ -110,6 +110,35 @@ export const five = (f: (i: number) => number): number[] => [0, 1, 2, 3, 4].map(
 /** Seconds for one step of its walk. */
 export const STEP = 0.62;
 
+/** What it does besides while it powers up or down and waits for the next part: it breathes, the
+ * iris turns, light runs over the spines that are on, a leg shifts, an eye that is on looks round.
+ * `t` is the page's own time, `u` how far it is. */
+export function alive(own: Pose, t: number, u: number): Pose {
+  const on = clamp(u / 0.8);
+  const seen = (own.el ?? 1) > 0.5;
+  const beat = 0.5 + 0.5 * Math.sin(t * (2.2 + on * 3));
+  // Every few seconds it tries a joint.
+  const turn = t % 3.4;
+  const tries = servo(turn, 1.1, 0.09, 0, 3.2) - servo(turn, 1.42, 0.13, 0, 3.2);
+  const run = (t * 7) % 9;
+  return {
+    ...own,
+    by: (own.by ?? 0) + Math.sin(t * 2.1) * 0.9,
+    head: (own.head ?? 0) - tries * (0.7 + on),
+    hy: (own.hy ?? 0) + Math.sin(t * 2.1 + 0.6) * 0.7,
+    lit: (own.lit ?? five(() => 1)).map((v, i) =>
+      v > 0 ? 0.55 + 0.45 * Math.max(0, 1 - Math.abs(run - i) * 0.6) : t % 1.9 < 0.05 ? 0.3 : 0,
+    ),
+    ex: (own.ex ?? 0) + (seen ? moves(t % 5.2, 0, [1.2, 0.08, 6], [2.7, 0.08, -5], [4.1, 0.08, 0]) : 0),
+    core: (own.core ?? 1) * (0.72 + 0.28 * beat) + 0.08 * beat,
+    iris: (own.iris ?? 0) + t * (30 + 130 * on),
+    tail: (own.tail ?? [0, 0, 0, 0]).map((v, i) => v + Math.sin(t * 1.7 - i * 0.7) * (1 + i * 0.8)),
+    arm: (own.arm ?? 0) - (turn > 2.2 && turn < 2.5 ? 7 : 0),
+    led: t % 0.9 < 0.14 ? 1 : 0.2,
+    vent: Math.max(own.vent ?? 0, t % 4.4 > 3.7 ? 0.8 * on : 0),
+  };
+}
+
 export const CLIPS: Record<ClipName, Clip> = {
   off: {
     d: 4,

@@ -53,7 +53,7 @@ func (c *codex) start(_ context.Context, p *plan, first message, resume bool) er
 		"--enable", "default_mode_request_user_input", "-c", fmt.Sprintf(`projects.%q.trust_level="trusted"`, k.Dir),
 	}
 	if k.Model != "" {
-		options = append(options, "-c", fmt.Sprintf("model=%q", k.Model))
+		options = append(options, "-c", fmt.Sprintf("model=%q", modelID(c.s.d.models(devapi.Codex), k.Model)))
 	}
 	if k.Effort != "" {
 		options = append(options, "-c", fmt.Sprintf("model_reasoning_effort=%q", strings.ToLower(k.Effort)))

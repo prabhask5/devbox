@@ -1,0 +1,2007 @@
+/* The parts DevRex has in common with its owner's other apps, in its own colours; and DevRex itself
+   wherever something waits, is empty, or went wrong. */
+
+/* ---- the frame: the whole screen, and both of its edges */
+#app {
+  /* From version 26 on, iOS lays a blur over the top of an app from the Home Screen: over the status
+     bar and some 30 px below it. No page can switch it off, so what is to be read starts below. */
+  --edge: 0px;
+  --top: calc(var(--sat) + var(--edge));
+  /* Where the bar at the bottom stands, and how much of the page it takes. */
+  --foot: max(14px, calc(var(--sab) - 12px));
+}
+@supports (-webkit-touch-callout: none) and (color: contrast-color(red)) {
+  @media (display-mode: standalone) {
+    #app {
+      --edge: min(26px, calc(var(--sat) * 4));
+    }
+  }
+}
+html:not([data-keys]) .app {
+  height: var(--screen, auto);
+}
+html[style*="--screen"]:not([data-keys]) .app {
+  bottom: auto;
+}
+.ph .nb {
+  padding-top: calc(var(--top) + 8px);
+}
+.skh {
+  padding-top: calc(var(--top) + 14px);
+}
+.ph .charge {
+  top: calc(var(--sat) + 2px);
+}
+.ph .pg {
+  padding-bottom: calc(var(--foot) + 62px + 34px);
+}
+
+/* ---- the visor: DevRex's own eyes, wherever the whole of it has no room */
+.eyes {
+  width: 30px;
+  height: 18px;
+  overflow: hidden;
+  flex: none;
+  display: inline-block !important;
+  border-radius: 7px;
+}
+.eyes .vs {
+  fill: #0a0e1f;
+}
+.eyes .ey {
+  fill: #8fe8cf;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: blink9 4.6s infinite;
+}
+.eyes .sc {
+  fill: #8fe8cf;
+  opacity: 0;
+}
+.eyes.work .ey {
+  animation: looks9 1.5s infinite;
+}
+.eyes.work .sc {
+  opacity: 0.18;
+  animation: scan9 1.5s cubic-bezier(0.5, 0, 0.5, 1) infinite;
+}
+.eyes.wide .ey {
+  transform: scale(1.12, 1.25);
+  animation: none;
+}
+.eyes.good .ey {
+  animation: nod9 0.7s var(--sp);
+}
+.eyes.bad .ey {
+  fill: #f2b0a9;
+  animation: no9 0.6s;
+}
+.eyes.sleep .ey {
+  transform: scaleY(0.22);
+  animation: none;
+  opacity: 0.75;
+}
+@keyframes blink9 {
+  0%,
+  94%,
+  100% {
+    transform: none;
+  }
+  97% {
+    transform: scaleY(0.08);
+  }
+}
+@keyframes looks9 {
+  0%,
+  12% {
+    transform: translateX(-3.5px);
+  }
+  42%,
+  58% {
+    transform: translateX(3.5px);
+  }
+  88%,
+  100% {
+    transform: translateX(-3.5px);
+  }
+}
+@keyframes scan9 {
+  to {
+    transform: translateX(64px);
+  }
+}
+@keyframes nod9 {
+  30% {
+    transform: translateY(3px) scaleY(0.4);
+  }
+  60% {
+    transform: translateY(-2px) scale(1.1, 1.2);
+  }
+}
+@keyframes no9 {
+  20%,
+  60% {
+    transform: translateX(-4px) scaleY(0.6);
+  }
+  40%,
+  80% {
+    transform: translateX(4px) scaleY(0.6);
+  }
+}
+.wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--qt);
+  font-size: 14px;
+}
+.btn .eyes {
+  width: 26px;
+  height: 16px;
+}
+/* something small that turns: the reactor's iris */
+.spin {
+  border: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--acc) 0 14%,
+    transparent 0 20%,
+    var(--acc) 0 34%,
+    transparent 0 40%,
+    var(--acc) 0 54%,
+    transparent 0 60%,
+    var(--acc) 0 74%,
+    transparent 0 80%,
+    var(--acc) 0 94%,
+    transparent 0
+  );
+  -webkit-mask: radial-gradient(circle, transparent 32%, #000 36%);
+  mask: radial-gradient(circle, transparent 32%, #000 36%);
+  animation: spin 1.4s steps(20) infinite;
+}
+
+/* ---- the bar at the bottom of a phone */
+.fade {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--foot) + 100px);
+  pointer-events: none;
+  background: linear-gradient(transparent, var(--pg) 78%);
+  transition: opacity 0.3s;
+}
+.tabs {
+  position: absolute;
+  z-index: 6;
+  left: 14px;
+  right: 86px;
+  bottom: var(--foot);
+  height: 62px;
+  border-radius: 22px;
+  display: grid;
+  grid-template-columns: repeat(var(--n), 1fr);
+  padding: 0 5px;
+  background: linear-gradient(#232b52, #1a2042);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    inset 0 -2px 0 rgb(0 0 0 / 0.22),
+    0 16px 34px -12px rgb(4 6 16 / 0.75);
+  transition:
+    transform 0.5s var(--e),
+    opacity 0.3s;
+}
+.app[data-night="0"] .tabs {
+  background: linear-gradient(#fff, #f3f5fb);
+  box-shadow:
+    inset 0 -2px 0 rgb(27 33 64 / 0.06),
+    0 0 0 1px rgb(27 33 64 / 0.05),
+    0 16px 34px -14px rgb(27 33 64 / 0.4);
+}
+.tab {
+  position: relative;
+  border: 0;
+  background: none;
+  display: grid;
+  justify-items: center;
+  align-content: end;
+  gap: 3px;
+  padding: 0 0 8px;
+  min-width: 0;
+}
+.app .tab {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--fa);
+  transition: color 0.3s;
+}
+.app .tab[aria-current] {
+  color: var(--ink);
+}
+.ti {
+  position: relative;
+  width: 24px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  transition:
+    color 0.2s,
+    transform 0.45s var(--sp);
+}
+.ti svg {
+  width: 21px;
+  height: 21px;
+}
+.tab:active .ti {
+  transform: scale(0.82);
+}
+.tab[aria-current] .ti {
+  color: #8fe8cf;
+  transform: translateY(-1px);
+}
+.goes .tab[aria-current] .ti > svg {
+  opacity: 0;
+}
+.ti em {
+  position: absolute;
+  right: -9px;
+  top: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #f3d596;
+  color: #14182e;
+  font: 700 10.5px/17px var(--ft);
+  text-align: center;
+  box-shadow: 0 0 0 2.5px #1f2649;
+  animation: pop9 0.5s var(--sp);
+}
+.app[data-night="0"] .ti em {
+  box-shadow: 0 0 0 2.5px #f9fafd;
+}
+@keyframes pop9 {
+  from {
+    transform: scale(0.2);
+  }
+}
+/* what marks the page that is open: the visor. It stretches over with its eyes on where it goes */
+.visor {
+  position: absolute;
+  z-index: 0;
+  top: 6px;
+  left: calc(5px + (100% - 10px) / var(--n) * var(--at));
+  width: calc((100% - 10px) / var(--n));
+  height: 33px;
+  display: grid;
+  place-items: center;
+  transition: left 0.5s cubic-bezier(0.3, 1.25, 0.45, 1);
+  pointer-events: none;
+}
+.visor::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(50% - 25px);
+  border-radius: 13px;
+  background: #0a0e1f;
+  box-shadow:
+    inset 0 0 0 1.5px rgb(143 232 207 / 0.22),
+    0 0 18px -4px rgb(143 232 207 / 0.5);
+}
+.visor .eyes {
+  position: relative;
+  width: 38px;
+  height: 23px;
+  opacity: 0;
+}
+.visor .vs {
+  fill: none;
+}
+.goes .visor::before {
+  animation: stretch9 0.5s var(--e);
+}
+.goes .visor .eyes {
+  opacity: 1;
+  animation: gaze9 0.52s;
+  --way: 1;
+}
+.goes.l .visor .eyes {
+  --way: -1;
+}
+@keyframes stretch9 {
+  35% {
+    inset: 4px calc(50% - 40px);
+    border-radius: 15px;
+  }
+  75% {
+    inset: -1px calc(50% - 23px);
+  }
+}
+@keyframes gaze9 {
+  0%,
+  62% {
+    transform: translateX(calc(var(--way) * 7px));
+  }
+  80% {
+    transform: scaleY(0.1);
+  }
+  100% {
+    transform: scaleY(0);
+  }
+}
+/* the icon of the page one comes to does what it stands for */
+.tab[aria-current] .ti > svg {
+  animation: comes9 0.5s 0.3s var(--sp) backwards;
+}
+.tab[aria-current][data-p="/history"] .ti > svg {
+  animation-name: back9;
+  animation-duration: 0.75s;
+}
+.tab[aria-current][data-p="/settings"] .ti > svg {
+  animation-name: tune9;
+}
+.tab[aria-current][data-p="/artifacts"] .ti > svg {
+  animation-name: sheet9;
+}
+@keyframes comes9 {
+  from {
+    transform: translateY(9px) scale(0.6);
+  }
+}
+@keyframes back9 {
+  from {
+    transform: rotate(320deg) scale(0.7);
+  }
+}
+@keyframes tune9 {
+  0% {
+    transform: scaleX(-1);
+  }
+  60% {
+    transform: scaleX(1.15);
+  }
+}
+@keyframes sheet9 {
+  from {
+    transform: perspective(200px) rotateX(-85deg);
+    transform-origin: 50% 100%;
+  }
+}
+.fab {
+  position: absolute;
+  z-index: 6;
+  right: 14px;
+  bottom: var(--foot);
+  width: 62px;
+  height: 62px;
+  border-radius: 22px;
+  border: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(#a5f1dc, #7edcc1);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.5),
+    inset 0 -3px 0 rgb(6 48 38 / 0.2),
+    0 16px 30px -12px rgb(4 6 16 / 0.8);
+  transition:
+    transform 0.4s var(--sp),
+    opacity 0.3s;
+}
+.app .fab {
+  color: #0b1a17;
+}
+.fab:active {
+  transform: scale(0.9);
+}
+.fab:active > svg:last-child {
+  transform: rotate(90deg);
+}
+.fab > svg {
+  position: absolute;
+}
+.fab > svg:last-child {
+  width: 26px;
+  height: 26px;
+  transition: transform 0.4s var(--sp);
+}
+.fab .ringf {
+  width: 46px;
+  height: 46px;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.fab .ringf circle {
+  fill: none;
+  stroke: #0b1a17;
+  stroke-width: 3;
+  stroke-dasharray: 4 6;
+  opacity: 0.35;
+}
+.fab.runs .ringf {
+  opacity: 1;
+  animation: spin 9s linear infinite;
+}
+.fab.wakes {
+  background: linear-gradient(#f9e3b3, #edc878);
+  animation: calls9 2.6s ease-in-out infinite;
+}
+@keyframes calls9 {
+  50% {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.5),
+      inset 0 -3px 0 rgb(90 60 6 / 0.2),
+      0 0 0 7px rgb(243 213 150 / 0.16),
+      0 16px 30px -12px rgb(4 6 16 / 0.8);
+  }
+}
+.detail .tabs,
+.detail .fab {
+  transform: translateY(calc(100% + var(--foot) + 20px));
+  opacity: 0;
+  pointer-events: none;
+}
+.detail .fade {
+  opacity: 0;
+}
+html[data-keys] .tabs,
+html[data-keys] .fab,
+html[data-keys] .fade {
+  display: none;
+}
+
+/* ---- what DevRex says by itself */
+.slips {
+  position: absolute;
+  z-index: 14;
+  left: 16px;
+  right: 16px;
+  bottom: 24px;
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+.app:not(.ph) .slips {
+  left: 218px;
+}
+.ph .slips {
+  bottom: calc(var(--foot) + 62px + 12px);
+}
+html:has(.app.detail) .ph .slips,
+html:has(.full) .ph .slips {
+  bottom: calc(var(--sab) + 14px);
+}
+html:has(.app.detail .comp) .ph .slips {
+  bottom: calc(var(--sab) + 128px);
+}
+html[data-keys] .ph .slips {
+  bottom: 10px;
+}
+.slip {
+  pointer-events: auto;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 420px;
+  min-height: 58px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 20px;
+  background: #f1f2fb;
+  color: #14182e;
+  box-shadow: 0 22px 44px -16px rgb(3 5 14 / 0.75);
+  animation: slip9 0.5s cubic-bezier(0.25, 1.35, 0.45, 1) both;
+}
+.slip.out {
+  animation: slipo9 0.22s ease-in forwards;
+}
+@keyframes slip9 {
+  from {
+    transform: translateY(calc(100% + 26px)) scale(0.94);
+    opacity: 0;
+  }
+}
+@keyframes slipo9 {
+  to {
+    transform: translateY(18px) scale(0.96);
+    opacity: 0;
+  }
+}
+.slip .eyes {
+  width: 40px;
+  height: 24px;
+  border-radius: 10px;
+}
+.slip p {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  font-size: 15px;
+  line-height: 1.3;
+}
+.slip small {
+  display: block;
+  font-weight: 450;
+  font-size: 13px;
+  color: #4b5377;
+}
+.app .slip .do {
+  flex: none;
+  border: 0;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 13px;
+  background: #14182e;
+  color: #f1f2fb;
+  font-weight: 650;
+  font-size: 14px;
+  transition: transform 0.15s;
+}
+.app .slip .do:active {
+  transform: scale(0.94);
+}
+.app .slip .off {
+  flex: none;
+  border: 0;
+  background: none;
+  width: 34px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: #6a7296;
+}
+.slip .off svg {
+  width: 15px;
+  height: 15px;
+}
+.slip > i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: #2ba88a;
+  transform-origin: 0 50%;
+  animation: runs9 linear forwards;
+}
+@keyframes runs9 {
+  to {
+    transform: scaleX(0);
+  }
+}
+/* how old what is shown is */
+.aged {
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  top: calc(var(--sat) + 6px);
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 14px 0 8px;
+  border-radius: 16px;
+  background: #6f7fd0;
+  color: #fff;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  box-shadow: 0 10px 24px -10px rgb(3 5 14 / 0.7);
+  animation: aged9 0.5s var(--sp) both;
+}
+.app:not(.ph) .aged {
+  left: calc(50% + 109px);
+  top: 12px;
+}
+.aged .eyes .ey {
+  fill: #dfe4ff;
+}
+@keyframes aged9 {
+  from {
+    transform: translateY(-40px);
+    opacity: 0;
+  }
+}
+.ph .aged {
+  top: calc(var(--top) + 2px);
+}
+.ph.off .nb,
+.ph.off .skh {
+  padding-top: calc(var(--top) + 44px);
+  transition: padding 0.4s var(--e);
+}
+/* with nobody at the other end, what needs the server is gray and does nothing */
+.app.off .btn:not([data-local]),
+.app.off .sw,
+.app.off .fab,
+.app.off .comp .ib,
+.app.off .kpick button {
+  opacity: 0.42;
+  pointer-events: none;
+}
+.app.off [data-local] .btn,
+.app.off .btn[data-local],
+.app.off [data-local] .sw {
+  opacity: 1;
+  pointer-events: auto;
+}
+.app .mz,
+.app .scn {
+  transition: filter 0.6s;
+}
+.app.off .scn {
+  filter: grayscale(0.9);
+}
+/* something another device changed */
+.glows {
+  animation: glow9 1.6s ease-out;
+}
+@keyframes glow9 {
+  0%,
+  30% {
+    background-color: color-mix(in srgb, var(--acc) 26%, transparent);
+    box-shadow: inset 0 0 0 2px var(--acc);
+  }
+}
+
+/* ---- DevRex at something: empty lists, dead lines, first times */
+.scn {
+  display: block;
+  width: min(100%, 460px);
+  aspect-ratio: 600 / 390;
+  margin: 0 auto;
+}
+.scn > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  animation: fade 0.35s both;
+}
+.mt9 {
+  margin: auto;
+  width: 100%;
+  max-width: 470px;
+  text-align: center;
+  padding: 0 0 26px;
+}
+.mt9 h2 {
+  margin: 4px 0 7px;
+  font: 700 25px/1.15 var(--fh);
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+.mt9 p {
+  margin: 0 auto;
+  max-width: 36ch;
+  color: var(--qt);
+  font-size: 15.5px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.mb9 {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+.mb9 .btn {
+  height: 46px;
+  padding: 0 22px;
+  font-size: 15.5px;
+}
+.mt9.small {
+  padding: 18px 18px 24px;
+}
+.mt9.small .scn {
+  width: min(78%, 330px);
+}
+.mt9.small h2 {
+  font-size: 19px;
+}
+.mt9.small p {
+  font-size: 14.5px;
+}
+.pg:has(> .mt9) {
+  min-height: 0;
+}
+.lastk:has(> .mt9),
+.pg > .lastk:has(.mt9) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.hs2:has(.mt9) {
+  flex: 1;
+  display: flex;
+}
+
+/* ---- the way in */
+.full {
+  overflow: hidden auto;
+}
+.door {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: auto auto;
+  align-content: center;
+  justify-items: center;
+  gap: 18px;
+  padding: calc(var(--sat) + 12px) 24px calc(var(--sab) + 16px);
+  transition: background 0.8s;
+}
+.app:not(.ph) .door {
+  grid-template-columns: 420px 330px;
+  grid-template-rows: 1fr;
+  align-items: center;
+  align-content: center;
+  justify-content: center;
+  gap: 60px;
+}
+.door .dock {
+  margin: 0;
+}
+.app:not(.ph) .door .dock {
+  zoom: 1.2;
+}
+.door .dock .mz svg {
+  filter: drop-shadow(0 26px 22px rgb(4 6 16 / 0.6));
+}
+.door.dark .dock .mz {
+  opacity: 0.62;
+}
+.door .dock .mz {
+  transition: opacity 0.8s;
+}
+.door .fi {
+  transition: stroke-dasharray 0.3s var(--sp);
+}
+.door.right .fi {
+  stroke-width: 11;
+  filter: drop-shadow(0 0 9px #8fe8cf);
+}
+.door.right::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 32%;
+  width: 20px;
+  height: 20px;
+  margin: -10px;
+  border-radius: 50%;
+  background: #8fe8cf;
+  opacity: 0;
+  animation: through9 0.65s 0.72s cubic-bezier(0.6, 0, 0.9, 0.5) forwards;
+}
+.app:not(.ph) .door.right::after {
+  left: calc(50% - 200px);
+  top: 50%;
+}
+@keyframes through9 {
+  0% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(140);
+  }
+}
+.keypad {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  touch-action: manipulation;
+  user-select: none;
+}
+.dots9 {
+  display: flex;
+  gap: 15px;
+  height: 18px;
+  align-items: center;
+}
+.dots9 i {
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 2px #8fe8cf;
+  transition:
+    background 0.12s,
+    transform 0.3s var(--sp);
+}
+.dots9:has(i:nth-child(9)) {
+  gap: 9px;
+}
+.dots9 i.on {
+  background: #8fe8cf;
+  transform: scale(1.12);
+  animation: lit9 0.34s var(--sp);
+}
+@keyframes lit9 {
+  40% {
+    transform: scale(1.7);
+    box-shadow:
+      inset 0 0 0 2px #8fe8cf,
+      0 0 16px #8fe8cf;
+  }
+}
+.dots9.busy i {
+  animation: wave9 0.9s calc(var(--i) * 0.07s) infinite;
+}
+@keyframes wave9 {
+  30% {
+    transform: translateY(-6px) scale(1.12);
+  }
+  60% {
+    transform: scale(1.12);
+  }
+}
+.dots9.shake {
+  animation: shake9 0.5s;
+}
+.dots9.shake i:not(.on) {
+  animation: wrong9 0.6s;
+}
+@keyframes shake9 {
+  15%,
+  55% {
+    transform: translateX(-12px);
+  }
+  35%,
+  75% {
+    transform: translateX(12px);
+  }
+}
+@keyframes wrong9 {
+  0%,
+  60% {
+    background: #f2b0a9;
+    box-shadow: inset 0 0 0 2px #f2b0a9;
+  }
+}
+.full p.refusal,
+.refusal {
+  min-height: 20px;
+  margin: 10px 0 18px;
+  color: #f2b0a9;
+  font-size: 14.5px;
+  line-height: 20px;
+  text-align: center;
+}
+.refusal b {
+  font-variant-numeric: tabular-nums;
+}
+.keys9 {
+  display: grid;
+  grid-template-columns: repeat(3, 78px);
+  gap: 12px 18px;
+}
+.app .keys9 button {
+  height: 62px;
+  border: 0;
+  border-radius: 20px;
+  background: linear-gradient(#232b52, #1a2042);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 3px 0 #0b0e1e;
+  color: #f1f2fb;
+  font: 500 26px var(--fh);
+  padding: 0;
+  transition:
+    transform 0.12s,
+    background 0.3s,
+    box-shadow 0.12s,
+    opacity 0.3s;
+}
+.app .keys9 button:active:not(:disabled),
+.app .keys9 button.held {
+  transform: translateY(3px);
+  background: #8fe8cf;
+  color: #0b1a17;
+  box-shadow: 0 0 22px -4px #8fe8cf;
+  transition-duration: 0.02s;
+}
+.app .keys9 button:disabled {
+  opacity: 0.38;
+}
+.app .keys9 .bare {
+  background: none;
+  box-shadow: none;
+  font: 600 15px var(--ft);
+  color: var(--qt);
+}
+.app .keys9 .bare:active:not(:disabled) {
+  background: none;
+  box-shadow: none;
+  color: #8fe8cf;
+}
+.pk9 {
+  margin-top: 16px;
+}
+.full .pk9 {
+  width: 270px;
+  height: 48px;
+}
+.full .pk9 svg {
+  width: 19px;
+  height: 19px;
+}
+.ask9 {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  max-width: 360px;
+  animation: rise 0.5s var(--sp) both;
+}
+.ask9 .keypad {
+  margin-top: 16px;
+}
+.full .ask9 > p {
+  max-width: 34ch;
+}
+.asks .dock {
+  zoom: 0.62;
+}
+.app:not(.ph) .asks .dock {
+  zoom: 1.1;
+}
+.offer9 .scn {
+  width: min(100%, 420px);
+}
+.offer9 .pk {
+  width: 100%;
+  max-width: 360px;
+}
+.offer9 .pk,
+.ask9 .pk {
+  display: grid;
+}
+.offer9 .pk .btn,
+.ask9 .pk .btn {
+  height: 52px;
+}
+.offer9 small {
+  color: #8690b3;
+  font-size: 13px;
+  text-align: center;
+}
+.qr {
+  margin: 18px auto 14px;
+  width: 188px;
+  height: 188px;
+  border-radius: 26px;
+  background: #f1f2fb;
+  padding: 18px;
+  box-shadow: 0 0 0 6px rgb(143 232 207 / 0.16);
+}
+
+/* ---- powering up and going down */
+.full h2 {
+  animation: rise 0.45s var(--sp) both;
+}
+.full p.says {
+  animation: says9 0.45s var(--e) both;
+}
+@keyframes says9 {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+}
+.dock .fi {
+  filter: drop-shadow(0 0 6px rgb(143 232 207 / 0.45));
+}
+.dock.flash .fi {
+  animation: flash9 0.8s;
+}
+@keyframes flash9 {
+  25% {
+    stroke: #fff;
+    stroke-width: 14;
+    filter: drop-shadow(0 0 22px #8fe8cf);
+  }
+}
+.full p.clock9 {
+  margin-top: 14px;
+  font: 500 13px var(--fm);
+  color: #8690b3;
+  font-variant-numeric: tabular-nums;
+}
+.clock9 b {
+  color: #8fe8cf;
+  font-weight: 600;
+}
+.phs {
+  margin-top: 14px;
+  width: min(100%, 420px);
+  display: grid;
+  gap: 2px;
+}
+.phs > div {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 14px 0 10px;
+  border-radius: 13px;
+  color: #6d769b;
+  overflow: hidden;
+  transition:
+    color 0.4s,
+    background 0.4s;
+}
+.phs b {
+  font-weight: 550;
+  font-size: 15px;
+  text-align: left;
+}
+.phs span {
+  font: 500 13px var(--fm);
+  font-variant-numeric: tabular-nums;
+}
+.phs .on {
+  color: #f1f2fb;
+  background: rgb(255 255 255 / 0.07);
+}
+.phs .on::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(143 232 207 / 0.06), rgb(143 232 207 / 0.24));
+  transform: scaleX(var(--p, 0));
+  transform-origin: 0 50%;
+  transition: transform 0.14s linear;
+}
+.phs > div > * {
+  position: relative;
+}
+.phs .on span {
+  color: #8fe8cf;
+}
+.phs .ok {
+  color: #aab1d0;
+}
+.ph9 {
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.14);
+}
+.ph9 svg {
+  width: 13px;
+  height: 13px;
+  opacity: 0;
+}
+.on .ph9 {
+  box-shadow: none;
+  background: conic-gradient(#8fe8cf calc(var(--p) * 1turn), rgb(255 255 255 / 0.14) 0);
+  -webkit-mask: radial-gradient(circle, transparent 6.5px, #000 7.5px);
+  mask: radial-gradient(circle, transparent 6.5px, #000 7.5px);
+  animation: beat9 1.1s infinite;
+}
+@keyframes beat9 {
+  50% {
+    transform: scale(1.14);
+  }
+}
+.ok .ph9 {
+  background: #8fe8cf;
+  color: #0b1a17;
+  box-shadow: none;
+  animation: pop9 0.5s var(--sp);
+}
+.ok .ph9 svg {
+  opacity: 1;
+}
+.rps {
+  width: min(100%, 420px);
+  margin-top: 10px;
+  animation: rise 0.5s var(--sp) both;
+}
+.full .rps > p {
+  text-align: left;
+  margin: 0 14px 6px;
+  font-size: 13px;
+  color: #8690b3;
+  max-width: none;
+}
+.rps > p b {
+  color: #f1f2fb;
+  font-variant-numeric: tabular-nums;
+}
+.rps > div {
+  height: 152px;
+  overflow: hidden;
+  -webkit-mask: linear-gradient(transparent, #000 22px calc(100% - 22px), transparent);
+  mask: linear-gradient(transparent, #000 22px calc(100% - 22px), transparent);
+}
+.rps ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  transition: transform 0.55s cubic-bezier(0.4, 0.1, 0.2, 1);
+}
+.rps li {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  margin-bottom: 6px;
+  padding: 0 14px 0 10px;
+  border-radius: 11px;
+  background: rgb(255 255 255 / 0.05);
+  color: #8690b3;
+  text-align: left;
+  transition: color 0.4s;
+}
+.rps li::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(143 232 207 / 0.16);
+  transform: scaleX(var(--f, 0));
+  transform-origin: 0 50%;
+  transition: transform 0.4s linear;
+}
+.rps li.ok,
+.rps li.get {
+  color: #f1f2fb;
+}
+.rps li.fail {
+  color: #f2b0a9;
+}
+.rps li > * {
+  position: relative;
+}
+.rps li span {
+  font: 500 13.5px var(--fm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rps li i {
+  display: grid;
+  place-items: center;
+}
+.rps li .eyes {
+  width: 26px;
+  height: 16px;
+}
+.rps li .ck,
+.rps li i > svg:not(.eyes) {
+  width: 16px;
+  height: 16px;
+  color: #8fe8cf;
+  animation: pop9 0.45s var(--sp);
+}
+.rps li.fail i > svg {
+  color: #f2b0a9;
+}
+.rps li u {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.2);
+}
+.rps li em {
+  font: 500 12px var(--ft);
+  color: #8fe8cf;
+}
+.rps li.fail em {
+  color: inherit;
+}
+.app:not(.ph) .full:has(.phs) .dock {
+  zoom: 0.82;
+}
+.ph .full:has(.phs) .dock {
+  zoom: 0.84;
+}
+.ph .full {
+  padding: calc(var(--sat) + 10px) 20px calc(var(--sab) + 14px);
+}
+/* The ring stands where it is, whatever comes under it. */
+.full:has(.phs) {
+  justify-content: flex-start;
+  padding-top: clamp(18px, 11vh, 110px);
+}
+.ph .full:has(.phs) {
+  padding-top: calc(var(--sat) + clamp(6px, 5vh, 40px));
+}
+.opens.still9 {
+  animation: none;
+}
+.what8 {
+  max-width: min(100%, 560px);
+  max-height: 220px;
+  overflow: auto;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgb(0 0 0 / 0.35);
+  color: #c9d2ec;
+  font: 12.5px/1.6 var(--fm);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* ---- something to copy */
+.app .copy9 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  text-align: left;
+  min-height: 46px;
+  padding: 10px 14px 10px 16px;
+  border-radius: 14px;
+  background: var(--term);
+  color: #dbe3f5;
+  transition: transform 0.15s;
+}
+.copy9:active {
+  transform: scale(0.98);
+}
+.copy9 code {
+  flex: 1;
+  min-width: 0;
+  font: 500 14px/1.5 var(--fm);
+  overflow-wrap: anywhere;
+}
+.copy9.long9 code {
+  font-size: 12.5px;
+}
+.cs9 {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.cs9 svg {
+  position: absolute;
+  inset: 0;
+  width: 20px;
+  height: 20px;
+  transition:
+    transform 0.35s var(--sp),
+    opacity 0.2s;
+}
+.cs9 svg:last-child {
+  color: #8fe8cf;
+  opacity: 0;
+  transform: scale(0.3) rotate(-40deg);
+}
+.copy9.ok .cs9 svg:first-child {
+  opacity: 0;
+  transform: translateY(-10px);
+}
+.copy9.ok .cs9 svg:last-child {
+  opacity: 1;
+  transform: none;
+}
+.app .copy9.cmdl {
+  width: auto;
+  margin-top: 26px;
+  background: rgb(0 0 0 / 0.4);
+}
+.app .copy9.code9 code {
+  font-size: 24px;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+/* ---- Settings */
+.app:not(.ph) .narrow9 {
+  padding-left: max(22px, calc(50% - 320px));
+  padding-right: max(28px, calc(50% - 320px));
+}
+.app:not(.ph) .hd .bk {
+  margin-bottom: 8px;
+}
+.btn.wide {
+  width: 100%;
+  height: 48px;
+  margin-top: 12px;
+  font-size: 15.5px;
+}
+.list9 {
+  border-radius: 20px;
+}
+.tx9 {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 0;
+}
+.list9 .srow,
+.ag9 .srow {
+  min-height: 62px;
+}
+.srow.plain {
+  width: 100%;
+  padding: 0 16px;
+  transition: background 0.2s;
+}
+.ph .srow,
+.ph .srow.plain {
+  padding: 0 16px;
+}
+.srow.plain:active {
+  background: var(--c2);
+}
+.srow .av {
+  transition: transform 0.35s var(--sp);
+}
+.srow.plain:active .av {
+  transform: scale(0.88) rotate(-6deg);
+}
+.go9 {
+  color: var(--fa);
+  transition: transform 0.3s var(--sp);
+}
+.srow.plain:hover .go9,
+.srow.plain:active .go9 {
+  transform: translateX(4px);
+}
+.go9 svg,
+.dn9 svg {
+  width: 17px;
+  height: 17px;
+}
+.dn9 svg {
+  width: 13px;
+  height: 13px;
+  transform: rotate(90deg);
+}
+.srow.new {
+  animation: rise 0.5s var(--sp) both;
+}
+.srow.gone {
+  animation: goner9 0.4s var(--e) forwards;
+}
+@keyframes goner9 {
+  to {
+    transform: translateX(46px);
+    opacity: 0;
+    max-height: 0;
+    min-height: 0;
+  }
+}
+.here9 {
+  font-style: normal;
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--acc);
+}
+.two9 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+.two9 .btn {
+  height: 48px;
+}
+.box9 {
+  display: grid;
+  gap: 7px;
+  margin-top: 18px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.app .box9 input {
+  height: 48px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--term);
+  color: #dbe3f5;
+  outline: 0;
+  box-shadow: inset 0 0 0 2px transparent;
+  transition: box-shadow 0.2s;
+}
+.app .box9 input:focus {
+  box-shadow: inset 0 0 0 2px #8fe8cf;
+}
+.tk9 {
+  display: grid;
+  gap: 7px;
+  padding: 6px 16px 18px;
+  margin-bottom: 12px;
+}
+.tk9 .scn {
+  width: 250px;
+}
+.tk9 > b {
+  font: 700 19px var(--fh);
+}
+.tk9 > p {
+  margin: 0 0 6px;
+  color: var(--qt);
+  font-size: 14px;
+}
+.tk9 > span {
+  font-weight: 600;
+  font-size: 13.5px;
+  margin-top: 5px;
+}
+.ag9 {
+  margin-bottom: 12px;
+  --tc: var(--pch);
+}
+.ag9.cx {
+  --tc: var(--blu);
+}
+.ag9.oc {
+  --tc: var(--lil);
+}
+.ag9::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 62px;
+  background: linear-gradient(100deg, color-mix(in srgb, var(--tc) 20%, transparent), transparent 62%);
+}
+.ag9 > * {
+  position: relative;
+}
+.srow.one9 {
+  display: grid;
+  gap: 4px;
+  padding-top: 4px;
+  padding-bottom: 14px;
+}
+.belt9 {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  border-radius: 20px;
+  background: var(--cd);
+}
+.belt9 i {
+  width: 15px;
+  height: 15px;
+  border-radius: 5px;
+  background: var(--acc);
+  animation: pop9 0.45s calc(var(--i) * 22ms) var(--sp) backwards;
+}
+.belt9 i.need {
+  background: var(--amb);
+}
+.belt9 i.sleep {
+  background: var(--blu);
+}
+.belt9.on i {
+  animation: load9 1.2s calc(var(--i) * 60ms) infinite;
+}
+@keyframes load9 {
+  40% {
+    transform: translateY(-5px) scale(0.86);
+    opacity: 0.45;
+  }
+}
+.srow.rp9 {
+  min-height: 46px;
+  gap: 12px;
+}
+.rp9 .tx9 {
+  padding: 7px 0;
+}
+.rp9 b {
+  font: 500 14px var(--fm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app .more9 {
+  justify-content: center;
+  min-height: 48px;
+  font-weight: 600;
+  color: var(--acc);
+}
+.none9 {
+  color: var(--fa);
+  margin: 8px 0 0;
+}
+
+/* ---- the model and how hard it thinks */
+.mods,
+.ways9 {
+  display: grid;
+  gap: 6px;
+}
+.app .mods button,
+.app .ways9 button {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border: 0;
+  text-align: left;
+  min-height: 56px;
+  padding: 9px 16px 9px 13px;
+  border-radius: 17px;
+  background: var(--c2);
+  box-shadow: inset 0 0 0 2px transparent;
+  animation: rise 0.42s calc(var(--i) * 28ms) var(--sp) backwards;
+  transition:
+    box-shadow 0.25s,
+    transform 0.15s;
+}
+.mods button:active,
+.ways9 button:active {
+  transform: scale(0.98);
+}
+.app .mods button[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--acc);
+}
+.mods b,
+.ways9 b {
+  display: block;
+  font-weight: 600;
+  font-size: 15.5px;
+}
+.mods small,
+.ways9 small {
+  color: var(--fa);
+  font-size: 13px;
+}
+.mods span,
+.ways9 span {
+  flex: 1;
+  min-width: 0;
+}
+.ways9 > button > svg {
+  width: 17px;
+  height: 17px;
+  color: var(--fa);
+}
+.orb {
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: transparent;
+  box-shadow: inset 0 0 0 2px var(--gray);
+  transition:
+    background 0.25s,
+    transform 0.4s var(--sp);
+}
+.orb svg {
+  width: 14px;
+  height: 14px;
+}
+[aria-checked="true"] > .orb {
+  background: var(--acc);
+  color: var(--pg);
+  box-shadow: none;
+  transform: scale(1.08);
+}
+.dial {
+  display: grid;
+  grid-template-columns: repeat(var(--n), 1fr);
+  gap: 6px;
+  align-items: end;
+  height: 92px;
+}
+.srow .dial {
+  height: 74px;
+}
+.app .dial button {
+  border: 0;
+  background: none;
+  padding: 0;
+  height: 100%;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  align-items: end;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fa);
+  text-align: center;
+  transition: color 0.25s;
+}
+.app .dial button[aria-checked="true"] {
+  color: var(--ink);
+}
+.dial i {
+  display: block;
+  height: calc(28% + 72% * var(--h));
+  border-radius: 9px;
+  background: var(--c3);
+  transition:
+    background 0.25s calc(var(--i) * 45ms),
+    transform 0.4s calc(var(--i) * 45ms) var(--sp),
+    box-shadow 0.3s;
+}
+.dial .lit i {
+  background: linear-gradient(var(--acc), color-mix(in srgb, var(--acc) 62%, var(--c2)));
+}
+.dial [aria-checked="true"] i {
+  transform: scaleY(1.05);
+  transform-origin: 50% 100%;
+  box-shadow: 0 0 20px -4px var(--acc);
+}
+.cells {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+.cells i {
+  width: 3.5px;
+  height: calc(4px + 8px * (var(--i) + 1) / var(--n));
+  border-radius: 1.5px;
+  background: var(--gray);
+  transition: background 0.3s calc(var(--i) * 50ms);
+}
+.cells .lit {
+  background: var(--acc);
+}
+.flips {
+  display: inline-block;
+  animation: flips9 0.35s var(--sp);
+}
+@keyframes flips9 {
+  from {
+    transform: translateY(9px);
+    opacity: 0;
+  }
+}
+.menu.up9 {
+  width: 330px;
+  max-height: 420px;
+  overflow-y: auto;
+  padding: 10px;
+}
+.menu.slim9 {
+  width: 290px;
+  padding: 14px;
+}
+.menu.up9 .mods button {
+  min-height: 50px;
+}
+
+/* ---- sheets: flush with the bottom of a phone */
+.ph .sheet {
+  margin: 0;
+  border-radius: 30px 30px 0 0;
+  padding: 10px 18px calc(max(22px, var(--sab) + 10px));
+  max-height: calc(100% - var(--top) - 10px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  /* What is under it while it springs up is its own colour. */
+  box-shadow:
+    0 60px 0 var(--cd),
+    0 -30px 80px -20px rgb(0 0 0 / 0.6);
+  touch-action: pan-y;
+}
+.ph .sheet.held {
+  transition: none;
+  animation: none !important;
+}
+.ph .ov.out .sheet {
+  animation: down9 0.24s ease-in forwards;
+}
+@keyframes down9 {
+  to {
+    transform: translateY(105%);
+  }
+}
+.grab {
+  position: relative;
+  touch-action: none;
+}
+.grab::after {
+  content: "";
+  position: absolute;
+  inset: -14px -140px -16px;
+}
+.peek {
+  position: relative;
+  height: 74px;
+  margin: 0 0 14px;
+  overflow: hidden;
+  border-bottom: 3px solid var(--c3);
+}
+.peek .mz {
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  width: 176px;
+  height: 165px;
+  margin-left: -88px;
+  animation: peek9 0.6s 0.12s var(--sp) both;
+}
+@keyframes peek9 {
+  from {
+    transform: translateY(80px);
+  }
+}
+.app .btn.dg {
+  background: #f2b0a9;
+  color: #2b1210;
+}
+.sheet .shf:has(> .dg),
+.sheet .shf:has(> .btn:only-child) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.sheet .shf .btn {
+  height: 48px;
+}
+.pad9 {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+.sheet .pad9 h3 {
+  margin-bottom: 4px;
+}
+.pad9 .keypad {
+  margin-top: 6px;
+}
+.pad9 .copy9 {
+  margin-top: 4px;
+}
+.app[data-night="0"] .pad9 .dots9 i,
+.app[data-night="0"] .dots9 i {
+  box-shadow: inset 0 0 0 2px var(--acc);
+}
+.app[data-night="0"] .dots9 i.on {
+  background: var(--acc);
+}
+.app[data-night="0"] .full .dots9 i.on {
+  background: #8fe8cf;
+}
+.port9 {
+  position: relative;
+  width: 150px;
+  height: 118px;
+  margin: 0 auto 6px;
+  border-radius: 26px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 30%, #253061, #0f1430 78%);
+}
+.port9 .mz {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  width: 190px;
+  height: 178px;
+  margin-left: -110px;
+}
+.port9 .av {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  box-shadow: 0 0 0 3px #141a38;
+}
+.in9 {
+  text-align: center;
+}
+.in9 > h3 {
+  margin: 10px 0 12px;
+}
+.st9 {
+  animation: rise 0.4s var(--sp) both;
+}
+.st9 .search {
+  margin-bottom: 10px;
+}
+.ways9 {
+  max-height: 46vh;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.how9 {
+  list-style: none;
+  counter-reset: n;
+  margin: 0;
+  padding: 0;
+  text-align: left;
+  display: grid;
+  gap: 16px;
+}
+.how9 li {
+  position: relative;
+  padding-left: 40px;
+  counter-increment: n;
+  display: grid;
+  gap: 8px;
+}
+.how9 li::before {
+  content: counter(n);
+  position: absolute;
+  left: 0;
+  top: -3px;
+  width: 27px;
+  height: 27px;
+  border-radius: 10px;
+  background: var(--c2);
+  color: var(--acc);
+  font: 700 14px/27px var(--fh);
+  text-align: center;
+}
+.how9 li > span:first-child {
+  font-weight: 550;
+}
+.how9 .btn.wide {
+  margin: 0;
+}
+.how9 .box9 {
+  margin: 0 0 8px;
+}
+
+/* ---- lists of choices that are longer than a phone is wide: they scroll, and say so */
+.ph .fl[data-fl] {
+  display: flex;
+  width: max-content;
+  max-width: calc(100% + 36px);
+  margin: 0 -18px;
+  padding: 3px 18px;
+  border-radius: 0;
+  background: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding: 0 60px;
+  -webkit-mask: none;
+  mask: none;
+  gap: 6px;
+}
+.ph .fl[data-fl]::-webkit-scrollbar {
+  display: none;
+}
+.app.ph .fl[data-fl] button {
+  flex: none;
+  height: 38px;
+  padding: 0 16px;
+  font-size: 14.5px;
+  background: var(--cd);
+  scroll-snap-align: center;
+  z-index: 0;
+}
+.app.ph .fl[data-fl] button[aria-pressed="true"] {
+  background: none;
+  color: var(--bti);
+  z-index: 1;
+}
+.ph .fl[data-fl] i {
+  z-index: 0;
+  background: var(--btn);
+  box-shadow: none;
+}
+
+/* ---- a page that is not there, one that broke, and the way to work */
+.nowhere9 {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.nowhere9 p {
+  margin: 8px 0 0;
+  color: var(--qt);
+  max-width: 34ch;
+}
+.lost9 {
+  position: relative;
+  height: 262px;
+  aspect-ratio: 380/356;
+  margin: 0 46px 20px 0;
+}
+.lost9 .rx,
+.lost9 .mz {
+  position: absolute;
+  inset: 0;
+}
+.rx > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.lost9 .rx svg {
+  filter: drop-shadow(0 20px 14px rgb(4 6 16 / 0.35));
+}
+.rcard {
+  position: absolute;
+  left: 92%;
+  top: 10%;
+  width: 34%;
+  height: 47%;
+  border: 2px dashed var(--gray);
+  border-radius: 10px;
+  padding: 12% 0 0;
+  overflow: hidden;
+}
+.rcard i {
+  display: block;
+  height: 5px;
+  margin: 0 14% 9px;
+  border-radius: 3px;
+  background: var(--c3);
+}
+.rcard i:first-child {
+  height: 9px;
+  width: 44%;
+}
+.rcard i:nth-child(4) {
+  width: 40%;
+}
+.rcard b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 34%;
+  transform: translateY(calc(var(--s, -1) * 300%));
+  background: linear-gradient(#8dffe600, #8dffe644 85%, #8dffe6 98%, #8dffe600);
+  opacity: 0;
+}
+.rcard.on b {
+  opacity: 1;
+}
+.whole9 {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: grid;
+  place-items: center;
+  background: #0e1225;
+}
+.way9 {
+  position: relative;
+  width: min(calc(100% - 32px), 640px);
+  aspect-ratio: 640/210;
+  border-radius: 18px;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.whole9.on .way9[data-on] {
+  opacity: 1;
+}
+.way9 canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.way9 .rx {
+  position: absolute;
+  left: 31%;
+  top: 3.5%;
+  height: 90%;
+  aspect-ratio: 380/356;
+}
+.opening9 {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  width: 100%;
+  height: var(--screen, 100%);
+  cursor: pointer;
+}

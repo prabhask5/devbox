@@ -84,11 +84,13 @@ const read = (): void => {
 addEventListener("keydown", stay, true);
 addEventListener("pointerdown", stay, true);
 new Line({
-  url: (after) => `${url("live").replace(/^http/, "ws")}?after=${String(after)}`,
+  url: (after) => `${url("live")}${after === 0 ? "" : `?after=${String(after)}`}`,
   on: (e) => {
     if (e.k === "power") hear(e.v as Power);
   },
   again: read,
+  look: () => undefined,
+  back: () => undefined,
   state: () => undefined,
   removed: () => {
     location.reload();

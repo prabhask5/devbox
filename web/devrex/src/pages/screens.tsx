@@ -4,6 +4,7 @@ import { useNow, usePart, useUi } from "../context.ts";
 import { useLive } from "../store.ts";
 import { AGENT, plural } from "../text.ts";
 import type { FileDiff, Shot, Shots } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
 import { ICON } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
 import { DiffLines } from "./chat.tsx";
@@ -102,9 +103,11 @@ export function Screens({ id }: { id: string }): JSX.Element {
         <Choice options={["Day", "Night"]} value={light} pick={lit} />
       </div>
       {list.length === 0 ? (
-        <div class="emp it">
-          <p>No picture is like that. Its agent takes them when a change shows on a screen.</p>
-        </div>
+        <Empty
+          scene="camera"
+          title="No such picture"
+          about="Its agent takes them when a change shows on a screen."
+        />
       ) : (
         <div class="shg it">
           {list.map((x) => (
@@ -162,9 +165,11 @@ export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element 
             })}
       />
       {x === undefined ? (
-        <div class="emp it">
-          <p>That picture is not kept any more.</p>
-        </div>
+        <Empty
+          scene="camera"
+          title="That picture is gone"
+          about="Its agent took newer ones, or it was kept for as long as they are."
+        />
       ) : (
         <div class={`vw it ${x.phone ? "p" : ""}`}>
           <Compare
@@ -386,9 +391,11 @@ export function Changes({ id }: { id: string }): JSX.Element {
             })}
       />
       {files.length === 0 ? (
-        <div class="emp it">
-          <p>It has changed nothing yet.</p>
-        </div>
+        <Empty
+          scene="search"
+          title="Nothing is changed yet"
+          about="Every file its agent touches shows here, line by line."
+        />
       ) : null}
       {files.map((f) => {
         const on = shown.includes(f.path);

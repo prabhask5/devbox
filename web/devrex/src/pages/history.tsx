@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
 import { useFlip } from "../motion.ts";
 import { day, plural, span, tokens } from "../text.ts";
+import { Empty } from "../ui/empty.tsx";
 import { Avatar, ICON } from "../ui/icons.tsx";
 import { Block, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
 import { WhileAsleep } from "../ui/shell.tsx";
@@ -145,11 +146,15 @@ function Ended(): JSX.Element {
           );
         })}
         {shown.length === 0 ? (
-          <div class="emp">
-            <p>
-              {words === "" ? "No session has ended yet." : "Nothing matches. Try fewer words."}
-            </p>
-          </div>
+          words === "" ? (
+            <Empty
+              scene="drawer"
+              title="The archive is empty"
+              about="A session that ends is filed here with what it did. For 7 days you can pick it up where it stopped."
+            />
+          ) : (
+            <Empty scene="search" title="Nothing matches" about="Try fewer words." />
+          )
         ) : null}
       </div>
     </>

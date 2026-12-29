@@ -176,6 +176,7 @@ export function Head({
     return (
       <header class="hd it">
         <div>
+          {back === undefined ? null : <Back to={back.to} label={back.label} go={go} />}
           <h1 class="h">{title}</h1>
           {about !== undefined && about !== "" ? <p class="hs">{about}</p> : null}
         </div>
@@ -233,10 +234,12 @@ export function Page({
   shape,
   children,
   fixed,
+  class: name = "",
 }: Kids & {
   ready: boolean;
   shape: ComponentChildren;
   fixed?: boolean;
+  class?: string;
 }): JSX.Element {
   const root = useRef<HTMLDivElement>(null);
   const [first] = useState(ready);
@@ -287,7 +290,7 @@ export function Page({
         }}
       />
       <div
-        class={`pg ${ready ? mode : "loading"} ${fixed === true ? "fixed" : ""}`}
+        class={`pg ${ready ? mode : "loading"} ${fixed === true ? "fixed" : ""} ${name}`}
         ref={root}
         key={ready ? "page" : "shape"}
         aria-busy={!ready}

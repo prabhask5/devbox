@@ -13,6 +13,8 @@ export interface Asks {
   about: string;
   /** The action's own verb, on the red button. */
   verb: string;
+  /** Nothing is lost by it: the button is not red. */
+  mild?: boolean;
   do: () => Promise<unknown>;
 }
 

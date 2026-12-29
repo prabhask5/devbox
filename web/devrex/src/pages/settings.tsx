@@ -1,25 +1,44 @@
-import type { ComponentChildren, JSX } from "preact";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { JSX } from "preact";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
+import type { Ui } from "../context.ts";
+import { useLock } from "../lock.ts";
+import { usePresence } from "../motion.ts";
 import { AGENT, gib, plural, span, wholeGib } from "../text.ts";
-import type { AgentKind, Settings as All, When } from "../types.ts";
+import type { Bot, Settings as All, When } from "../types.ts";
+import { Copy } from "../ui/copy.tsx";
+import { Empty } from "../ui/empty.tsx";
+import { Eyes, Wait } from "../ui/eyes.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
-import { Choice, Head, Page, ShapeHead, Switch } from "../ui/kit.tsx";
+import { Choice, Head, Page, ShapeHead, Switch, css } from "../ui/kit.tsx";
+import { EffortDial, ModelList, effortName, modelName, startsWith, used } from "../ui/model.tsx";
+import type { Picked } from "../ui/model.tsx";
+import { Card, Choose, Row } from "../ui/rows.tsx";
+import { Devices, Passcode, Tokens, setLock, useAccess } from "./access.tsx";
 import { ListShape } from "./history.tsx";
-import { useAsk } from "./sheets.tsx";
+import { signInTo } from "./signin.tsx";
 
-const SECTIONS = [
-  { id: "notifications", name: "Notifications", icon: ICON.clock },
-  { id: "agents", name: "Agents", icon: ICON.sessions },
-  { id: "connections", name: "Connections", icon: ICON.plug },
-  { id: "mac", name: "Your Mac", icon: ICON.mac },
-  { id: "repositories", name: "Repositories", icon: ICON.branch },
-  { id: "devices", name: "Devices", icon: ICON.key },
-  { id: "devbox", name: "devbox", icon: ICON.bolt },
-  { id: "keys", name: "Terminal keys", icon: ICON.command },
-  { id: "demo", name: "Demo", icon: ICON.image },
-] as const;
-type Id = (typeof SECTIONS)[number]["id"];
+const PAGES = {
+  notifications: { name: "Notifications", icon: ICON.bell },
+  passcode: { name: "Passcode", icon: ICON.key, about: "It opens DevRex on every device." },
+  devices: { name: "Devices", icon: ICON.phone },
+  tokens: {
+    name: "API tokens",
+    icon: ICON.ticket,
+    about:
+      "For your iPhone app or a script. Whoever has one can start sessions and use the terminal.",
+  },
+  agents: { name: "Agents", icon: ICON.sessions, about: "What each one starts with, and who is signed in." },
+  connections: { name: "Connections", icon: ICON.plug },
+  mac: { name: "Your Mac", icon: ICON.mac },
+  repositories: { name: "Repositories", icon: ICON.branch },
+  devbox: { name: "devbox", icon: ICON.bolt },
+  keys: { name: "Terminal keys", icon: ICON.command },
+  about: { name: "About", icon: ICON.about },
+} as const;
+type Id = keyof typeof PAGES;
+const isPage = (at: string | undefined): at is Id => at !== undefined && at in PAGES;
+
 const WHEN: { value: When; label: string }[] = [
   { value: "now", label: "At once" },
   { value: "batched", label: "Batched" },
@@ -30,169 +49,12 @@ const whenOf = (w: When): string => WHEN.find((x) => x.value === w)?.label ?? ""
 /** What is said when a server's own sign-in page came back without letting DevRex in. */
 export const REFUSED = "It did not let DevRex in. Sign in again from here";
 
-export function Settings({ at }: { at?: string }): JSX.Element {
-  const { phone, backend, go, toast, refused } = useUi();
-  const all = usePart((s) => s.settings);
-  useEffect(() => backend.need("settings"), []);
-  useEffect(() => {
-    if (location.search !== "?refused") return;
-    history.replaceState(history.state, "", location.pathname);
-    toast(REFUSED);
-  }, []);
-  const section = SECTIONS.find((s) => s.id === at) ?? (phone ? undefined : SECTIONS[0]);
-  const shape = (
-    <>
-      <ShapeHead />
-      <ListShape />
-    </>
-  );
-  if (phone) {
-    return (
-      <Page ready={all !== undefined} shape={shape}>
-        <Head
-          title={section?.name ?? "Settings"}
-          {...(section === undefined ? {} : { back: { to: "/settings", label: "Settings" } })}
-        />
-        {all === undefined ? null : section === undefined ? (
-          <div class="card it">
-            {SECTIONS.map((s) => (
-              <button
-                type="button"
-                class="srow g plain"
-                key={s.id}
-                onClick={() => {
-                  go(`/settings/${s.id}`, "push");
-                }}
-              >
-                <span class="av tm">{s.icon}</span>
-                <span>
-                  <b>{s.name}</b>
-                </span>
-                <span class="val">
-                  {brief(s.id, all)} {ICON.forward}
-                </span>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div class="only8">
-            <Part id={section.id} all={all} />
-          </div>
-        )}
-      </Page>
-    );
-  }
-  return (
-    <Page ready={all !== undefined} shape={shape}>
-      <Head title="Settings" />
-      {all === undefined || section === undefined ? null : (
-        <div class="set2">
-          <nav class="snav it" aria-label="Settings">
-            {SECTIONS.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                aria-current={s.id === section.id}
-                onClick={() => {
-                  go(`/settings/${s.id}`, "still");
-                }}
-              >
-                {s.name}
-              </button>
-            ))}
-          </nav>
-          <div class="parts in8" key={section.id}>
-            <Part id={section.id} all={all} />
-          </div>
-        </div>
-      )}
-    </Page>
-  );
-}
+type Set = (key: string, value: unknown, change: Partial<All>, said?: string) => void;
 
-/** What the phone's list says of a section. */
-function brief(id: Id, all: All): string {
-  const inn = all.agents.filter((a) => a.signedIn).length;
-  switch (id) {
-    case "notifications":
-      return `Needs you, ${whenOf(all.notify.needs).toLowerCase()}`;
-    case "agents":
-      return `${String(inn)} of ${String(all.agents.length)} signed in`;
-    case "connections":
-      return String(all.connections.length);
-    case "mac":
-      return all.mac === undefined ? "None" : all.mac.connected ? "Connected" : "Away";
-    case "repositories":
-      return `${String(all.repos.length)}${all.repos.some((r) => r.kept === true) ? "" : ", all current"}`;
-    case "devices":
-      return String(all.devices.length);
-    case "devbox":
-      return all.version;
-    case "keys":
-      return String(all.keys.length);
-    case "demo":
-      return "";
-  }
-}
-
-const Row = ({
-  title,
-  about,
-  children,
-  icon,
-}: {
-  title: string;
-  about?: ComponentChildren;
-  children?: ComponentChildren;
-  icon?: JSX.Element;
-}): JSX.Element => (
-  <div class={`srow ${icon === undefined ? "" : "g"}`}>
-    {icon === undefined ? null : <span class="av tm">{icon}</span>}
-    <div>
-      <b>{title}</b>
-      {about === undefined ? null : <small>{about}</small>}
-    </div>
-    {children}
-  </div>
-);
-const Card = ({
-  title,
-  children,
-  note,
-}: {
-  title: string;
-  children: ComponentChildren;
-  note?: string;
-}): JSX.Element => (
-  <>
-    <h2 class="sec it">{title}</h2>
-    <div class="card it">{children}</div>
-    {note === undefined ? null : <p class="note2 it">{note}</p>}
-  </>
-);
-const Btn = ({
-  children,
-  press,
-  kind = "",
-  off = false,
-}: {
-  children: ComponentChildren;
-  press: () => void;
-  kind?: string;
-  off?: boolean;
-}): JSX.Element => (
-  <button type="button" class={`btn ${kind}`} disabled={off} onClick={press}>
-    {children}
-  </button>
-);
-
-function Part({ id, all }: { id: Id; all: All }): JSX.Element {
-  const ui = useUi();
-  const { backend, toast, store, phone, sheet, go } = ui;
-  const now = useNow();
-  const ask = useAsk();
-  // What is chosen shows at once, and is put back when devbox does not take it.
-  const set = (key: string, value: unknown, change: Partial<All>, said: string): void => {
+/** What is chosen shows at once, and is put back when devbox does not take it. */
+function useSet(all: All): Set {
+  const { backend, toast, refused, store } = useUi();
+  return (key, value, change, said = "Saved") => {
     const had = store.state.settings;
     store.set({ settings: { ...all, ...change } });
     backend.act({ do: "set", key, value }).then(
@@ -205,393 +67,697 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
       },
     );
   };
-  const open = (key: string, value: unknown): void => {
-    backend.act({ do: "set", key, value }).then(
+}
+
+/** Its list, and a page for whatever is more than a switch: the same on a phone and a computer. */
+export function Settings({ at }: { at?: string }): JSX.Element {
+  const { backend, toast } = useUi();
+  const all = usePart((s) => s.settings);
+  useEffect(() => backend.need("settings"), []);
+  useEffect(() => {
+    if (location.search !== "?refused") return;
+    history.replaceState(history.state, "", location.pathname);
+    toast(REFUSED, { mood: "bad" });
+  }, []);
+  const page = isPage(at) ? PAGES[at] : undefined;
+  return (
+    <Page
+      ready={all !== undefined}
+      shape={
+        <>
+          <ShapeHead />
+          <ListShape />
+        </>
+      }
+      class="narrow9"
+    >
+      <Head
+        title={page?.name ?? "Settings"}
+        {...(page === undefined ? {} : { back: { to: "/settings", label: "Settings" } })}
+        {...(page !== undefined && "about" in page ? { about: page.about } : {})}
+      />
+      {all === undefined ? null : isPage(at) ? <Part id={at} all={all} /> : <List all={all} />}
+    </Page>
+  );
+}
+
+const system = matchMedia("(prefers-color-scheme: dark)");
+
+function List({ all }: { all: All }): JSX.Element {
+  const ui = useUi();
+  const { go, phone, backend } = ui;
+  const set = useSet(all);
+  const lock = useLock();
+  const access = useAccess(all);
+  const night = all.look === "night" || (all.look === "system" && system.matches);
+  const inn = all.agents.filter((a) => a.signedIn).length;
+  const says: Record<Id, string> = {
+    notifications: `Needs you, ${whenOf(all.notify.needs).toLowerCase()}`,
+    passcode: "Change it, passkeys, and how soon it asks",
+    devices: access.devices,
+    tokens: access.tokens,
+    agents: `${String(inn)} of ${String(all.agents.length)} signed in`,
+    connections: String(all.connections.length),
+    mac: all.mac === undefined ? "None" : all.mac.connected ? "Connected" : "Away",
+    repositories: `${String(all.repos.length)}${all.repos.some((r) => r.kept === true) ? "" : ", all current"}`,
+    devbox: all.version,
+    keys: all.keys.join(" "),
+    about: "Version, API, source",
+  };
+  const to = (id: Id): JSX.Element => (
+    <Row
+      key={id}
+      icon={PAGES[id].icon}
+      title={PAGES[id].name}
+      about={says[id]}
+      press={() => {
+        go(`/settings/${id}`, "push");
+      }}
+    />
+  );
+  return (
+    <Card>
+      <Row
+        icon={night ? ICON.moon : ICON.sun}
+        title="Night"
+        about={`Follows your ${phone ? "phone" : "computer"} unless you change it.`}
+      >
+        <Switch
+          label="Night"
+          on={night}
+          set={(on) => {
+            // What the system has by itself is followed again.
+            const look = on === system.matches ? "system" : on ? "night" : "day";
+            set("look", look, { look }, on ? "Night it is" : "Day it is");
+          }}
+        />
+      </Row>
+      {to("notifications")}
+      <Row icon={ICON.lock} title="Lock" about={access.lock}>
+        <Switch
+          label="Lock"
+          on={lock !== undefined}
+          set={(on) => {
+            setLock(ui, all, on);
+          }}
+        />
+      </Row>
+      {(["passcode", "devices", "tokens", "agents", "connections", "mac", "repositories", "devbox", "keys"] as const).map(to)}
+      <Row icon={ICON.play} title="Demo mode" about="Every part of DevRex, on invented data">
+        <button
+          type="button"
+          class="btn"
+          onClick={() => {
+            if (backend.demo) go("/");
+            else location.assign("/demo");
+          }}
+        >
+          Open
+        </button>
+      </Row>
+      {to("about")}
+    </Card>
+  );
+}
+
+function Part({ id, all }: { id: Id; all: All }): JSX.Element {
+  switch (id) {
+    case "notifications":
+      return <Notifications all={all} />;
+    case "passcode":
+      return <Passcode all={all} />;
+    case "devices":
+      return <Devices all={all} />;
+    case "tokens":
+      return <Tokens all={all} />;
+    case "agents":
+      return <Agents all={all} />;
+    case "connections":
+      return <Connections all={all} />;
+    case "mac":
+      return <Mac all={all} />;
+    case "repositories":
+      return <Repos all={all} />;
+    case "devbox":
+      return <Box version={all.version} />;
+    case "keys":
+      return <KeysPart all={all} />;
+    case "about":
+      return <About version={all.version} />;
+  }
+}
+
+function Notifications({ all }: { all: All }): JSX.Element {
+  const { phone } = useUi();
+  const set = useSet(all);
+  const when = (key: "needs" | "system", title: string, about: string): JSX.Element => {
+    const choose = (v: When): void => {
+      set(
+        `notify.${key}`,
+        v,
+        { notify: { ...all.notify, [key]: v } },
+        `Saved. ${title}: ${whenOf(v).toLowerCase()}`,
+      );
+    };
+    return (
+      <Row title={title} about={about}>
+        {phone ? (
+          <Choose
+            name={title}
+            value={all.notify[key]}
+            options={WHEN.map((w): [string, string] => [w.value, w.label])}
+            set={(v) => {
+              choose(v as When);
+            }}
+          />
+        ) : (
+          <Choice<When> options={WHEN} value={all.notify[key]} pick={choose} />
+        )}
+      </Row>
+    );
+  };
+  const { quiet } = all;
+  return (
+    <Card>
+      {when("needs", "Needs you", "An agent asks, or stops for you")}
+      {when("system", "System", "devbox full, usage limits, new sign-ins")}
+      <Row
+        title="Quiet hours"
+        about={
+          <>
+            <Time
+              value={quiet.from}
+              name="From"
+              set={(from) => {
+                set("quiet.from", from, { quiet: { ...quiet, from } }, "Saved");
+              }}
+            />{" "}
+            to{" "}
+            <Time
+              value={quiet.to}
+              name="To"
+              set={(to) => {
+                set("quiet.to", to, { quiet: { ...quiet, to } }, "Saved");
+              }}
+            />
+            . Needs you still rings
+          </>
+        }
+      >
+        <Switch
+          label="Quiet hours"
+          on={quiet.on}
+          set={(on) => {
+            set(
+              "quiet.on",
+              on,
+              { quiet: { ...quiet, on } },
+              `Saved. Quiet hours are ${on ? "on" : "off"}`,
+            );
+          }}
+        />
+      </Row>
+    </Card>
+  );
+}
+
+/** The three agents, each with the model and the effort its new sessions start with. */
+function Agents({ all }: { all: All }): JSX.Element {
+  const ui = useUi();
+  const set = useSet(all);
+  return (
+    <>
+      {all.agents.map((a) => (
+        <Agent key={a.kind} a={a} all={all} />
+      ))}
+      <Card
+        title="New sessions start with"
+        note="Agents may do anything inside devbox without asking. devbox itself is the wall around them."
+      >
+        <Row title="Agent" icon={ICON.sessions}>
+          <Choose
+            name="Agent"
+            value={all.start.agent}
+            options={[
+              ["last", "The last one used"],
+              ...all.agents.map((a): [string, string] => [a.kind, AGENT[a.kind]]),
+            ]}
+            set={(v) => {
+              set("start.agent", v, { start: { agent: v as Bot | "last" } });
+            }}
+          />
+        </Row>
+      </Card>
+      {all.agents.some((a) => a.signedIn) ? null : (
+        <button
+          type="button"
+          class="btn p wide it"
+          onClick={() => {
+            signInTo(ui, "cc");
+          }}
+        >
+          Sign in to Claude Code
+        </button>
+      )}
+    </>
+  );
+}
+
+function Agent({ a, all }: { a: All["agents"][number]; all: All }): JSX.Element {
+  const ui = useUi();
+  const set = useSet(all);
+  const at = startsWith(all, a.kind);
+  const keep = (p: Picked): void => {
+    if (p.model !== at.model)
+      set("models", p.model, { models: { ...all.models, [a.kind]: p.model } });
+    if (p.effort !== at.effort)
+      set("efforts", p.effort, { efforts: { ...all.efforts, [a.kind]: p.effort } });
+  };
+  const efforts = used(a.models, at.model)?.efforts ?? [];
+  return (
+    <div class={`card ag9 it ${a.kind}`} data-of="agents">
+      <div class="srow g">
+        <Avatar kind={a.kind} />
+        <span class="tx9">
+          <b>{AGENT[a.kind]}</b>
+          <small>
+            <Dot state={a.signedIn ? "run" : "need"} />{" "}
+            {a.signedIn ? (a.plan ?? "Signed in") : "Not signed in"}
+          </small>
+        </span>
+        <button
+          type="button"
+          class={`btn ${a.signedIn ? "" : "p"}`}
+          onClick={() => {
+            signInTo(ui, a.kind);
+          }}
+        >
+          {a.signedIn ? "Change" : "Sign in"}
+        </button>
+      </div>
+      {!a.signedIn ? null : a.models.length === 0 ? (
+        <div class="srow">
+          <Wait label="Asking it for its models" />
+        </div>
+      ) : (
+        <>
+          <Row
+            title="Model"
+            about={modelName(a.models, at.model) + (at.model === "" ? ", its default" : "")}
+            press={() => {
+              ui.sheet(
+                (close) => (
+                  <>
+                    <h3>{AGENT[a.kind]}&rsquo;s model</h3>
+                    <ModelList
+                      models={a.models}
+                      value={at.model}
+                      pick={(model) => {
+                        keep({ ...at, model });
+                        close();
+                      }}
+                    />
+                  </>
+                ),
+                "Model",
+                460,
+              );
+            }}
+          />
+          {efforts.length === 0 ? null : (
+            <div class="srow one9">
+              <span class="tx9">
+                <b>Effort</b>
+                <small>{effortName(a.models, at)}</small>
+              </span>
+              <EffortDial
+                models={a.models}
+                value={at}
+                pick={(effort) => {
+                  keep({ ...at, effort });
+                }}
+              />
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Connections({ all }: { all: All }): JSX.Element {
+  const ui = useUi();
+  const { backend, refused, sheet, ask } = ui;
+  const list = usePresence(all.connections, (c) => c.id);
+  const signIn = (id: string): void => {
+    backend.act({ do: "set", key: "connection.signin", value: id }).then(
       ({ id: to }) => {
-        // An agent signs in in a terminal of its own; a connection on its own page, which comes back.
-        if (to?.startsWith("/") === true) go(to, "push");
-        else if (to !== undefined) location.assign(to);
+        if (to !== undefined) location.assign(to);
       },
-      (e: unknown) => {
+      () => {
         refused();
       },
     );
   };
-  switch (id) {
-    case "notifications": {
-      const when = (key: "needs" | "system", title: string, about: string): JSX.Element => {
-        const choose = (v: When): void => {
-          set(
-            `notify.${key}`,
-            v,
-            { notify: { ...all.notify, [key]: v } },
-            `Saved. ${title}: ${whenOf(v).toLowerCase()}`,
-          );
-        };
-        return (
-          <Row title={title} about={about}>
-            {phone ? (
-              <Pick
-                name={title}
-                value={all.notify[key]}
-                options={WHEN.map((w): [string, string] => [w.value, w.label])}
-                set={(v) => {
-                  choose(v as When);
-                }}
-                more
-              />
-            ) : (
-              <Choice<When> options={WHEN} value={all.notify[key]} pick={choose} />
-            )}
-          </Row>
-        );
-      };
-      const { quiet } = all;
-      return (
-        <Card title="Notifications">
-          {when("needs", "Needs you", "An agent asks, or stops for you")}
-          {when("system", "System", "devbox full, usage limits, new sign-ins")}
+  return (
+    <>
+      {list.length === 0 ? (
+        <Empty
+          small
+          scene="plug"
+          title="Nothing plugged in"
+          about="A connection gives every agent a tool of yours: your issues, your documents, your logs."
+        />
+      ) : (
+        <Card note="Every agent gets the same connections, in every new session.">
+          {list.map(({ item: c, is }) => (
+            <Row
+              key={c.id}
+              of={is}
+              title={c.name}
+              icon={c.builtIn === undefined ? ICON.plug : ICON.branch}
+              about={
+                <>
+                  <Dot state={c.state === "in" ? "run" : "need"} />{" "}
+                  {c.builtIn ?? (c.state === "in" ? "Signed in as you" : "Its sign-in ran out")}
+                </>
+              }
+            >
+              {c.builtIn !== undefined ? (
+                <span class="val">All agents</span>
+              ) : c.state === "in" ? (
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => {
+                    ask({
+                      title: `Remove ${c.name}?`,
+                      about: "No new session has it. To have it again you sign in on its page.",
+                      verb: "Remove it",
+                      do: () => backend.act({ do: "set", key: "connection.remove", value: c.id }),
+                    });
+                  }}
+                >
+                  Remove
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  class="btn p"
+                  onClick={() => {
+                    signIn(c.id);
+                  }}
+                >
+                  Sign in
+                </button>
+              )}
+            </Row>
+          ))}
+        </Card>
+      )}
+      <button
+        type="button"
+        class="btn wide it"
+        onClick={() => {
+          sheet((close) => <AddConnection close={close} />, "Add a connection", 460);
+        }}
+      >
+        {ICON.plus}Add a connection
+      </button>
+    </>
+  );
+}
+
+function Mac({ all }: { all: All }): JSX.Element {
+  const { backend, ask } = useUi();
+  const set = useSet(all);
+  const now = useNow();
+  const { mac } = all;
+  const list = usePresence(all.computers, (c) => c.id);
+  return (
+    <>
+      {mac === undefined ? (
+        <Empty
+          small
+          scene="devices"
+          title="No Mac yet"
+          about="With one, agents build and try iPhone apps in its Simulator."
+        />
+      ) : (
+        <Card>
           <Row
-            title="Quiet hours"
+            title={mac.name}
+            icon={ICON.mac}
             about={
               <>
-                <Time
-                  value={quiet.from}
-                  name="From"
-                  set={(from) => {
-                    set("quiet.from", from, { quiet: { ...quiet, from } }, "Saved");
-                  }}
-                />{" "}
-                to{" "}
-                <Time
-                  value={quiet.to}
-                  name="To"
-                  set={(to) => {
-                    set("quiet.to", to, { quiet: { ...quiet, to } }, "Saved");
-                  }}
-                />
-                . Needs you still rings
+                <Dot state={mac.connected ? "run" : "idle"} />{" "}
+                {mac.connected ? `Connected, ${mac.about}` : "Away. It connects by itself"}
               </>
             }
           >
+            <button
+              type="button"
+              class="btn"
+              onClick={() => {
+                ask({
+                  title: `Disconnect ${mac.name}?`,
+                  about: "Agents use it no more. The line below connects it again.",
+                  verb: "Disconnect",
+                  do: () => backend.act({ do: "set", key: "mac.remove", value: true }),
+                });
+              }}
+            >
+              Disconnect
+            </button>
+          </Row>
+          <Row
+            title="Agents may use it"
+            about="They build and try iPhone apps in the Simulator, in a copy of the repo"
+          >
             <Switch
-              label="Quiet hours"
-              on={quiet.on}
-              set={(on) => {
+              label="Agents may use it"
+              on={mac.agents}
+              set={(agents) => {
                 set(
-                  "quiet.on",
-                  on,
-                  { quiet: { ...quiet, on } },
-                  `Saved. Quiet hours are ${on ? "on" : "off"}`,
+                  "mac.agents",
+                  agents,
+                  { mac: { ...mac, agents } },
+                  `Agents may ${agents ? "" : "not "}use your Mac`,
                 );
               }}
             />
           </Row>
         </Card>
-      );
-    }
-    case "agents": {
-      const kind = all.start.agent === "last" ? "cc" : all.start.agent;
-      const models = all.agents.find((a) => a.kind === kind)?.models ?? [];
-      return (
-        <>
-          <Card title="Agents">
-            {all.agents.map((a) => (
-              <div class="srow g" key={a.kind}>
-                <Avatar kind={a.kind} />
-                <div>
-                  <b>{AGENT[a.kind]}</b>
-                  <small>
-                    {a.signedIn
-                      ? `Signed in${a.plan === undefined ? "" : `, ${a.plan}`}`
-                      : "Not signed in"}
-                  </small>
-                </div>
-                <Btn
-                  kind={a.signedIn ? "" : "p"}
-                  press={() => {
-                    open(`agent.${a.kind}`, a.signedIn ? "manage" : "signin");
-                  }}
-                >
-                  {a.signedIn ? "Manage" : "Sign in"}
-                </Btn>
-              </div>
-            ))}
-          </Card>
-          <Card
-            title="New sessions start with"
-            note="Agents may do anything inside devbox without asking. devbox itself is the wall around them."
-          >
-            <Row title="Agent">
-              <Pick
-                name="Agent"
-                value={all.start.agent}
-                options={[
-                  ["last", "The last one used"],
-                  ...all.agents.map((a): [string, string] => [a.kind, AGENT[a.kind]]),
-                ]}
-                set={(v) => {
-                  set(
-                    "start.agent",
-                    v,
-                    { start: { ...all.start, agent: v as AgentKind | "last" } },
-                    "Saved",
-                  );
-                }}
-              />
-            </Row>
-            <Row title="Model and effort" about="Kept for each agent">
-              <Pick
-                name="Model and effort"
-                value={`${all.start.model}, ${all.start.effort.toLowerCase()}`}
-                options={models.flatMap((m) =>
-                  (m.efforts.length === 0 ? [""] : m.efforts).map((e): [string, string] => {
-                    const v = e === "" ? m.name : `${m.name}, ${e.toLowerCase()}`;
-                    return [v, v];
-                  }),
-                )}
-                set={(v) => {
-                  const [model = "", effort = ""] = v.split(", ");
-                  const said = effort.charAt(0).toUpperCase() + effort.slice(1);
-                  set("start.model", v, { start: { ...all.start, model, effort: said } }, "Saved");
-                }}
-              />
-            </Row>
-          </Card>
-        </>
-      );
-    }
-    case "connections":
-      return (
-        <>
-          <Card
-            title="Connections"
-            note="Every agent gets the same connections, in every new session."
-          >
-            {all.connections.map((c) => (
-              <Row
-                key={c.id}
-                title={c.name}
-                icon={c.builtIn === undefined ? ICON.plug : ICON.branch}
-                about={c.builtIn ?? (c.state === "in" ? "Signed in as you" : "Sign-in ran out")}
-              >
-                {c.builtIn !== undefined ? (
-                  <span class="val">All agents</span>
-                ) : c.state === "in" ? (
-                  <Btn
-                    press={() => {
-                      set(
-                        "connection.remove",
-                        c.id,
-                        { connections: all.connections.filter((x) => x.id !== c.id) },
-                        `${c.name} was removed`,
-                      );
-                    }}
-                  >
-                    Remove
-                  </Btn>
-                ) : (
-                  <Btn
-                    kind="p"
-                    press={() => {
-                      open("connection.signin", c.id);
-                    }}
-                  >
-                    Sign in
-                  </Btn>
-                )}
-              </Row>
-            ))}
-          </Card>
-          <div class="it" style={{ marginTop: "14px" }}>
-            <Btn
-              press={() => {
-                sheet((close) => <AddConnection close={close} />, "Add a connection", 460);
-              }}
-            >
-              {ICON.plus}Add a connection
-            </Btn>
-          </div>
-        </>
-      );
-    case "mac":
-      return (
-        <>
-          {all.mac === undefined ? null : (
-            <Card title="Your Mac">
-              <Row
-                title={all.mac.name}
-                icon={ICON.mac}
-                about={
-                  <>
-                    <Dot state={all.mac.connected ? "run" : "idle"} />{" "}
-                    {all.mac.connected
-                      ? `Connected, ${all.mac.about}`
-                      : "Away. It connects by itself"}
-                  </>
-                }
-              >
-                <Btn
-                  press={() => {
-                    const { mac: _, ...rest } = all;
-                    void backend.act({ do: "set", key: "mac.remove", value: true });
-                    store.set({ settings: rest });
-                    toast("Your Mac was disconnected");
-                  }}
-                >
-                  Disconnect
-                </Btn>
-              </Row>
-              <Row
-                title="Agents may use it"
-                about="They build and try iPhone apps in the Simulator, in a copy of the repo"
-              >
-                <Switch
-                  label="Agents may use it"
-                  on={all.mac.agents}
-                  set={(agents) => {
-                    if (all.mac === undefined) return;
-                    set(
-                      "mac.agents",
-                      agents,
-                      { mac: { ...all.mac, agents } },
-                      `Saved. Agents may ${agents ? "" : "not "}use your Mac`,
-                    );
-                  }}
-                />
-              </Row>
-            </Card>
-          )}
-          {all.computers.length === 0 ? null : (
-            <Card title="Computers that can ssh devbox">
-              {all.computers.map((c) => (
-                <Row
-                  key={c.id}
-                  title={c.name}
-                  icon={ICON.key}
-                  about={c.seen === 0 ? "Not used yet" : `Used ${span(now - c.seen)} ago`}
-                >
-                  <Btn
-                    press={() => {
-                      set(
-                        "computer.remove",
-                        c.id,
-                        { computers: all.computers.filter((x) => x.id !== c.id) },
-                        `${c.name} was removed`,
-                      );
-                    }}
-                  >
-                    Remove
-                  </Btn>
-                </Row>
-              ))}
-            </Card>
-          )}
-          <Connect />
-        </>
-      );
-    case "repositories":
-      return <Repos all={all} />;
-    case "devices":
-      return (
-        <>
-          <Card title="Devices">
-            {all.devices.map((d) => (
-              <Row
-                key={d.id}
-                title={d.name}
-                icon={ICON.key}
-                about={`${d.how}, ${d.here ? "this device" : `seen ${now - d.seen < 86_400_000 ? "today" : `${String(Math.round((now - d.seen) / 86_400_000))} days ago`}`}`}
-              >
-                {d.here ? null : (
-                  <Btn
-                    press={() => {
-                      set(
-                        "device.remove",
-                        d.id,
-                        { devices: all.devices.filter((x) => x.id !== d.id) },
-                        `${d.name} was removed`,
-                      );
-                    }}
-                  >
-                    Remove
-                  </Btn>
-                )}
-              </Row>
-            ))}
-          </Card>
-          <Card title="Ways in" note="Removing a device ends its connection at once.">
+      )}
+      {list.length === 0 ? null : (
+        <Card title="Computers that can ssh devbox">
+          {list.map(({ item: c, is }) => (
             <Row
-              title="PIN"
-              about="For a device with no passkey. Five wrong tries lock it for 15 minutes"
+              key={c.id}
+              of={is}
+              title={c.name}
+              icon={ICON.key}
+              about={c.seen === 0 ? "Not used yet" : `Used ${span(now - c.seen)} ago`}
             >
-              <Btn
-                press={() => {
-                  sheet((close) => <PinSheet close={close} set={!all.pin} />, "PIN", 420);
-                }}
-              >
-                {all.pin ? "Change" : "Set"}
-              </Btn>
-            </Row>
-            <Row
-              title="Add a device"
-              about="Sign in there with a passkey from this one, or run devbox passkey on your server"
-            >
-              <Btn
-                press={() => {
-                  sheet((close) => <AddDevice close={close} />, "Add a device", 420);
-                }}
-              >
-                Add
-              </Btn>
-            </Row>
-            <Row title="Sign out" about="On this device">
-              <Btn
-                press={() => {
+              <button
+                type="button"
+                class="btn"
+                onClick={() => {
                   ask({
-                    title: "Sign out",
-                    text: "This device asks for your passkey again the next time.",
-                    yes: "Sign out",
-                    go: () => {
-                      void backend.act({ do: "set", key: "sign-out", value: true });
-                    },
+                    title: `Remove ${c.name}?`,
+                    about: "ssh devbox lets it in no more, and it needs a new line to connect.",
+                    verb: "Remove it",
+                    do: () => backend.act({ do: "set", key: "computer.remove", value: c.id }),
                   });
                 }}
               >
-                Sign out
-              </Btn>
+                Remove
+              </button>
             </Row>
-          </Card>
-        </>
-      );
-    case "devbox":
-      return <Box version={all.version} />;
-    case "keys":
-      return (
-        <Keys
-          keys={all.keys}
-          set={(keys) => {
-            set("keys", keys, { keys }, "Saved");
-          }}
-        />
-      );
-    case "demo":
-      return (
-        <Card title="Demo">
-          <Row title="Every screen, on invented data" about="Nothing in it reaches devbox">
-            <Btn
-              kind="p"
-              press={() => {
-                if (backend.demo) go("/");
-                else location.assign("/demo");
+          ))}
+        </Card>
+      )}
+      <Connect />
+    </>
+  );
+}
+
+/** A repository's own light: current, behind, or with something of the user's that is not on GitHub. */
+const light = (r: All["repos"][number]): string =>
+  r.kept === true ? "need" : r.state.startsWith("All current") ? "run" : "sleep";
+
+const SOME = 12;
+
+/** Every repository, what differs first, with a search once there are many. */
+function Repos({ all }: { all: All }): JSX.Element {
+  const { backend, toast, refused, begin } = useUi();
+  const [open, show] = useState(false);
+  const [busy, set] = useState(false);
+  const [words, type] = useState("");
+  const list = useMemo(
+    () =>
+      all.repos
+        .toSorted((a, b) => {
+          const rank = (r: All["repos"][number]): number =>
+            r.kept === true ? 0 : r.state.startsWith("All current") ? 2 : 1;
+          return rank(a) - rank(b);
+        })
+        .filter((r) => r.name.toLowerCase().includes(words.trim().toLowerCase())),
+    [all.repos, words],
+  );
+  const shown = open || words !== "" ? list : list.slice(0, SOME);
+  const kept = all.repos.filter((r) => r.kept === true).length;
+  if (all.repos.length === 0)
+    return (
+      <Empty
+        scene="belt"
+        title="No repository yet"
+        about="Every repository of yours on GitHub comes here by itself, and stays current."
+      >
+        <SyncButton busy={busy} go={sync} />
+      </Empty>
+    );
+  function sync(): void {
+    set(true);
+    backend.act({ do: "set", key: "sync", value: true }).then(
+      () => {
+        set(false);
+        toast("Every repo is current");
+      },
+      () => {
+        set(false);
+        refused();
+      },
+    );
+  }
+  return (
+    <>
+      <div class={`belt9 it ${busy ? "on" : ""}`} aria-hidden="true">
+        {all.repos.map((r, i) => (
+          <i key={r.name} class={light(r)} style={css({ "--i": i % 24 })} />
+        ))}
+      </div>
+      <p class="hs it">
+        {String(all.repos.length)} {plural(all.repos.length, "repository", "repositories")},{" "}
+        {kept === 0 ? "all current" : `${String(kept)} with work that is not on GitHub`}
+      </p>
+      {all.repos.length > SOME ? (
+        <label class="search it">
+          {ICON.search}
+          <input
+            type="search"
+            value={words}
+            placeholder="Find a repository"
+            aria-label="Find a repository"
+            onInput={(e) => {
+              type(e.currentTarget.value);
+            }}
+          />
+        </label>
+      ) : null}
+      {shown.length === 0 ? (
+        <Empty small scene="search" title="No such repository" about="Try fewer letters." />
+      ) : (
+        <Card>
+          {shown.map((r) => (
+            <div class="srow rp9" key={r.name}>
+              <Dot state={light(r)} />
+              <span class="tx9">
+                <b>{r.name}</b>
+                {r.state.startsWith("All current") ? null : <small>{r.state}</small>}
+              </span>
+              {r.kept === true ? (
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => {
+                    begin({
+                      text: `Look at what is uncommitted or unpushed in ${r.name}, and tell me what it is.`,
+                    });
+                  }}
+                >
+                  See
+                </button>
+              ) : null}
+            </div>
+          ))}
+          {shown.length < list.length ? (
+            <button
+              type="button"
+              class="srow plain more9"
+              data-local
+              onClick={() => {
+                show(true);
               }}
             >
-              Open the demo
-            </Btn>
+              Show {String(list.length - shown.length)} more
+            </button>
+          ) : null}
+        </Card>
+      )}
+      <SyncButton busy={busy} go={sync} />
+      {all.artifactsRepo === null ? null : (
+        <Card title="Artifacts">
+          <Row
+            icon={ICON.artifact}
+            title="Backed up to"
+            about={`${all.artifactsRepo.name}, private`}
+          >
+            <span class="val">
+              {all.artifactsRepo.waiting === 0
+                ? "Current"
+                : `${String(all.artifactsRepo.waiting)} ${plural(all.artifactsRepo.waiting, "change")} waiting`}
+            </span>
           </Row>
         </Card>
-      );
-  }
+      )}
+    </>
+  );
+}
+
+const SyncButton = ({ busy, go }: { busy: boolean; go: () => void }): JSX.Element => (
+  <button type="button" class="btn wide it" disabled={busy} onClick={go}>
+    {busy ? <Eyes mood="work" /> : ICON.turn}
+    {busy ? "Syncing" : "Sync now"}
+  </button>
+);
+
+function About({ version }: { version: string }): JSX.Element {
+  const { backend } = useUi();
+  const to = (href: string): (() => void) => () => {
+    window.open(href, "_blank", "noreferrer");
+  };
+  return (
+    <>
+      <Empty scene="done" title="DevRex" about={`Version ${version}`} />
+      <Card>
+        <Row
+          icon={ICON.raw}
+          title="The API's description"
+          about="Every address an app or a script can use"
+          press={to(backend.demo ? "https://github.com/prabhask5/devbox/blob/main/docs/iphone-app.md" : "/api/v1/openapi.json")}
+        />
+        <Row
+          icon={ICON.branch}
+          title="The source"
+          about="github.com/prabhask5/devbox"
+          press={to("https://github.com/prabhask5/devbox")}
+        />
+      </Card>
+    </>
+  );
+}
+
+function KeysPart({ all }: { all: All }): JSX.Element {
+  const set = useSet(all);
+  return (
+    <Keys
+      keys={all.keys}
+      set={(keys) => {
+        set("keys", keys, { keys });
+      }}
+    />
+  );
 }
 
 const Time = ({
@@ -613,38 +779,6 @@ const Time = ({
         if (e.currentTarget.value !== "") set(e.currentTarget.value);
       }}
     />
-  </label>
-);
-
-const Pick = ({
-  value,
-  options,
-  set,
-  name,
-  more = false,
-}: {
-  value: string;
-  options: [string, string][];
-  set: (v: string) => void;
-  name: string;
-  /** With the arrow that says it opens. */
-  more?: boolean;
-}): JSX.Element => (
-  <label class="val pickc">
-    {options.find(([v]) => v === value)?.[1] ?? value} {more ? ICON.forward : null}
-    <select
-      aria-label={name}
-      value={value}
-      onChange={(e) => {
-        set(e.currentTarget.value);
-      }}
-    >
-      {options.map(([v, l]) => (
-        <option key={v} value={v}>
-          {l}
-        </option>
-      ))}
-    </select>
   </label>
 );
 
@@ -706,7 +840,7 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
                 if (id === undefined) toast(`${value.name} was added`);
                 else location.assign(id);
               },
-              (e: unknown) => {
+              () => {
                 refused();
               },
             );
@@ -721,7 +855,7 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
 
 /** One line that lets a new computer in, once, for ten minutes. */
 function Connect(): JSX.Element {
-  const { backend, toast, refused } = useUi();
+  const { backend } = useUi();
   const [line, know] = useState<string>();
   useEffect(() => {
     let on = true;
@@ -744,230 +878,25 @@ function Connect(): JSX.Element {
   }, []);
   return (
     <Card title="Connect a computer">
-      <div class="srow" style={{ padding: "14px 16px" }}>
+      <div class="srow one9">
         <div>
           <b>Paste this in its terminal</b>
           <small>
             It lets <code>ssh devbox</code> in and, on a Mac, connects it for agents. Works once,
             for 10 minutes.
           </small>
-          <button
-            type="button"
-            class="cp plain"
-            aria-label="Copy the line"
-            onClick={() => {
-              if (line === undefined || line === "") return;
-              navigator.clipboard.writeText(line).then(
-                () => {
-                  toast("Copied");
-                },
-                () => {
-                  toast("This browser does not let a page copy");
-                },
-              );
-            }}
-          >
-            {line === "" ? "devbox did not answer" : (line ?? "…")}
-          </button>
+          {line === undefined ? (
+            <Wait label="Making the line" />
+          ) : line === "" ? (
+            <p class="none9">devbox did not answer</p>
+          ) : (
+            <Copy text={line} label="Copy the line" class="long9" />
+          )}
         </div>
       </div>
     </Card>
   );
 }
-
-function Repos({ all }: { all: All }): JSX.Element {
-  const { backend, toast, refused, begin } = useUi();
-  const [open, show] = useState(false);
-  const [busy, set] = useState(false);
-  // What differs comes first; the rest that is current folds into one row.
-  const told = all.repos.filter((r) => r.kept === true || !r.state.startsWith("All current"));
-  const first = told.slice(0, 3);
-  const rest = all.repos.filter((r) => !first.includes(r));
-  const rows = open ? [...first, ...rest] : first;
-  return (
-    <>
-      <Card title="Repositories">
-        {rows.map((r) => (
-          <Row key={r.name} title={r.name} icon={ICON.branch} about={r.state}>
-            {r.kept === true ? (
-              <Btn
-                press={() => {
-                  begin({
-                    text: `Look at what is uncommitted or unpushed in ${r.name}, and tell me what it is.`,
-                  });
-                }}
-              >
-                See
-              </Btn>
-            ) : null}
-          </Row>
-        ))}
-        {open || rest.length === 0 ? null : (
-          <button
-            type="button"
-            class="srow g plain"
-            onClick={() => {
-              show(true);
-            }}
-          >
-            <span class="av tm">{ICON.branch}</span>
-            <span>
-              <b>{rest.length} more</b>
-              <small>
-                {rest.every((r) => r.kept !== true) ? "All current" : "Not all current"}
-              </small>
-            </span>
-          </button>
-        )}
-      </Card>
-      <div class="it" style={{ marginTop: "14px" }}>
-        <Btn
-          off={busy}
-          press={() => {
-            set(true);
-            backend.act({ do: "set", key: "sync", value: true }).then(
-              () => {
-                set(false);
-                toast("Every repo is current");
-              },
-              () => {
-                set(false);
-                refused();
-              },
-            );
-          }}
-        >
-          {busy ? (
-            <>
-              <span class="spin" />
-              Syncing…
-            </>
-          ) : (
-            "Sync now"
-          )}
-        </Btn>
-      </div>
-      {all.artifactsRepo === null ? null : (
-        <Card title="Artifacts">
-          <Row title="Backed up to" about={`${all.artifactsRepo.name}, private`}>
-            <span class="val">
-              {all.artifactsRepo.waiting === 0
-                ? "Current"
-                : `${String(all.artifactsRepo.waiting)} ${plural(all.artifactsRepo.waiting, "change")} waiting`}
-            </span>
-          </Row>
-        </Card>
-      )}
-    </>
-  );
-}
-
-function PinSheet({ close, set }: { close: () => void; set: boolean }): JSX.Element {
-  const { backend, toast, refused } = useUi();
-  const [pin, type] = useState("");
-  const box = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => {
-    box.current?.focus({ preventScroll: true });
-  }, []);
-  return (
-    <>
-      <h3>{set ? "Set a PIN" : "Change the PIN"}</h3>
-      <p class="sub2">Six digits, for a device where no passkey works.</p>
-      <Pins value={pin} type={type} input={box} />
-      <div class="two">
-        <button type="button" class="btn" onClick={close}>
-          Not now
-        </button>
-        <button
-          type="button"
-          class="btn p"
-          onClick={() => {
-            if (pin.length !== 6) {
-              box.current?.focus();
-              return;
-            }
-            backend.act({ do: "set", key: "pin", value: pin }).then(
-              () => {
-                close();
-                toast("Saved. The new PIN works now");
-              },
-              (e: unknown) => {
-                type("");
-                refused();
-              },
-            );
-          }}
-        >
-          {set ? "Set it" : "Change it"}
-        </button>
-      </div>
-    </>
-  );
-}
-
-/** Six dots that fill as digits are typed. */
-export const Pins = ({
-  value,
-  type,
-  input,
-}: {
-  value: string;
-  type: (v: string) => void;
-  input: { current: HTMLInputElement | null };
-}): JSX.Element => (
-  <label class="pins">
-    {[0, 1, 2, 3, 4, 5].map((i) => (
-      <i key={i} class={i < value.length ? "on" : ""} />
-    ))}
-    <input
-      ref={input}
-      type="password"
-      inputMode="numeric"
-      autocomplete="one-time-code"
-      maxLength={6}
-      value={value}
-      aria-label="Six digits"
-      onInput={(e) => {
-        type(e.currentTarget.value.replace(/\D/g, "").slice(0, 6));
-      }}
-    />
-  </label>
-);
-
-const AddDevice = ({ close }: { close: () => void }): JSX.Element => (
-  <>
-    <h3>Add a device</h3>
-    <div class="goes">
-      <p>
-        {ICON.link}
-        <span>
-          Open {location.host} on it<small>In its browser</small>
-        </span>
-      </p>
-      <p>
-        {ICON.key}
-        <span>
-          Choose Sign in with a passkey
-          <small>
-            Then the passkey of another device, and scan the code it shows with this one
-          </small>
-        </span>
-      </p>
-      <p>
-        {ICON.command}
-        <span>
-          Or run devbox passkey on your server
-          <small>Its link makes a new passkey, once, within 10 minutes</small>
-        </span>
-      </p>
-    </div>
-    <div class="shf">
-      <button type="button" class="btn p" onClick={close}>
-        Done
-      </button>
-    </div>
-  </>
-);
 
 function Box({ version }: { version: string }): JSX.Element {
   const { backend } = useUi();
@@ -975,7 +904,7 @@ function Box({ version }: { version: string }): JSX.Element {
   const load = usePart((s) => s.load);
   useEffect(() => backend.need("load"), []);
   return (
-    <Card title="devbox">
+    <Card>
       <Row
         title="Size"
         about={

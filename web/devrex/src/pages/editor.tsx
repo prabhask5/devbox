@@ -4,6 +4,7 @@ import { Power } from "../App.tsx";
 import { UiContext } from "../context.ts";
 import type { Ui } from "../context.ts";
 import type { Devbox } from "../net/devbox.ts";
+import { Slips, say as slip } from "../ui/slip.tsx";
 import { Stage } from "./stages.tsx";
 
 const KEY = "devrex-editor";
@@ -26,10 +27,16 @@ export function Editor({ backend }: { backend: Devbox }): JSX.Element {
     () => ({
       store: backend.store,
       backend,
-      phone: matchMedia("(max-width: 760px)").matches,
+      phone: matchMedia("(max-width: 899px)").matches,
       now: Date.now,
       go: () => undefined,
-      toast: say,
+      toast: (text) => {
+        slip({ text, ms: 4000 });
+      },
+      refused: () => {
+        slip({ text: "That was not done.", about: "Nothing was changed.", mood: "bad", ms: 6000 });
+      },
+      ask: () => undefined,
       begin: () => undefined,
       sheet: () => undefined,
       find: () => undefined,
@@ -88,6 +95,7 @@ export function Editor({ backend }: { backend: Devbox }): JSX.Element {
             </div>
           </Stage>
         )}
+        <Slips />
       </div>
     </UiContext.Provider>
   );

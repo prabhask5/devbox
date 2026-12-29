@@ -1,11 +1,11 @@
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
-import { Mech } from "../mech/Mech.tsx";
 import { after } from "../motion.ts";
 import { useLive } from "../store.ts";
 import { span } from "../text.ts";
 import type { Chat as ChatData, Artifact, ArtifactInfo, Session as SessionData } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
 import { Card } from "./artifacts.tsx";
@@ -31,10 +31,11 @@ export function Session({ id }: { id: string }): JSX.Element {
           title={phone ? "Session" : ""}
           {...(phone ? { back: { to: "/sessions", label: "Sessions" } } : {})}
         />
-        <div class="emp it">
-          <Mech clip="watch" />
-          <h2>That session is closed</h2>
-          <p>Look for it in History: for 7 days it can be picked up where it stopped.</p>
+        <Empty
+          scene="drawer"
+          title="That session is closed"
+          about="Look for it in History: for 7 days it can be picked up where it stopped."
+        >
           <button
             type="button"
             class="btn"
@@ -44,7 +45,7 @@ export function Session({ id }: { id: string }): JSX.Element {
           >
             Open History
           </button>
-        </div>
+        </Empty>
       </Page>
     );
   }

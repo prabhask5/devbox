@@ -7,6 +7,7 @@ import { Mech } from "../mech/Mech.tsx";
 import { useFlip, usePresence } from "../motion.ts";
 import { few, gib, plural, span, wholeGib } from "../text.ts";
 import type { Load, Session } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
 import { Gauge } from "../ui/gauge.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import {
@@ -79,15 +80,11 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
           title={phone ? "Home" : "Nothing needs you"}
           {...(phone ? {} : { right: <NewButton /> })}
         />
-        <div class="emp it">
-          <Mech clip="watch" />
-          <h2>{phone ? "Nothing needs you" : "All systems holding"}</h2>
-          <p>
-            {agents === 0
-              ? "No agent is running."
-              : `${few(agents).replace(/^./, (c) => c.toUpperCase())} ${plural(agents, "agent is", "agents are")} working.`}{" "}
-            DevRex will ping you the moment one gets stuck.
-          </p>
+        <Empty
+          scene={agents === 0 ? "bays" : "lamps"}
+          title={phone ? "Nothing needs you" : "All systems holding"}
+          about={`${agents === 0 ? "No agent is running." : `${few(agents).replace(/^./, (c) => c.toUpperCase())} ${plural(agents, "agent is", "agents are")} working.`} DevRex will ping you the moment one gets stuck.`}
+        >
           <button
             type="button"
             class="btn"
@@ -97,7 +94,7 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
           >
             See what's running
           </button>
-        </div>
+        </Empty>
       </>
     );
   }

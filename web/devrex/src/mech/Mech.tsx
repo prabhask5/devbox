@@ -1,7 +1,7 @@
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { frames, reduced } from "../motion.ts";
-import { CLIPS } from "./clips.ts";
+import { CLIPS, alive } from "./clips.ts";
 import type { ClipName, Pose } from "./clips.ts";
 import { Rig } from "./draw.ts";
 import art from "./rig.svg?raw";
@@ -32,7 +32,7 @@ const follow = (at: number, to: number, most: number): number =>
 
 /**
  * DevRex. `clip` is what it does; a clip that ends goes on to the one after it. With `progress`
- * (0 to 1) it powers up as far as the real wake is, and nothing plays by itself. `again` begins the
+ * (0 to 1) it is as far in the clip as what it stands for, and stays alive while that waits. `again` begins the
  * same clip once more when it changes.
  */
 export function Mech({
@@ -50,6 +50,7 @@ export function Mech({
 }): JSX.Element {
   const host = useRef<HTMLDivElement>(null);
   const now = useRef<{ clip: ClipName; t: number; hold?: number; to?: number }>({ clip, t: 0 });
+  const age = useRef(0);
   const gaze = useRef({ x: 0, y: 0, to: { x: 0, y: 0 } });
   const rig = useRef<Rig>(undefined);
 
@@ -76,7 +77,7 @@ export function Mech({
       return;
     }
     // The wake says how far it is now and then; the machine goes there without a jump.
-    now.current.to = progress * CLIPS.boot.d;
+    now.current.to = progress * CLIPS[clip].d;
     now.current.hold ??= now.current.to;
   }, [progress, clip]);
 
@@ -87,7 +88,8 @@ export function Mech({
       const c = CLIPS[s.clip];
       const t = s.hold ?? (reduced() ? c.still : s.t);
       const g = gaze.current;
-      const own = c.f(t);
+      const first = c.f(t);
+      const own = s.hold === undefined || reduced() ? first : alive(first, age.current, t / c.d);
       const pose: Pose =
         g.x === 0 && g.y === 0
           ? own
@@ -103,6 +105,7 @@ export function Mech({
     return frames((ms) => {
       const s = now.current;
       const d = Math.min(0.1, ms / 1000);
+      age.current += d;
       const g = gaze.current;
       const speed = reduced() ? 9 : d * 14;
       g.x = follow(g.x, g.to.x, speed);

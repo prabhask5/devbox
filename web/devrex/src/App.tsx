@@ -15,7 +15,11 @@ import { Session } from "./pages/session.tsx";
 import { ScheduleSheet } from "./pages/sheets.tsx";
 import { Sessions } from "./pages/sessions.tsx";
 import { Settings } from "./pages/settings.tsx";
+import { Locked } from "./pages/door.tsx";
+import { Broken, NoPage, OnItsWay } from "./pages/lost.tsx";
+import { useLocked } from "./lock.ts";
 import { GoingDown, Mismatch, PowerUp, Stage, Standby } from "./pages/stages.tsx";
+import { useStore } from "./store.ts";
 import type { Store } from "./store.ts";
 import { NewSession } from "./ui/begin.tsx";
 import { Eyes } from "./ui/eyes.tsx";
@@ -57,7 +61,8 @@ function page(at: string): JSX.Element {
   if (at === "/devbox") return <Devbox />;
   if (at.startsWith("/artifacts/")) return <Reader id={at.slice(11)} />;
   if (at === "/artifacts") return <Artifacts />;
-  return <Dashboard />;
+  if (at === "/") return <Dashboard />;
+  return <NoPage />;
 }
 
 type How = NonNullable<Parameters<Ui["go"]>[1]>;
@@ -255,6 +260,15 @@ export function App({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         find((v) => !v);
+        return;
+      }
+      const at = e.target;
+      const types =
+        at instanceof HTMLElement &&
+        (at.isContentEditable || at.matches("input, textarea, select, .xterm *"));
+      if (e.key === "/" && !types && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        find(true);
       }
     };
     addEventListener("popstate", move);
@@ -265,6 +279,16 @@ export function App({
     };
   }, [base]);
 
+  const gate = useStore(store, (s) => s.gate !== undefined);
+  const [locked, unlocks] = useLocked();
+  if (locked && !gate)
+    return (
+      <UiContext.Provider value={ui}>
+        <div class={`app ${phone ? "ph" : ""}`} data-night="1">
+          <Locked open={unlocks} />
+        </div>
+      </UiContext.Provider>
+    );
   return (
     <UiContext.Provider value={ui}>
       <Frame phone={phone} night={night} look={look} path={path} shown={shown} />
@@ -297,7 +321,7 @@ export function App({
 }
 
 /** The question before something that cannot be undone. DevRex looks over the edge. */
-function Ask({ title, about, verb, do: act, close }: Asks & { close: () => void }): JSX.Element {
+function Ask({ title, about, verb, mild, do: act, close }: Asks & { close: () => void }): JSX.Element {
   const { refused } = useUi();
   const [busy, set] = useState(false);
   return (
@@ -313,7 +337,7 @@ function Ask({ title, about, verb, do: act, close }: Asks & { close: () => void 
         </button>
         <button
           type="button"
-          class="btn dg"
+          class={`btn ${mild === true ? "p" : "dg"}`}
           disabled={busy}
           onClick={() => {
             set(true);
@@ -384,7 +408,7 @@ function Frame({
   const id = path.startsWith("/sessions/") ? path.split("/")[2] : undefined;
   const artifacts = usePart((s) => s.sessions?.find((x) => x.id === id)?.artifacts.length) ?? 0;
   const rail = !phone && artifacts > 0 && path.split("/").length === 3;
-  const off = line === "offline";
+  const off = line === "offline" || line === "trying";
   const is = nightOf(look ?? chosen, night);
   useEffect(() => {
     document.documentElement.dataset.night = is;
@@ -398,7 +422,7 @@ function Frame({
         "app",
         phone ? "ph" : "",
         phone && detail(path) ? "detail" : "",
-        off ? "fadec off" : "",
+        off ? "off" : "",
         asleep ? "zz" : "",
         warned ? "warned" : "",
         rail ? "rail" : "",
@@ -410,7 +434,7 @@ function Frame({
         <div class="views">
           {shown.map((p) => (
             <div class={`view ${p.as}`} key={p.id} inert={p.as === "leave" || p.as.endsWith("out")}>
-              {page(p.path)}
+              <Broken at={p.path}>{page(p.path)}</Broken>
             </div>
           ))}
         </div>
@@ -428,6 +452,7 @@ export function Power({ editor }: { editor?: () => void }): JSX.Element | null {
   const power = usePart((s) => s.power);
   const gate = usePart((s) => s.gate);
   const { backend, phone } = useUi();
+  const known = usePart((s) => s.seen > 0 || s.power.state !== "unknown");
   const [stay, keep] = useState(false);
   const was = useRef(power.state);
   const wake = (): void => {
@@ -446,14 +471,19 @@ export function Power({ editor }: { editor?: () => void }): JSX.Element | null {
   const last = useRef(power.wake);
   if (power.wake !== undefined) last.current = power.wake;
   if (gate !== undefined) return <Gate at={gate} />;
+  if (!known) return <OnItsWay />;
   if (power.mismatch !== undefined) return <Mismatch {...power.mismatch} />;
   if (power.state === "waking" && power.wake !== undefined)
-    return <PowerUp wake={power.wake} retry={wake} editor={editor !== undefined} />;
+    return (
+      <div class="opens still9" key="up">
+        <PowerUp wake={power.wake} retry={wake} editor={editor !== undefined} />
+      </div>
+    );
   if (power.state === "stopping" && power.down !== undefined)
     return <GoingDown down={power.down} wake={wake} />;
   if (stay && last.current !== undefined)
     return (
-      <div class="opens">
+      <div class="opens" key="up">
         <PowerUp wake={{ ...last.current, phase: 5, part: 0 }} retry={wake} />
       </div>
     );

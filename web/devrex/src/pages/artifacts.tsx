@@ -1,12 +1,12 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
-import { Mech } from "../mech/Mech.tsx";
 import { useFlip, usePresence } from "../motion.ts";
 import type { Presence } from "../motion.ts";
 import { useLive } from "../store.ts";
 import { ago, plural, when } from "../text.ts";
 import type { Artifact, ArtifactInfo, ArtifactList } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, Section, ShapeCard, ShapeHead, ShapeRows } from "../ui/kit.tsx";
 import { Send, Shown, Turned, Versions, byline, useTools } from "./artifact.tsx";
@@ -34,10 +34,7 @@ const Asleep = (): JSX.Element => {
   return (
     <Page ready shape={null}>
       <Head title="Artifacts" right={<AsleepPill short />} />
-      <div class="emp it">
-        <Mech clip="off" />
-        <h2>devbox is asleep</h2>
-        <p>Your artifacts live on it.</p>
+      <Empty scene="moon" title="devbox is asleep" about="Your artifacts live on it.">
         <button
           type="button"
           class="btn p"
@@ -47,7 +44,7 @@ const Asleep = (): JSX.Element => {
         >
           {ICON.power}Power up
         </button>
-      </div>
+      </Empty>
     </Page>
   );
 };
@@ -121,12 +118,13 @@ function None(): JSX.Element {
   return (
     <>
       <Head title="Artifacts" right={<NewDoc small={phone} />} />
-      <div class="emp it">
-        <Mech clip="watch" />
-        <h2>No artifacts yet</h2>
-        <p>Ask any agent for a plan, or start one yourself. Everything written lands here.</p>
+      <Empty
+        scene="press"
+        title="Nothing printed yet"
+        about="Ask any agent for a plan, or start one yourself. Everything written lands here."
+      >
         <NewDoc />
-      </div>
+      </Empty>
     </>
   );
 }
@@ -274,9 +272,11 @@ function List({ artifacts }: { artifacts: ArtifactList }): JSX.Element {
       )}
       {rest.length === 0 ? (
         pinned.length > 0 ? null : (
-          <div class="emp">
-            <p>{q === "" ? "No artifact is of that repository." : "No artifact matches. Try fewer words."}</p>
-          </div>
+          <Empty
+            scene={q === "" ? "press" : "search"}
+            title={q === "" ? "None of that repository" : "Nothing matches"}
+            about={q === "" ? "Its agents have written no artifact yet." : "Try fewer words."}
+          />
         )
       ) : (
         <>
@@ -442,14 +442,15 @@ export function Reader({ id }: { id: string }): JSX.Element {
     return (
       <Page ready shape={null}>
         <Head title="" back={back} />
-        <div class="emp it">
-          <Mech clip="watch" />
-          <h2>{name === undefined ? "That artifact is not here" : `No artifact is called ${name}`}</h2>
-          <p>
-            {name === undefined
+        <Empty
+          scene={name === undefined ? "drawer" : "press"}
+          title={name === undefined ? "That artifact is not here" : `No artifact is called ${name}`}
+          about={
+            name === undefined
               ? "It was deleted. Look in Recently deleted, where it stays for 30 days."
-              : "A link names it, but nobody has written it yet."}
-          </p>
+              : "A link names it, but nobody has written it yet."
+          }
+        >
           <button
             type="button"
             class="btn p"
@@ -467,7 +468,7 @@ export function Reader({ id }: { id: string }): JSX.Element {
           >
             {name === undefined ? "See all artifacts" : "Start it"}
           </button>
-        </div>
+        </Empty>
       </Page>
     );
   }

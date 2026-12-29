@@ -2,11 +2,11 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useUi } from "../context.ts";
 import { AGENT } from "../text.ts";
-import type { Chat, Found, Model, Session } from "../types.ts";
+import type { Chat, Found, Session } from "../types.ts";
 import { ICON } from "../ui/icons.tsx";
-import { Choice } from "../ui/kit.tsx";
+import { Mood } from "../ui/mood.tsx";
 
-type Menu = "plus" | "at" | "slash" | "model";
+type Menu = "plus" | "at" | "slash";
 interface Row {
   key: string;
   icon: JSX.Element;
@@ -285,18 +285,7 @@ export function Composer({
         add(e.dataTransfer?.files ?? []);
       }}
     >
-      {menu === "model" ? (
-        <Models
-          models={chat.models}
-          model={chat.model}
-          effort={chat.effort}
-          set={(model, effort) => {
-            backend.act({ do: "model", session: s.id, model, effort }).catch(() => {
-              refused();
-            });
-          }}
-        />
-      ) : rows.length > 0 ? (
+      {rows.length > 0 ? (
         <div class={`cmenu ${menu === "plus" ? "nar" : ""}`} role="listbox" aria-label="Add">
           {rows.map((r, i) => (
             <button
@@ -391,17 +380,16 @@ export function Composer({
         >
           {ICON.plus}
         </button>
-        <button
-          type="button"
-          class="chip"
-          onClick={() => {
-            open(menu === "model" ? undefined : "model");
+        <Mood
+          models={chat.models}
+          value={{ model: chat.model, effort: chat.effort }}
+          off={dead}
+          set={({ model, effort }) => {
+            backend.act({ do: "model", session: s.id, model, effort }).catch(() => {
+              refused();
+            });
           }}
-        >
-          {ICON.model}
-          {chat.model}
-          {chat.effort === "" ? "" : `, ${chat.effort.toLowerCase()}`}
-        </button>
+        />
         <button
           type="button"
           class={`chip ${plan ? "on" : ""}`}
@@ -423,52 +411,5 @@ export function Composer({
         )}
       </div>
     </form>
-  );
-}
-
-/** The model and how hard it thinks, over the message box and in the new-session sheet. */
-export function Models({
-  models,
-  model,
-  effort,
-  set,
-}: {
-  models: Model[];
-  model: string;
-  effort: string;
-  set: (model: string, effort: string) => void;
-}): JSX.Element {
-  const efforts = models.find((m) => m.name === model)?.efforts ?? [];
-  return (
-    <div class="cmenu nar">
-      <h5>Model</h5>
-      {models.map((m) => (
-        <button
-          type="button"
-          key={m.name}
-          class={m.name === model ? "sel" : ""}
-          aria-pressed={m.name === model}
-          onClick={() => {
-            set(m.name, m.efforts.includes(effort) ? effort : (m.efforts.at(-1) ?? ""));
-          }}
-        >
-          {m.name === model ? <i class="acc">{ICON.tick}</i> : <i />}
-          <b>{m.name}</b>
-          <span>{m.about}</span>
-        </button>
-      ))}
-      {efforts.length === 0 ? null : (
-        <>
-          <h5>Effort</h5>
-          <Choice
-            options={efforts}
-            value={effort}
-            pick={(e) => {
-              set(model, e);
-            }}
-          />
-        </>
-      )}
-    </div>
   );
 }

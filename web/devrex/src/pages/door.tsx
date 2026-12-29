@@ -133,7 +133,7 @@ export function Locked({ open }: { open: () => void }): JSX.Element {
       passkey={
         kept?.passkey === true && canPasskey()
           ? (): void => {
-              send(() => backend.act({ do: "passkey-here" }).then(opens));
+              send(() => backend.act({ do: "sign-in", how: "passkey" }).then(opens));
             }
           : undefined
       }

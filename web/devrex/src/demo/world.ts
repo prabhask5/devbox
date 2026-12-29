@@ -1,8 +1,10 @@
-import type { Act, Backend, Part, Problem, TerminalLine, TerminalSink } from "../backend.ts";
+import type { Act, Backend, Done, Part, Problem, TerminalLine, TerminalSink } from "../backend.ts";
+import { Refused } from "../net/http.ts";
 import { EMPTY, Store } from "../store.ts";
 import type { State } from "../store.ts";
 import type {
   Block,
+  Bot,
   Chat,
   Comment,
   Artifact,
@@ -15,8 +17,9 @@ import type {
   Session,
   Settings,
   Shot,
+  SigningIn,
 } from "../types.ts";
-import { CHANGES, MODELS, fresh, list, planChat, reviewer, saved } from "./chats.ts";
+import { CHANGES, CODEX, MODELS, OPENCODE, fresh, list, planChat, reviewer, saved } from "./chats.ts";
 import { artifacts, info, markdown, version } from "./artifacts.ts";
 import { shots } from "./shots.ts";
 
@@ -308,11 +311,13 @@ const settings = (): Settings => ({
       kind: "cx",
       signedIn: true,
       plan: "ChatGPT Pro",
-      models: [{ name: "GPT-5.5", about: "for hard work", efforts: ["Low", "Medium", "High"] }],
+      models: CODEX,
     },
     { kind: "oc", signedIn: false, models: [] },
   ],
-  start: { agent: "last", model: "Opus", effort: "High" },
+  start: { agent: "last" },
+  models: { cc: "", cx: "", oc: "" },
+  efforts: { cc: "", cx: "High", oc: "" },
   connections: [
     { id: "github", name: "GitHub", state: "in", builtIn: "Built in, with your token" },
     { id: "linear", name: "Linear", state: "in" },
@@ -321,10 +326,18 @@ const settings = (): Settings => ({
   mac: { name: "MacBook Pro", connected: true, about: "macOS 26, Xcode 26.6", agents: true },
   computers: [{ id: "k1", name: "MacBook Pro", seen: START - 4 * M - 5 * S }],
   devices: [
-    { id: "d1", name: "MacBook Pro", how: "Passkey", here: true, seen: START },
-    { id: "d2", name: "iPhone", how: "Passkey, web app", here: false, seen: START - H },
+    { id: "d1", name: "Safari on iPhone", how: "Passcode", kind: "phone", here: true, seen: START },
+    { id: "d2", name: "Chrome on MacBook", how: "Passkey", kind: "computer", here: false, seen: START - 4 * M - 5 * S },
+    { id: "d3", name: "Safari on iPad", how: "Passcode", kind: "tablet", here: false, seen: START - 26 * H },
   ],
-  pin: true,
+  passkeys: [
+    { id: "p1", name: "MacBook", made: new Date(2026, 11, 3, 9).getTime(), seen: START - 26 * H },
+  ],
+  tokens: [
+    { id: "t1", name: "Morning script", start: "dr_x2Af", made: START - 40 * H, seen: START - 16 * H },
+  ],
+  passcode: true,
+  digits: 6,
   repos: [
     { name: "devbox", state: "2 new commits, 3 min ago" },
     { name: "feed", state: "Current, 3 min ago" },
@@ -350,8 +363,58 @@ const settings = (): Settings => ({
   artifactsRepo: { name: "you/devbox-artifacts", waiting: 0 },
   keys: ["esc", "tab", "ctrl", "↑", "↓", "|", "~", "/"],
   look: "system",
-  version: "2.0.0",
+  version: "2.9.0",
 });
+
+const PLAN: Record<Bot, string> = { cc: "Max plan", cx: "ChatGPT Pro", oc: "OpenRouter" };
+const SIGNING: Record<Bot, SigningIn[]> = {
+  cc: [
+    { step: "starts" },
+    {
+      step: "choose",
+      label: "How do you pay for Claude?",
+      options: [
+        { value: "sub", label: "A subscription", note: "Pro, Max, Team or Enterprise" },
+        { value: "api", label: "The Console", note: "By what is used" },
+      ],
+    },
+    { step: "page", url: "https://claude.ai/", takes: true },
+    { step: "done" },
+  ],
+  cx: [
+    { step: "starts" },
+    {
+      step: "choose",
+      label: "How do you use Codex?",
+      options: [
+        { value: "account", label: "A ChatGPT account", note: "Plus, Pro, Business or Enterprise" },
+        { value: "key", label: "An API key", note: "By what is used" },
+      ],
+    },
+    { step: "page", url: "https://chatgpt.com/", code: "FAKE-7KQ2" },
+    { step: "done" },
+  ],
+  oc: [
+    { step: "starts" },
+    {
+      step: "choose",
+      label: "Whose models?",
+      options: [
+        { value: "openrouter", label: "OpenRouter" },
+        { value: "zen", label: "opencode Zen", note: "Tested with opencode" },
+        { value: "anthropic", label: "Anthropic" },
+        { value: "openai", label: "OpenAI" },
+        { value: "google", label: "Google" },
+        { value: "groq", label: "Groq" },
+        { value: "mistral", label: "Mistral" },
+        { value: "deepseek", label: "DeepSeek" },
+        { value: "xai", label: "xAI" },
+      ],
+    },
+    { step: "type", label: "Your OpenRouter key", placeholder: "sk-or-…", secret: true },
+    { step: "done" },
+  ],
+};
 
 const schedules = (): Schedule[] => [
   {
@@ -482,6 +545,10 @@ export class World implements Backend {
   readonly store = new Store();
   /** What the next acts are refused with, to show a refusal. */
   refuse: string | undefined;
+  /** What opens it: in the demo it is 246810 until another is chosen. */
+  passcode = "246810";
+  /** The sign-in to an agent that is under way, and what its next answer leads to. */
+  private signing: { kind: Bot; at: number } | undefined;
   /** How fast the demo plays: what takes time here takes it at that speed too. */
   rate = 1;
   /** Called with each act, so that a moment can play what comes of it. */
@@ -507,6 +574,8 @@ export class World implements Backend {
     this.artifacts = artifacts(START);
     this.shots = shots();
     this.closing = { commits: 2, files: 3 };
+    this.passcode = "246810";
+    this.signing = undefined;
     this.store.reset({ ...awake(), artifacts: this.artifactList(), ...change });
     this.tell("");
   }
@@ -525,6 +594,31 @@ export class World implements Backend {
   set(change: Partial<State>): void {
     const { power } = change;
     this.store.set(power === undefined ? change : { ...change, power: { after: 5 * M, ...power } });
+  }
+
+  settings(change: Partial<Settings>): void {
+    const had = this.store.state.settings;
+    if (had !== undefined) this.set({ settings: { ...had, ...change } });
+  }
+
+  /** The next step of the sign-in under way: a choice, a page with a code, done. */
+  private signs(at: number): void {
+    if (this.signing === undefined) return;
+    const { kind } = this.signing;
+    this.signing = { kind, at };
+    this.tell(`agents/${kind}/in`);
+    if (at === 2)
+      setTimeout(() => {
+        if (this.signing?.at === 2 && kind === "cx") this.signs(3);
+      }, 3600 / this.rate);
+    if (at === 3)
+      this.settings({
+        agents: (this.store.state.settings?.agents ?? []).map((a) =>
+          a.kind === kind
+            ? { ...a, signedIn: true, plan: PLAN[kind], models: { cc: MODELS, cx: CODEX, oc: OPENCODE }[kind] }
+            : a,
+        ),
+      });
   }
 
   session(id: string, change: Partial<Session> | "gone"): void {
@@ -698,6 +792,8 @@ export class World implements Backend {
           (f) => w === "" || f.name.toLowerCase().includes(w) || (w === "list" && f.kind === "artifact"),
         );
       }
+      case "agents":
+        return this.signing === undefined ? undefined : SIGNING[this.signing.kind][this.signing.at];
       case "history":
         return history()
           .filter((h) =>
@@ -714,6 +810,9 @@ export class World implements Backend {
   need(): () => void {
     return () => undefined;
   }
+  again(): void {
+    this.set({ line: "live", seen: now() });
+  }
   look(): void {
     // No notification of the demo's comes from outside it.
   }
@@ -722,13 +821,13 @@ export class World implements Backend {
     return Promise.resolve(file.name);
   }
 
-  act(a: Act): Promise<{ id?: string }> {
+  act(a: Act): Promise<Done> {
     this.onAct?.(a);
     if (this.refuse !== undefined) {
       const why = this.refuse;
       return new Promise((_done, no) => {
         setTimeout(() => {
-          no(new Error(why));
+          no(new Refused("refused", why));
         }, 500 / this.rate);
       });
     }
@@ -910,14 +1009,81 @@ export class World implements Backend {
         void this.wake();
         break;
       case "sign-in":
-      case "passkey-make":
+      case "passcode-check":
         return new Promise((done, no) => {
-          soon(a.do === "sign-in" && a.how === "pin" ? 200 : 1100, () => {
-            if (a.do === "sign-in" && a.how === "pin" && a.pin !== "123456")
-              no(new Error("That is not the PIN. In the demo it is 123456."));
-            else done({});
+          const passkey = a.do === "sign-in" && a.how === "passkey";
+          soon(passkey ? 1100 : 260, () => {
+            if (passkey || a.passcode === this.passcode) done({});
+            else no(new Refused("refused", "Not that one.", 401));
           });
         });
+      case "passcode":
+        return new Promise((done) => {
+          soon(260, () => {
+            this.passcode = a.passcode;
+            this.settings({ passcode: true, digits: a.passcode.length });
+            done({});
+          });
+        });
+      case "passkey-make":
+        return new Promise((done) => {
+          soon(1100, () => {
+            const had = this.store.state.settings?.passkeys ?? [];
+            this.settings({
+              passkeys: [...had, { id: `p${String(now())}`, name: "This iPhone", made: now(), seen: now() }],
+            });
+            done({});
+          });
+        });
+      case "passkey-drop":
+        this.settings({
+          passkeys: (this.store.state.settings?.passkeys ?? []).filter((p) => p.id !== a.id),
+        });
+        break;
+      case "device-out":
+        this.settings({
+          devices: (this.store.state.settings?.devices ?? []).filter((d) => d.id !== a.id),
+        });
+        break;
+      case "device-add":
+        return Promise.resolve({ url: "https://dev.example.com/link/FAKE8Kq2vTn6" });
+      case "token-make": {
+        const had = this.store.state.settings?.tokens ?? [];
+        this.settings({
+          tokens: [{ id: `t${String(now())}`, name: a.name, start: "dr_FAKE", made: now() }, ...had],
+        });
+        return Promise.resolve({ id: "dr_FAKEvTn6Yw3bLx9RdE5mHs7J", url: "https://dev.example.com" });
+      }
+      case "token-stop":
+        this.settings({
+          tokens: (this.store.state.settings?.tokens ?? []).filter((t) => t.id !== a.id),
+        });
+        break;
+      case "sign-out":
+      case "sign-out-all":
+        this.set({
+          gate: {
+            is: "out",
+            passcode: true,
+            digits: this.passcode.length,
+            passkey: (this.store.state.settings?.passkeys.length ?? 0) > 0,
+          },
+        });
+        break;
+      case "agent-in":
+        this.signing = { kind: a.kind, at: 0 };
+        soon(900, () => {
+          this.signs(1);
+        });
+        break;
+      case "agent-answer":
+        soon(900, () => {
+          this.signs((this.signing?.at ?? 0) + 1);
+        });
+        break;
+      case "agent-cancel":
+        this.signing = undefined;
+        break;
       case "in": {
         const { gate: _, ...rest } = this.store.state;
         this.store.reset(rest);
@@ -933,6 +1099,18 @@ export class World implements Backend {
           return Promise.resolve({
             id: "bash <(curl -fsS https://dev.example.com/api/v1/connect/FAKE4M2)",
           });
+        if (a.key === "connection.remove")
+          this.settings({
+            connections: (this.store.state.settings?.connections ?? []).filter((c) => c.id !== a.value),
+          });
+        if (a.key === "computer.remove")
+          this.settings({
+            computers: (this.store.state.settings?.computers ?? []).filter((c) => c.id !== a.value),
+          });
+        if (a.key === "mac.remove") {
+          const { mac: _, ...rest } = this.store.state.settings ?? settings();
+          this.set({ settings: rest });
+        }
         if (a.key === "sync")
           return new Promise((done) => {
             setTimeout(() => {
@@ -1075,15 +1253,13 @@ export class World implements Backend {
 
   /** A wake as the real one goes: five phases, and the repositories three at a time in the last. */
   async wake(speed = 1): Promise<void> {
-    const plan = [
-      { name: "devbox", commits: 2, a: 0.08, b: 0.4 },
-      { name: "devrex", commits: 4, a: 0.12, b: 0.64 },
-      { name: "dotfiles", commits: 0, a: 0.16, b: 0.32 },
-      { name: "feed", commits: 1, a: 0.32, b: 0.72 },
-      { name: "moi", commits: 3, a: 0.4, b: 0.93 },
-      { name: "stellar", commits: 0, a: 0.64, b: 0.86 },
-    ];
-    const took = [3200, 6000, 4100, 2800, 5500];
+    const names = this.store.state.settings?.repos.map((r) => r.name) ?? [];
+    // Three at a time, as the real one: each begins a little after the one before.
+    const plan = names.map((name, i) => {
+      const a = 0.03 + (i / names.length) * 0.78;
+      return { name, commits: [2, 0, 4, 1, 0, 0, 3][i % 7] ?? 0, a, b: a + 0.1 + (i % 3) * 0.05 };
+    });
+    const took = [1500, 2600, 1700, 1300, 4600].map((ms) => ms / speed);
     const start = now();
     const mine = (this.waking = {});
     const put = (phase: number, p: number): void => {
@@ -1096,7 +1272,8 @@ export class World implements Backend {
             phase,
             part: p,
             took: took.slice(0, phase),
-            usual: 22_000,
+            usual: took.reduce((a, t) => a + t, 0),
+            each: took,
             repos: plan.map((r) => {
               const v =
                 phase < 4 ? 0 : phase > 4 ? 1 : Math.min(1, Math.max(0, (p - r.a) / (r.b - r.a)));
@@ -1112,13 +1289,13 @@ export class World implements Backend {
       });
     };
     for (let phase = 0; phase < 5; phase++) {
-      const ms = (phase === 4 ? 2600 : 1040) / speed;
+      const ms = took[phase] ?? 1000;
       const t0 = performance.now();
       for (;;) {
         const p = Math.min(1, (performance.now() - t0) / ms);
         put(phase, p);
         if (p >= 1) break;
-        await new Promise((r) => setTimeout(r, 40));
+        await new Promise((r) => setTimeout(r, 350));
         if (this.waking !== mine) return;
       }
     }

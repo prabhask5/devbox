@@ -8,6 +8,10 @@ interface Question {
   ids: string[];
 }
 
+/** Whether this browser has passkeys at this address: they need one that is https, or this computer. */
+export const canPasskey = (): boolean =>
+  typeof PublicKeyCredential !== "undefined" && window.isSecureContext;
+
 const bytes = (text: string): Uint8Array<ArrayBuffer> =>
   Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
 const text = (b: ArrayBuffer): string =>

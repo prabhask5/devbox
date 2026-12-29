@@ -1,314 +1,190 @@
-import type { JSX } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { ComponentChildren, JSX } from "preact";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { encode } from "uqr";
 import { usePart, useUi } from "../context.ts";
+import type { ClipName } from "../mech/clips.ts";
 import { Mech } from "../mech/Mech.tsx";
+import { Scene } from "../mech/Scene.tsx";
 import { after, reduced } from "../motion.ts";
-import { span } from "../text.ts";
+import { canPasskey } from "../net/passkey.ts";
 import type { Gate as At } from "../types.ts";
-import { Pins } from "./settings.tsx";
+import { Dock } from "../ui/dock.tsx";
+import { Eyes } from "../ui/eyes.tsx";
+import { ICON } from "../ui/icons.tsx";
+import { useChoice } from "../ui/keypad.tsx";
+import { Copy } from "../ui/copy.tsx";
+import { say } from "../ui/slip.tsx";
+import { SignIn } from "./door.tsx";
 import { Stage } from "./stages.tsx";
 
-/** What stands before the app: no passkey yet, signed out, the first run, or a removed device. */
+/** What stands before the app: no passcode yet, signed out, the first run, or somebody who is in and
+ * has none yet. */
 export function Gate({ at }: { at: At }): JSX.Element {
   switch (at.is) {
     case "setup":
       return <Setup />;
     case "first":
-      return <First at={at} />;
+      return <First />;
+    case "choose":
+      return <First later />;
     case "removed":
-      return <Removed />;
     case "out":
-      return <SignIn at={at} />;
+      return <Out at={at} />;
   }
 }
 
+function Out({ at }: { at: Extract<At, { is: "out" | "removed" }> }): JSX.Element {
+  const link = usePart((s) => s.link);
+  useEffect(() => {
+    if (at.is === "removed")
+      say({ text: "You are signed out.", about: "Sign in to go on.", ms: 6000, mood: "sleep", key: "out" });
+  }, [at.is]);
+  useEffect(() => {
+    if (link !== undefined)
+      say({ text: "That link did not work.", about: link, closes: true, mood: "bad", key: "link" });
+  }, [link]);
+  return <SignIn digits={at.digits ?? 0} wait={at.wait ?? 0} passkey={at.passkey === true} />;
+}
+
 function Setup(): JSX.Element {
-  const { toast, refused } = useUi();
   const link = usePart((s) => s.link);
   return (
     <Stage
       look="standby"
       clip="off"
-      title="Set up your passkey"
+      title="Choose your passcode"
       about={
         link ??
-        "devbox opens with a passkey, and there isn't one yet. Run this on your server and open the link it prints."
+        "A passcode opens DevRex, and there is none yet. Run this on your server and open the link it prints."
       }
     >
-      <div class="cmdl">
-        devbox passkey
-        <button
-          type="button"
-          class="btn"
-          onClick={() => {
-            navigator.clipboard.writeText("devbox passkey").then(
-              () => {
-                toast("Copied");
-              },
-              () => {
-                toast("This browser does not let a page copy");
-              },
-            );
-          }}
-        >
-          Copy
-        </button>
-      </div>
+      <Copy text="devbox passcode" class="cmdl" />
     </Stage>
   );
 }
 
-const FACE =
-  "M8 20V12a4 4 0 0 1 4-4h8M40 8h8a4 4 0 0 1 4 4v8M52 40v8a4 4 0 0 1-4 4h-8M20 52h-8a4 4 0 0 1-4-4v-8M22 24v4M38 24v4M30 25v10h-3M23 42c4 3 10 3 14 0";
-
-/** That the system checks a passkey, and that it was the right one. */
-const Face = ({ is }: { is: "" | "on" | "ok" }): JSX.Element => (
-  <div class={`fid ${is === "" ? "" : "on"} ${is === "ok" ? "ok" : ""}`} aria-hidden="true">
-    <svg
-      viewBox="0 0 60 60"
-      fill="none"
-      stroke={is === "ok" ? "#8fe8cf" : "#f1f2fb"}
-      stroke-width={is === "ok" ? "4.5" : "3"}
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    >
-      <path d={is === "ok" ? "M15 31l10 10 20-22" : FACE} />
-    </svg>
-    <span class="ring" />
-  </div>
-);
-
-function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
-  const { backend, toast, refused, now } = useUi();
-  const power = usePart((s) => s.power);
-  const asleep = power.state === "asleep" || power.state === "stopped";
-  const [face, show] = useState<"" | "on" | "ok">("");
-  const [pad, pin] = useState(false);
-  const [digits, type] = useState("");
-  const [bad, say] = useState(usePart((s) => s.link) ?? "");
-  const input = useRef<HTMLInputElement>(null);
-  const over = (): void => {
-    show("ok");
-    after(900, () => {
-      // Straight on into the wake when that is what the page was opened for.
-      if (asleep) void backend.act({ do: "wake" });
-      void backend.act({ do: "in" });
-    });
-  };
-  const enter = (): void => {
-    show("on");
-    say("");
-    backend.act({ do: "sign-in", how: "passkey" }).then(
-      () => {
-        over();
-      },
-      (e: unknown) => {
-        show("");
-        say(e instanceof Error ? e.message : "The passkey was not taken");
-      },
-    );
-  };
-  useLayoutEffect(() => {
-    if (pad) input.current?.focus({ preventScroll: true });
-  }, [pad]);
-  useEffect(() => {
-    if (digits.length !== 6) return;
-    backend.act({ do: "sign-in", how: "pin", pin: digits }).then(
-      () => {
-        over();
-      },
-      (e: unknown) => {
-        type("");
-        say(e instanceof Error ? e.message : "That is not the PIN");
-      },
-    );
-  }, [digits]);
-  const locked = at.locked !== undefined && at.locked > now();
+/** The mascot on one side and what is asked for on the other; on a phone one above the other. */
+function Side({
+  done,
+  clip,
+  again = 0,
+  children,
+}: {
+  done: number;
+  clip: ClipName;
+  again?: number;
+  children: ComponentChildren;
+}): JSX.Element {
   return (
-    <Stage
-      look={asleep ? "standby" : ""}
-      clip={asleep ? "off" : "watch"}
-      title={pad ? "Your PIN" : asleep ? "devbox is powered down" : "DevRex"}
-      about={
-        bad !== ""
-          ? bad
-          : locked
-            ? "Five wrong tries. The PIN works again in 15 minutes; a passkey works now."
-            : pad
-              ? "Six digits."
-              : asleep
-                ? `It went to sleep ${span(now() - power.since).replace(/ min$/, " minutes")} ago, ${power.why ?? "with nothing running"}.`
-                : "Your devbox's sessions, terminals and artifacts."
-      }
-    >
-      {pad && !locked ? <Pins value={digits} type={type} input={input} /> : null}
-      <div class="pk">
-        <button
-          type="button"
-          class="btn p"
-          disabled={face !== "" || !at.passkey}
-          onClick={() => {
-            enter();
-          }}
-        >
-          Sign in with a passkey
-        </button>
-        {at.pin && !locked ? (
-          <button
-            type="button"
-            class="btn"
-            onClick={() => {
-              if (!pad) pin(true);
-              else {
-                pin(false);
-                type("");
-                say("");
-              }
-            }}
-          >
-            {pad ? "Back" : "Use a PIN"}
-          </button>
-        ) : null}
+    <section class="full door asks">
+      <div class="view9">
+        <div class="dock">
+          <Dock segments={3} done={done} />
+          <Mech clip={clip} again={again} />
+        </div>
       </div>
-      {at.passkey || at.pin ? null : (
-        <button
-          type="button"
-          class="lnk"
-          onClick={() => {
-            toast("Run devbox passkey on your server", {});
-          }}
-        >
-          No way in on this device?
-        </button>
-      )}
-      <Face is={face} />
-    </Stage>
+      <div class="ask9">{children}</div>
+    </section>
   );
 }
 
-/** Three steps, a third of the ring each: a passkey, a PIN, and the phone. */
-function First({ at }: { at: At & { is: "first" } }): JSX.Element {
-  const { backend, phone, toast, refused } = useUi();
-  const [step, go] = useState(at.step ?? 0);
-  const [digits, type] = useState(at.step === 1 ? "" : "");
-  const [face, show] = useState<"" | "on" | "ok">("");
-  const input = useRef<HTMLInputElement>(null);
+/** The first run, a third of the ring for each step: a passcode, a passkey, and the phone. Who was in
+ * before with a passkey alone is asked for a passcode once, and for nothing else. */
+function First({ later = false }: { later?: boolean }): JSX.Element {
+  const { backend, phone, refused } = useUi();
+  const [step, go] = useState<"code" | "key" | "phone">("code");
+  const [link, find] = useState<string>();
+  const [busy, set] = useState(false);
+  const end = (): void => {
+    void backend.act({ do: "in" });
+  };
+  const next = (): void => {
+    if (later) end();
+    else if (step === "code" && canPasskey()) go("key");
+    else go("phone");
+  };
+  const choice = useChoice({
+    was: false,
+    digits: 0,
+    check: () => Promise.resolve(),
+    keep: (passcode) => backend.act({ do: "passcode", passcode }).then(next),
+  });
   useEffect(() => {
-    if (at.step !== undefined) go(at.step);
-  }, [at.step]);
-  useLayoutEffect(() => {
-    if (step === 1) input.current?.focus({ preventScroll: true });
-  }, [step]);
-  // The phone comes in with a link of its own.
-  const [link, find] = useState(at.phone);
-  useEffect(() => {
-    if (step === 2 && !phone && link === undefined)
-      backend.act({ do: "set", key: "device.add", value: true }).then(
-        ({ id }) => {
-          find(id);
+    if (step === "phone" && !phone && link === undefined)
+      backend.act({ do: "device-add" }).then(
+        ({ url }) => {
+          find(url);
         },
-        (e: unknown) => {
+        () => {
           refused();
         },
       );
   }, [step]);
-  const done = useRise((step + 1) / 3, step / 3);
-  const end = (): void => {
-    void backend.act({ do: "in" });
-  };
-  const no = (e: unknown): void => {
-    show("");
-    refused();
-  };
-  const common = { segments: 3, done } as const;
-  if (step === 0)
+  const at = { code: 0, key: 1, phone: 2 }[step];
+  const typed = step === "code" ? (choice.typed / choice.of) * 0.5 + (choice.step === "again" ? 0.5 : 0) : 0;
+  const done = useRise((at + (step === "code" ? typed : 0.12)) / 3, at / 3);
+  if (step === "code")
     return (
-      <Stage
-        key="0"
-        {...common}
-        clip="watch"
-        title="Make a passkey"
-        about="Your devbox has one door. Touch ID or Face ID opens it, with no password."
-      >
-        <div class="pk fades8">
+      <Side done={done} clip={choice.step === "again" ? "confirm" : "watch"}>
+        <h2>{choice.title}</h2>
+        <p>{choice.about}</p>
+        {choice.pad}
+        {later ? (
           <button
             type="button"
-            class="btn p"
-            disabled={face !== ""}
+            class="lnk"
             onClick={() => {
-              show("on");
-              backend.act({ do: "passkey-make" }).then(() => {
-                show("ok");
-                after(700, () => {
-                  show("");
-                  go(at.pin === true ? 2 : 1);
-                });
-              }, no);
+              void backend.act({ do: "passcode-later" });
+              end();
             }}
           >
-            Create a passkey
+            Not now
           </button>
-        </div>
-        <Face is={face} />
-      </Stage>
+        ) : null}
+      </Side>
     );
-  if (step === 1)
+  if (step === "key")
     return (
-      <Stage
-        key="1"
-        {...common}
-        clip="confirm"
-        title="Set a PIN"
-        about="For a device with no passkey. Five wrong tries lock it for 15 minutes."
-      >
-        <div class="fades8">
-          <Pins value={at.typed ?? digits} type={type} input={input} />
-        </div>
-        <div class="pk fades8">
+      <section class="full offer9">
+        <Scene name="key" />
+        <h2>Add a passkey?</h2>
+        <p>
+          Then Face ID or Touch ID opens DevRex here. Your passcode goes on working, on every device.
+        </p>
+        <div class="pk">
           <button
             type="button"
             class="btn p"
+            disabled={busy}
             onClick={() => {
-              // Not every phone opens its keyboard before the dots are touched: this does it too.
-              if (digits.length !== 6) {
-                input.current?.focus();
-                return;
-              }
-              backend.act({ do: "set", key: "pin", value: digits }).then(() => {
-                go(2);
-              }, no);
+              set(true);
+              backend.act({ do: "passkey-make" }).then(next, () => {
+                set(false);
+                refused();
+              });
             }}
           >
-            Set the PIN
+            {busy ? <Eyes mood="work" /> : ICON.passkey}
+            Add a passkey
           </button>
-          <button
-            type="button"
-            class="btn"
-            onClick={() => {
-              go(2);
-            }}
-          >
-            Skip
+          <button type="button" class="btn" onClick={next}>
+            Not now
           </button>
+          <small>You can add one later, in Settings under Passcode.</small>
         </div>
-      </Stage>
+      </section>
     );
   if (phone)
     return (
-      <Stage
-        key="2p"
-        {...common}
-        clip="confirm"
-        title="Let it knock"
-        about="DevRex sends a notification when an agent needs you, and stays quiet otherwise."
-      >
-        <div class="pk fades8">
+      <Side done={done} clip="alert">
+        <h2>Let it knock</h2>
+        <p>DevRex sends a notification when an agent needs you, and stays quiet otherwise.</p>
+        <div class="pk">
           <button
             type="button"
             class="btn p"
             onClick={() => {
-              backend.act({ do: "pushes" }).then(end, (e: unknown) => {
+              backend.act({ do: "pushes" }).then(end, () => {
                 refused();
                 end();
               });
@@ -320,23 +196,19 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
             Not now
           </button>
         </div>
-      </Stage>
+      </Side>
     );
   return (
-    <Stage
-      key="2"
-      {...common}
-      clip="confirm"
-      title="Pair your iPhone"
-      about="Point its camera at this code."
-    >
+    <Side done={done} clip="confirm">
+      <h2>Pair your iPhone</h2>
+      <p>Point its camera at this code.</p>
       <Qr text={link} />
-      <div class="pk fades8">
+      <div class="pk">
         <button type="button" class="btn" onClick={end}>
           Later
         </button>
       </div>
-    </Stage>
+    </Side>
   );
 }
 
@@ -354,7 +226,7 @@ function useRise(to: number, from: number): number {
 }
 
 /** A link as a code for a camera. */
-function Qr({ text }: { text: string | undefined }): JSX.Element {
+export function Qr({ text }: { text: string | undefined }): JSX.Element {
   // Until there is a link, its room is there.
   const code = useMemo(() => encode(text ?? "devbox", { ecc: "M", border: 0 }), [text]);
   const d = useMemo(
@@ -367,7 +239,7 @@ function Qr({ text }: { text: string | undefined }): JSX.Element {
     [code],
   );
   return (
-    <div class="qr fades8">
+    <div class="qr">
       <svg
         viewBox={`0 0 ${String(code.size)} ${String(code.size)}`}
         role="img"
@@ -377,28 +249,5 @@ function Qr({ text }: { text: string | undefined }): JSX.Element {
         {text === undefined ? null : <path d={d} fill="#14182e" />}
       </svg>
     </div>
-  );
-}
-
-function Removed(): JSX.Element {
-  const { phone } = useUi();
-  return (
-    <section class="full fades8">
-      <div class="big">
-        <Mech clip="watch" />
-        <h2>This {phone ? "iPhone" : "device"} was removed</h2>
-        <p>Sign in again to use DevRex on it.</p>
-        <button
-          type="button"
-          class="btn p"
-          style={{ marginTop: "20px" }}
-          onClick={() => {
-            location.reload();
-          }}
-        >
-          Sign in
-        </button>
-      </div>
-    </section>
   );
 }

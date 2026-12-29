@@ -4,9 +4,45 @@ import { strip } from "./shots.ts";
 // What the demo's agents say and do.
 
 export const MODELS: Model[] = [
-  { name: "Opus", about: "for hard work", efforts: ["Low", "Medium", "High", "Max"] },
-  { name: "Sonnet", about: "quicker", efforts: ["Low", "Medium", "High"] },
-  { name: "Haiku", about: "quickest", efforts: [] },
+  {
+    id: "claude-opus-5-6",
+    name: "Opus 5.6",
+    about: "Most capable, for hard work",
+    efforts: ["Low", "Medium", "High", "Max"],
+    effort: "High",
+    default: true,
+  },
+  {
+    id: "claude-sonnet-5-6",
+    name: "Sonnet 5.6",
+    about: "Quicker, for everyday work",
+    efforts: ["Low", "Medium", "High"],
+    effort: "Medium",
+  },
+  { id: "claude-haiku-5-5", name: "Haiku 5.5", about: "Quickest", efforts: [] },
+];
+export const CODEX: Model[] = [
+  {
+    id: "gpt-5.5-codex",
+    name: "GPT-5.5 Codex",
+    about: "Made for code",
+    efforts: ["Low", "Medium", "High", "Xhigh"],
+    effort: "Medium",
+    default: true,
+  },
+  {
+    id: "gpt-5.5",
+    name: "GPT-5.5",
+    about: "For everything else",
+    efforts: ["Minimal", "Low", "Medium", "High"],
+    effort: "Medium",
+  },
+  { id: "gpt-5.5-mini", name: "GPT-5.5 mini", about: "Quicker", efforts: ["Medium", "High"], effort: "Medium" },
+];
+export const OPENCODE: Model[] = [
+  { id: "openrouter/kimi-k3", name: "Kimi K3", about: "OpenRouter", efforts: [], default: true },
+  { id: "openrouter/qwen-4-coder", name: "Qwen 4 Coder", about: "OpenRouter", efforts: [] },
+  { id: "openrouter/glm-5", name: "GLM 5", about: "OpenRouter", efforts: ["Low", "High"], effort: "Low" },
 ];
 const COMMANDS = [
   { name: "review", about: "Read the changes with fresh eyes" },
@@ -16,7 +52,7 @@ const COMMANDS = [
   { name: "clear", about: "Start again in this session" },
 ];
 const BASE = {
-  model: "Opus",
+  model: "Opus 5.6",
   effort: "High",
   models: MODELS,
   commands: COMMANDS,
