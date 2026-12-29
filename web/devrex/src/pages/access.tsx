@@ -330,6 +330,7 @@ function AddDevice({ close }: { close: () => void }): JSX.Element {
   }, []);
   return (
     <div class="pad9">
+      <Scene name="devices" class="low9" />
       <h3>Add a device</h3>
       <p class="sub2">
         Point its camera at this code, or open the link on it. It works once, for ten minutes.

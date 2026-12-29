@@ -502,7 +502,7 @@ func copied(m map[string]any) map[string]any {
 
 func nameOfPath(path string) string {
 	var b strings.Builder
-	for word := range strings.FieldsFuncSeq(path, func(r rune) bool { return !(r >= 'a' && r <= 'z') }) {
+	for word := range strings.FieldsFuncSeq(path, func(r rune) bool { return r < 'a' || r > 'z' }) {
 		b.WriteString(strings.ToUpper(word[:1]) + word[1:])
 	}
 	return b.String()

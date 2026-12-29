@@ -1779,7 +1779,11 @@ html[data-keys] .ph .slips {
   text-align: center;
 }
 .sheet .pad9 h3 {
-  margin-bottom: 4px;
+  margin-bottom: 8px;
+}
+.pad9 .low9 {
+  width: 200px;
+  margin: -10px 0 2px;
 }
 .pad9 .keypad {
   margin-top: 6px;

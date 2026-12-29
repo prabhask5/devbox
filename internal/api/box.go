@@ -172,24 +172,6 @@ func (b *box) nudge(awake bool) {
 	}
 }
 
-// connected waits for the line of devrexd's events, when devbox is awake, for as long as a page
-// is willing to wait for "ready".
-func (b *box) connected(ctx context.Context) {
-	b.mu.Lock()
-	up := b.up
-	b.mu.Unlock()
-	if b.a.o.Devbox.Power().State != "awake" {
-		return
-	}
-	wait := time.NewTimer(2 * time.Second)
-	defer wait.Stop()
-	select {
-	case <-up:
-	case <-wait.C:
-	case <-ctx.Done():
-	}
-}
-
 // Link says whether devrexd's line is connected.
 func (b *box) linked() bool {
 	b.mu.Lock()

@@ -1,7 +1,7 @@
 import type { JSX } from "preact";
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { Power } from "../App.tsx";
-import { UiContext } from "../context.ts";
+import { UiContext, usePart } from "../context.ts";
 import type { Ui } from "../context.ts";
 import type { Devbox } from "../net/devbox.ts";
 import { Slips, say as slip } from "../ui/slip.tsx";
@@ -43,6 +43,13 @@ export function Editor({ backend }: { backend: Devbox }): JSX.Element {
     }),
     [backend],
   );
+  const forget = (): void => {
+    try {
+      sessionStorage.removeItem(KEY);
+    } catch {
+      // Without storage there is nothing to forget.
+    }
+  };
   const open = (): void => {
     const now = Date.now();
     const had = tries(now);
@@ -55,9 +62,12 @@ export function Editor({ backend }: { backend: Devbox }): JSX.Element {
     } catch {
       // Without storage it is tried each time.
     }
-    // Asked at this address, the cookie is this address's already.
+    // Asked at this address, the cookie is this address's already. An editor that is not there yet, or
+    // just going, is asked for again a little later each time.
     if (backend.http.place.origin === "") {
-      location.reload();
+      setTimeout(() => {
+        location.reload();
+      }, had.length * 700);
       return;
     }
     const next = location.pathname + location.search + location.hash;
@@ -77,16 +87,18 @@ export function Editor({ backend }: { backend: Devbox }): JSX.Element {
           <Power editor={open} />
         ) : (
           <Stage clip="fault" look="bad" title="The editor is not open" about={bad}>
+            <Until
+              away={() => {
+                forget();
+                say(undefined);
+              }}
+            />
             <div class="pk">
               <button
                 type="button"
                 class="btn p"
                 onClick={() => {
-                  try {
-                    sessionStorage.removeItem(KEY);
-                  } catch {
-                    // As above.
-                  }
+                  forget();
                   location.reload();
                 }}
               >
@@ -99,4 +111,13 @@ export function Editor({ backend }: { backend: Devbox }): JSX.Element {
       </div>
     </UiContext.Provider>
   );
+}
+
+/** devbox went to sleep meanwhile: that is what this page says then, with what wakes it. */
+function Until({ away }: { away: () => void }): null {
+  const state = usePart((s) => s.power.state);
+  useEffect(() => {
+    if (state !== "awake" && state !== "unknown") away();
+  }, [state]);
+  return null;
 }
