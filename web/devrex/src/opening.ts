@@ -154,7 +154,7 @@ export function plays(over: () => void = () => undefined): () => void {
   }
   let W = 0;
   let H = 0;
-  let began = 0;
+  let last = 0;
   let now = 0;
   let id = 0;
   const draw = (): void => {
@@ -190,8 +190,9 @@ export function plays(over: () => void = () => undefined): () => void {
   // An app on an iPhone gets its whole height a moment after it began.
   addEventListener("resize", fit);
   const next = (time: number): void => {
-    if (began === 0) began = time;
-    now = time - began;
+    // A page that is busy with its start holds it for a moment, and it goes on from there.
+    if (last > 0) now += Math.min(time - last, 60);
+    last = time;
     if (now >= END) {
       end();
       return;

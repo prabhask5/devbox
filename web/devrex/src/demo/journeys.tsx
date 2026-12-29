@@ -566,7 +566,7 @@ export const journeys = (): Journey[] => {
                 ...c,
                 items: [
                   ...c.items,
-                  ...[...said, ...said].map((text, i) => ({
+                  ...[...said, ...said, ...(narrow ? [] : said)].map((text, i) => ({
                     id: `o${String(i)}`,
                     k: "say" as const,
                     text,

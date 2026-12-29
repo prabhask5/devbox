@@ -362,3 +362,22 @@ export class Hand {
     return true;
   }
 }
+
+/** A journey writes by itself, and a page often begins in its field: without this a phone's own
+ * keyboard would come up over what is shown. Gives it back once the page is the user's again. */
+export function keyboardDown(): () => void {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its element below
+  const { focus } = HTMLElement.prototype;
+  const had = new Map<HTMLElement, string>();
+  HTMLElement.prototype.focus = function (this: HTMLElement, how?: FocusOptions) {
+    if (!had.has(this)) had.set(this, this.inputMode);
+    this.inputMode = "none";
+    focus.call(this, how);
+  };
+  return () => {
+    HTMLElement.prototype.focus = focus;
+    for (const [e, mode] of had)
+      if (mode === "") e.removeAttribute("inputmode");
+      else e.inputMode = mode;
+  };
+}

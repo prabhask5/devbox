@@ -17,6 +17,12 @@
     }
   }
 }
+/* As long as an app's page is shorter than the screen (viewport.ts), what is drawn below its foot is
+   cut off. A document taller than the screen makes WebKit measure it again. */
+html[style*="--screen"] {
+  height: auto;
+  min-height: calc(var(--screen) + 1px);
+}
 html:not([data-keys]) .app {
   height: var(--screen, auto);
 }

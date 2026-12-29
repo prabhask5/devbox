@@ -12,7 +12,7 @@ import { silence } from "../ui/slip.tsx";
 import { Bar } from "./bar.tsx";
 import { setPace, wind } from "./clock.ts";
 import "./demo.css";
-import { Hand } from "./hand.ts";
+import { Hand, keyboardDown } from "./hand.ts";
 import { journeys } from "./journeys.tsx";
 import { leaveDemo } from "./on.ts";
 import { Player } from "./player.ts";
@@ -120,7 +120,9 @@ function Demo(): JSX.Element {
       if (e.key === " " && !e.repeat) play.stand(play.playing?.held !== true);
     };
     addEventListener("keydown", typed, true);
+    const up = keyboardDown();
     return () => {
+      up();
       removeEventListener("keydown", typed, true);
     };
   }, [is === undefined]);

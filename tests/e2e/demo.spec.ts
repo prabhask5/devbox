@@ -142,6 +142,18 @@ test("with less motion the bar changes at once, and the journey plays", async ({
   await expect.poll(async () => (await now(page)).step, { timeout: 20_000 }).toBeGreaterThan(step);
 });
 
+test("a phone's own keyboard stays down while a journey plays, and comes once it is over", async ({
+  page,
+}) => {
+  await play(page, "One session, from start to end");
+  const field = page.getByPlaceholder("What should it do?");
+  await expect(field).toBeFocused({ timeout: 20_000 });
+  await expect(field).toHaveAttribute("inputmode", "none");
+  await key(page, "Stop the journey").click();
+  await expect(bar(page)).toBeHidden();
+  await expect(field).not.toHaveAttribute("inputmode");
+});
+
 test("a touch on the page holds everything, in the middle of a movement too, and another goes on", async ({
   page,
 }) => {

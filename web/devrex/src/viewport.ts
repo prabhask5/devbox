@@ -4,7 +4,9 @@ export const asApp = (): boolean => mm("(display-mode: standalone)");
 const isApple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
 
 /** The height of the screen. An app from an iPhone's Home Screen begins with a page that is shorter
- * by the status bar, and what stands at the bottom would hang above it until the phone is turned. */
+ * by the status bar, and what stands at the bottom would hang above it until the phone is turned.
+ * WebKit gives the page the whole screen once the document is taller than what it gave, and takes
+ * it back as soon as the document is not: so the document stays that tall for good. */
 export function wholeScreen(): void {
   if (!asApp() || !isApple || navigator.maxTouchPoints === 0) return;
   const root = document.documentElement;
@@ -12,9 +14,9 @@ export function wholeScreen(): void {
     // `screen` keeps its upright numbers whichever way the phone is held.
     const { width, height } = screen;
     const full = mm("(orientation: landscape)") ? Math.min(width, height) : Math.max(width, height);
-    if (innerHeight < full - 1 && root.dataset.keys === undefined)
-      root.style.setProperty("--screen", `${String(full)}px`);
-    else root.style.removeProperty("--screen");
+    // More than a status bar less is a window of its own size, as an iPad has.
+    if (full - innerHeight < 100) root.style.setProperty("--screen", `${String(full)}px`);
+    else if (root.dataset.keys === undefined) root.style.removeProperty("--screen");
   };
   look();
   for (const ms of [50, 150, 400, 1000, 2500]) setTimeout(look, ms);
