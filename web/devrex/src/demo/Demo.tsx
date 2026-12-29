@@ -73,6 +73,8 @@ function Demo(): JSX.Element {
   const anew = useCallback((to: string) => {
     history.replaceState({}, "", `/demo${to === "/" ? "" : to}`);
     silence();
+    // The app of before is not the one that is asked next.
+    ui.current = undefined;
     again((n) => n + 1);
   }, []);
   w.anew = anew;

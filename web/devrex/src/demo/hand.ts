@@ -1,7 +1,7 @@
 // What a journey is made of, and the hand that goes through it: it finds what is meant on the page,
 // goes there, and presses, types or chooses as a person would.
 import { reduced } from "../motion.ts";
-import { paced } from "./clock.ts";
+import { paced, real } from "./clock.ts";
 import type { World } from "./world.ts";
 
 /** Something on the page: by the words on it, or by a selector that begins with a point, a hash or
@@ -167,8 +167,10 @@ export class Hand {
   ) {}
   private async until(ok: () => boolean, most: number): Promise<boolean> {
     const end = Date.now() + most * paced();
+    // Rushed, that is over at once, and what a page has to fetch or draw first is not there so soon.
+    const least = real.now() + 1500;
     while (!ok()) {
-      if (Date.now() > end) return false;
+      if (Date.now() > end && real.now() > least) return false;
       await wait(this.fast ? 4 : 30);
     }
     return true;
@@ -178,6 +180,7 @@ export class Hand {
     await wait(this.fast ? 4 : 160);
     await this.until(
       () =>
+        this.world().ui() !== undefined &&
         document.querySelector(
           "#app :is(.push-in, .push-out, .pop-in, .pop-out, .leave, .ov.out, .slip.out, .keypad[aria-busy=true])",
         ) === null,

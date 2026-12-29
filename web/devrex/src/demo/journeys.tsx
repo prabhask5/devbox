@@ -293,7 +293,7 @@ export const journeys = (): Journey[] => {
         {
           part: "In its own words",
           says: "Another needs more than a button. Reply opens its session.",
-          do: tap(having("article button", narrow ? "Reply" : "Reply")),
+          do: tap(its("article", "moi init tests", "Reply")),
         },
         {
           says: "The question is in the chat, with what led to it.",
