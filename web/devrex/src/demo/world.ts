@@ -20,6 +20,7 @@ import type {
   SigningIn,
 } from "../types.ts";
 import { CHANGES, CODEX, MODELS, OPENCODE, fresh, list, planChat, reviewer, saved } from "./chats.ts";
+import type { Ui } from "../context.ts";
 import { artifacts, info, markdown, version } from "./artifacts.ts";
 import { shots } from "./shots.ts";
 
@@ -533,6 +534,12 @@ const awake = (): State => ({
   },
 });
 
+export interface Push {
+  title: string;
+  body: string;
+  path: string;
+}
+
 interface Hears {
   path: string;
   got: (v: unknown) => void;
@@ -549,10 +556,14 @@ export class World implements Backend {
   passcode = "246810";
   /** The sign-in to an agent that is under way, and what its next answer leads to. */
   private signing: { kind: Bot; at: number } | undefined;
-  /** How fast the demo plays: what takes time here takes it at that speed too. */
-  rate = 1;
-  /** Called with each act, so that a moment can play what comes of it. */
-  onAct: ((a: Act) => void) | undefined;
+  /** Wrong passcodes in a row. */
+  private wrong = 0;
+  /** The page is there again, from its start. */
+  anew: (to: string) => void = () => undefined;
+  /** A notification comes, or goes. */
+  rings: (p: Push | undefined) => void = () => undefined;
+  /** What only the keyboard opens, for a hand that has none. */
+  ui: () => Ui | undefined = () => undefined;
   /** What a page is given instead of what the world has; undefined waits. */
   private readonly forced = new Map<string, { v: unknown } | { bad: Problem } | undefined>();
   private readonly hears = new Set<Hears>();
@@ -568,7 +579,7 @@ export class World implements Backend {
   reset(change: Partial<State> = {}): void {
     began = performance.now();
     this.refuse = undefined;
-    this.onAct = undefined;
+    this.wrong = 0;
     this.waking = {};
     this.forced.clear();
     this.artifacts = artifacts(START);
@@ -578,6 +589,30 @@ export class World implements Backend {
     this.signing = undefined;
     this.store.reset({ ...awake(), artifacts: this.artifactList(), ...change });
     this.tell("");
+  }
+
+  /** Nobody has ever used it: no session, no agent signed in, nothing kept. */
+  fresh(change: Partial<State> = {}): void {
+    this.artifacts.clear();
+    this.store.reset({
+      ...awake(),
+      sessions: [],
+      history: [],
+      schedules: [],
+      log: [],
+      chats: {},
+      artifacts: this.artifactList(),
+      settings: {
+        ...settings(),
+        agents: (["cc", "cx", "oc"] as const).map((kind) => ({ kind, signedIn: false, models: [] })),
+        connections: [],
+        computers: [],
+        passkeys: [],
+        tokens: [],
+      },
+      load: { ...load(), keeping: [], room: 5 },
+      ...change,
+    });
   }
 
   /** Forgets a part, so that its page shows its shape until it is given again. */
@@ -610,7 +645,7 @@ export class World implements Backend {
     if (at === 2)
       setTimeout(() => {
         if (this.signing?.at === 2 && kind === "cx") this.signs(3);
-      }, 3600 / this.rate);
+      }, 3600);
     if (at === 3)
       this.settings({
         agents: (this.store.state.settings?.agents ?? []).map((a) =>
@@ -745,7 +780,7 @@ export class World implements Backend {
       setTimeout(() => {
         if (v === undefined) no(new Error("It is not there"));
         else done(v as T);
-      }, wait / this.rate);
+      }, wait);
     });
   }
 
@@ -822,20 +857,19 @@ export class World implements Backend {
   }
 
   act(a: Act): Promise<Done> {
-    this.onAct?.(a);
     if (this.refuse !== undefined) {
       const why = this.refuse;
       return new Promise((_done, no) => {
         setTimeout(() => {
           no(new Refused("refused", why));
-        }, 500 / this.rate);
+        }, 500);
       });
     }
     const soon = (ms: number, f: () => void): void => {
       const mine = this.waking;
       setTimeout(() => {
         if (this.waking === mine) f();
-      }, ms / this.rate);
+      }, ms);
     };
     switch (a.do) {
       case "answer":
@@ -927,7 +961,7 @@ export class World implements Backend {
         return new Promise((done) => {
           setTimeout(() => {
             done({ id });
-          }, 520 / this.rate);
+          }, 520);
         });
       }
       case "spot":
@@ -1013,8 +1047,17 @@ export class World implements Backend {
         return new Promise((done, no) => {
           const passkey = a.do === "sign-in" && a.how === "passkey";
           soon(passkey ? 1100 : 260, () => {
-            if (passkey || a.passcode === this.passcode) done({});
-            else no(new Refused("refused", "Not that one.", 401));
+            if (passkey || a.passcode === this.passcode) {
+              this.wrong = 0;
+              done({});
+            } else {
+              this.wrong++;
+              no(
+                this.wrong < 5
+                  ? new Refused("refused", "Not that one.", 401)
+                  : new Refused("wait", "", 429, 30 * 2 ** Math.min(6, this.wrong - 5)),
+              );
+            }
           });
         });
       case "passcode":
@@ -1115,7 +1158,7 @@ export class World implements Backend {
           return new Promise((done) => {
             setTimeout(() => {
               done({});
-            }, 1200 / this.rate);
+            }, 1200);
           });
         break;
       case "artifact-new": {
@@ -1304,7 +1347,17 @@ export class World implements Backend {
   }
   private waking: object = {};
 
-  chat(): () => void {
+  /** Every session has said something: at least what it was told, and what it asks. */
+  chat(id: string): () => void {
+    const s = this.store.state.sessions?.find((x) => x.id === id);
+    if (s !== undefined && this.store.state.chats[id] === undefined)
+      this.chatSet(id, {
+        ...fresh(s.title),
+        items: [
+          ...fresh(s.title).items,
+          ...(s.ask === undefined ? [] : [{ id: "ask", k: "ask" as const, ask: s.ask }]),
+        ],
+      });
     return () => undefined;
   }
 
@@ -1317,7 +1370,7 @@ export class World implements Backend {
           () => {
             sink.data(l + (i < lines.length - 1 ? "\r\n" : ""));
           },
-          (200 + i * 110) / this.rate,
+          (200 + i * 110),
         ),
       ),
     );

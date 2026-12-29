@@ -6,6 +6,7 @@ import { AGENT, plural, span } from "../text.ts";
 import type { Ask, Chat as ChatData, ChatItem, Question, Session, Shot, Tool } from "../types.ts";
 import { Eyes } from "../ui/eyes.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
+import { say, unsay } from "../ui/slip.tsx";
 import { Perch } from "./cards.tsx";
 import { Composer } from "./composer.tsx";
 
@@ -98,6 +99,37 @@ function Messages({
   useEffect(() => {
     low.current = true;
   }, [more.length]);
+  // What is being read does not move: that there is more is said, with a way to it.
+  const had = useRef({ count: items.length, more: 0 });
+  useEffect(() => {
+    const h = had.current;
+    const came = items.length - h.count;
+    h.count = items.length;
+    if (low.current) h.more = 0;
+    else if (came > 0) {
+      h.more += came;
+      say({
+        text: `${String(h.more)} more ${plural(h.more, "message")}.`,
+        key: "more",
+        closes: true,
+        button: {
+          label: "Show",
+          do: () => {
+            low.current = true;
+            h.more = 0;
+            const e = list.current;
+            e?.scrollTo({ top: e.scrollHeight, behavior: "smooth" });
+          },
+        },
+      });
+    }
+  }, [items.length]);
+  useEffect(
+    () => () => {
+      unsay("more");
+    },
+    [],
+  );
   return (
     <div
       class="msgs"
@@ -105,6 +137,10 @@ function Messages({
       onScroll={(e) => {
         const t = e.currentTarget;
         low.current = t.scrollHeight - t.scrollTop - t.clientHeight < 60;
+        if (low.current && had.current.more > 0) {
+          had.current.more = 0;
+          unsay("more");
+        }
       }}
     >
       <span class="push" />

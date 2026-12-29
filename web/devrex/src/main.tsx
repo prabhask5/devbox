@@ -19,8 +19,8 @@ else if (root !== null && api === "" && isDemo(location.pathname)) {
   enterDemo();
   opens("/demo");
   launchImage("/demo");
-  void import("./demo/Demo.tsx").then(({ default: Demo }) => {
-    render(<Demo />, root);
+  void import("./demo/Demo.tsx").then(({ default: start }) => {
+    start(root);
   });
 } else if (root !== null) {
   if (api === "") {

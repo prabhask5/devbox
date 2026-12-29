@@ -5,7 +5,7 @@ import type { Ui } from "../context.ts";
 import { Devbox } from "../net/devbox.ts";
 import { Http } from "../net/http.ts";
 import { startWorker } from "../net/worker.ts";
-import { say } from "../ui/slip.tsx";
+import { newVersion, offerHome } from "../ui/notices.ts";
 import { Editor } from "./editor.tsx";
 
 /** DevRex, over devbox's API: the app at its own address, and the way in at the editor's. */
@@ -20,6 +20,12 @@ export function Front({ api, beside }: { api: string; beside: boolean }): JSX.El
   const ui = useRef<Ui | undefined>(undefined);
   useEffect(() => {
     void backend.open();
+    if (beside) return;
+    // Once somebody is in, and had a look.
+    return backend.store.on(() => {
+      if (backend.store.state.line === "live" && backend.store.state.gate === undefined)
+        setTimeout(offerHome, 8000);
+    });
   }, [backend]);
   useEffect(() => {
     if (!beside)
@@ -28,17 +34,8 @@ export function Front({ api, beside }: { api: string; beside: boolean }): JSX.El
           ui.current?.go(path);
         },
         () => {
-          say({
-            text: "A new version is ready.",
-            closes: true,
-            mood: "good",
-            key: "version",
-            button: {
-              label: "Reload",
-              do: () => {
-                location.reload();
-              },
-            },
+          newVersion(() => {
+            location.reload();
           });
         },
       );

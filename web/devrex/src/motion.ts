@@ -1,9 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 
-// Everything that moves goes by one rate, so that the demo can show it slowly.
-let rate = 1;
-
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 export const reduced = (): boolean => still.matches;
 
@@ -12,7 +9,7 @@ const running = new Set<Frame>();
 let last = 0;
 
 function tick(now: number): void {
-  const ms = (now - last) * rate;
+  const ms = now - last;
   last = now;
   for (const f of [...running]) f(ms);
   if (running.size > 0) requestAnimationFrame(tick);
@@ -46,24 +43,11 @@ function tween(ms: number, f: (p: number) => void): () => void {
 }
 
 export const after = (ms: number, f: () => void): (() => void) => {
-  const id = setTimeout(f, reduced() ? Math.min(ms, 40) : ms / rate);
+  const id = setTimeout(f, reduced() ? Math.min(ms, 40) : ms);
   return () => {
     clearTimeout(id);
   };
 };
-
-let follow: (() => void) | undefined;
-/** Sets how fast everything moves; the browser's own animations are kept at that rate too. */
-export function setRate(r: number): void {
-  rate = r;
-  follow?.();
-  follow = undefined;
-  const all = (): void => {
-    for (const a of document.getAnimations()) if (a.playbackRate !== r) a.playbackRate = r;
-  };
-  all();
-  if (r !== 1) follow = frames(all);
-}
 
 const EASE = "cubic-bezier(.2,.8,.2,1)";
 const easeOut = (p: number): number => 1 - Math.pow(1 - p, 3);
