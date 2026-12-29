@@ -319,7 +319,7 @@ function Page({
   /** An old version: it is looked at, not changed. */
   still?: boolean;
 }): JSX.Element {
-  const { backend, phone, toast, refused } = useUi();
+  const { backend, phone, refused } = useUi();
   const [mine, edit] = useState<string>();
   const [chosen, choose] = useState<{ id: string; words?: string; write: boolean }>();
   const root = useRef<HTMLDivElement>(null);
@@ -376,7 +376,7 @@ function Page({
       ? undefined
       : { id: e.dataset.b ?? "", words };
   };
-  const refuse = (e: unknown): void => {
+  const refuse = (): void => {
     refused();
   };
   return (
@@ -418,7 +418,9 @@ function Page({
               <Editing
                 b={b}
                 save={(markdown) => {
-                  backend.act({ do: "artifact-edit", artifact: artifact.id, block: b.id, markdown }).catch(refuse);
+                  backend
+                    .act({ do: "artifact-edit", artifact: artifact.id, block: b.id, markdown })
+                    .catch(refuse);
                 }}
                 hold={(on) => {
                   // Without it the last to write wins, as ever.
@@ -515,7 +517,9 @@ function Page({
           </div>
         );
       })}
-      {artifact.writing !== undefined && artifact.blocks.length === 0 ? <span class="caret" /> : null}
+      {artifact.writing !== undefined && artifact.blocks.length === 0 ? (
+        <span class="caret" />
+      ) : null}
     </div>
   );
 }
@@ -667,7 +671,7 @@ function Write({ add, close }: { add: (text: string) => void; close: () => void 
 
 /** A comment: waiting to be sent, being worked on, or done and folded to what was changed. */
 function Note({ c, artifact }: { c: Comment; artifact: Artifact }): JSX.Element {
-  const { backend, toast, refused } = useUi();
+  const { backend, refused } = useUi();
   const [open, set] = useState(false);
   const [reply, type] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -988,7 +992,15 @@ function Raw({ text }: { text: string }): JSX.Element {
 }
 
 /** The page turned over to its markdown, and back. */
-export function Turned({ artifact, raw, at }: { artifact: Artifact; raw: boolean; at?: number }): JSX.Element {
+export function Turned({
+  artifact,
+  raw,
+  at,
+}: {
+  artifact: Artifact;
+  raw: boolean;
+  at?: number;
+}): JSX.Element {
   const { backend } = useUi();
   const [side, show] = useState(raw);
   const [move, set] = useState("");
@@ -1069,7 +1081,10 @@ export function useTools(
     </button>
   );
   const pin = (): void => {
-    act({ do: "artifact-pin", artifact: artifact.id, pinned: !artifact.pinned }, artifact.pinned ? "Unpinned" : "Pinned");
+    act(
+      { do: "artifact-pin", artifact: artifact.id, pinned: !artifact.pinned },
+      artifact.pinned ? "Unpinned" : "Pinned",
+    );
   };
   return {
     ...back,
@@ -1104,7 +1119,9 @@ export function useTools(
             })}
             {item(ICON.download, "Download", () => {
               const a = document.createElement("a");
-              a.href = URL.createObjectURL(new Blob([artifact.markdown], { type: "text/markdown" }));
+              a.href = URL.createObjectURL(
+                new Blob([artifact.markdown], { type: "text/markdown" }),
+              );
               a.download = `${artifact.title}.md`;
               a.click();
               URL.revokeObjectURL(a.href);

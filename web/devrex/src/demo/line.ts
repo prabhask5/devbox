@@ -28,7 +28,8 @@ export const LINE_ROOM = 20;
 const GAP = 3.2;
 
 const mix = (a: number, b: number, part: number): number => a + (b - a) * part;
-export const ease = (part: number): number => (part < 0.5 ? 4 * part ** 3 : 1 - (-2 * part + 2) ** 3 / 2);
+export const ease = (part: number): number =>
+  part < 0.5 ? 4 * part ** 3 : 1 - (-2 * part + 2) ** 3 / 2;
 
 /** The box between the two forms. `e` is eased already. */
 export function boxAt({ bar, ring }: Shape, e: number): Box {
@@ -62,10 +63,16 @@ function bend(shape: Shape, e: number, box: Box): { points: Point[]; length: num
   // It never leaves its box: on the way it is drawn smaller, and further in.
   const size = Math.min(1, (box.w - 10) / (right - left), (box.h - 10) / Math.max(foot - top, 1));
   const tall = ((foot - top) * size) / 2;
-  const middle = Math.max(box.y + tall + 5, Math.min(box.y + box.h - tall - 5, mix(box.y + LINE_Y, box.y + box.h / 2, e)));
+  const middle = Math.max(
+    box.y + tall + 5,
+    Math.min(box.y + box.h - tall - 5, mix(box.y + LINE_Y, box.y + box.h / 2, e)),
+  );
   return {
     length,
-    points: points.map(([px, py]) => [(px - (left + right) / 2) * size + box.x + box.w / 2, (py - (top + foot) / 2) * size + middle]),
+    points: points.map(([px, py]) => [
+      (px - (left + right) / 2) * size + box.x + box.w / 2,
+      (py - (top + foot) / 2) * size + middle,
+    ]),
   };
 }
 
@@ -111,4 +118,5 @@ export const partAt = (ends: number[], far: number): number => {
   return found < 0 ? ends.length - 1 : found;
 };
 /** Where on the open line a finger is, from 0 to 1. */
-export const farAt = ({ bar }: Shape, x: number): number => Math.max(0, Math.min(0.999, (x - bar.x - INSET) / (bar.w - INSET * 2)));
+export const farAt = ({ bar }: Shape, x: number): number =>
+  Math.max(0, Math.min(0.999, (x - bar.x - INSET) / (bar.w - INSET * 2)));

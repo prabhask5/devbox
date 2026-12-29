@@ -4,6 +4,7 @@ import { useNow, useUi } from "../context.ts";
 import { useLive } from "../store.ts";
 import { AGENT, plural, span } from "../text.ts";
 import type { Ask, Chat as ChatData, ChatItem, Question, Session, Shot, Tool } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
 import { Eyes } from "../ui/eyes.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
 import { say, unsay } from "../ui/slip.tsx";
@@ -16,6 +17,10 @@ export function Chat({ s, chat }: { s: Session; chat: ChatData }): JSX.Element {
   const [mine, sent] = useState<{ id: string; text: string }[]>([]);
   const known = new Set(chat.items.map((i) => i.id));
   const pending = mine.filter((m) => !known.has(m.id));
+  // What has arrived is the chat's from then on, also when the chat lets go of its oldest.
+  useEffect(() => {
+    if (pending.length < mine.length) sent(pending);
+  });
   const parent = chat.items
     .flatMap((i) => (i.k === "subs" ? i.subs : []))
     .find((x) => x.id === sub);
@@ -143,7 +148,14 @@ function Messages({
         }
       }}
     >
-      <span class="push" />
+      <div class="push">
+        {sub !== undefined &&
+        (s.state === "run"
+          ? items.every((i) => i.k === "you")
+          : items.length === 0 && more.length === 0) ? (
+          <First s={s} />
+        ) : null}
+      </div>
       {items.map((i) => (
         <Item key={i.id} item={i} s={s} sub={sub} machine={machine} />
       ))}
@@ -156,6 +168,24 @@ function Messages({
     </div>
   );
 }
+
+/** Nothing is said yet: DevRex brings the copy of the repository, or waits for the first word. */
+const First = ({ s }: { s: Session }): JSX.Element =>
+  s.state === "run" ? (
+    <Empty
+      small
+      scene="belt"
+      title={`${AGENT[s.agent]} is on its way`}
+      about={s.repo === undefined ? "It starts here." : `With its own copy of ${s.repo}.`}
+    />
+  ) : (
+    <Empty
+      small
+      scene="prompt"
+      title="Nothing is said yet"
+      about="Tell it what to do. It has its own copy to do it in."
+    />
+  );
 
 /** What the agent does now, and for how long: under everything it said, while it works. */
 function Busy({ s, items }: { s: Session; items: ChatItem[] }): JSX.Element | null {
@@ -284,7 +314,7 @@ export const Strip = ({ shots, open }: { shots: Shot[]; open: () => void }): JSX
 );
 
 function Dead({ item, s }: { item: ChatItem & { k: "dead" }; s: Session }): JSX.Element {
-  const { backend, toast, refused } = useUi();
+  const { backend, refused } = useUi();
   const [busy, set] = useState(false);
   const [last, show] = useState(false);
   const old = useRef(performance.now());
@@ -368,7 +398,7 @@ function Subs({
 
 /** Questions of an agent, one card after another; the answers go together. */
 function Asked({ ask, s }: { ask: Ask; s: Session }): JSX.Element {
-  const { backend, toast, refused } = useUi();
+  const { backend, refused } = useUi();
   const [at, step] = useState(0);
   const [answers, set] = useState<string[][]>(() => ask.questions.map(() => []));
   const [own, write] = useState("");
@@ -554,7 +584,7 @@ export const alone = (chat: ChatData): boolean =>
 
 /** Sends what waits for a machine of GitHub's to devbox. */
 export function RunHere({ s }: { s: Session }): JSX.Element {
-  const { backend, toast, refused } = useUi();
+  const { backend, refused } = useUi();
   const [sent, send] = useState(false);
   return (
     <button

@@ -33,7 +33,7 @@ const blocks = (prefix: string, raw: Raw[]): Block[] =>
 export function plan(after: { access?: boolean; pin?: boolean; rest?: boolean } = {}): Block[] {
   return blocks("b", [
     ["h1", "Passkey sign-in plan"],
-    ["p", "Sign in to DevRex with Face ID or Touch ID. A PIN covers any device without a passkey."],
+    ["p", "Sign in to DevRex with Face ID or Touch ID. Your passcode opens it on any device."],
     [
       "drawing",
       [
@@ -54,8 +54,8 @@ export function plan(after: { access?: boolean; pin?: boolean; rest?: boolean } 
     [
       "task",
       after.pin === true
-        ? "PIN: five tries, then locked for 15 minutes"
-        : "PIN: three tries, then locked for an hour",
+        ? "Passcode: five tries, then locked for 15 minutes"
+        : "Passcode: three tries, then locked for an hour",
     ],
     ["task", "Sign-in page with the system’s own sheet"],
     ["h2", "Files touched"],
@@ -64,8 +64,8 @@ export function plan(after: { access?: boolean; pin?: boolean; rest?: boolean } 
       [
         ["File", "Change"],
         ["auth/passkey.go", "new"],
-        ["auth/pin.go", "new"],
-        ["web/signin.tsx", "the sheet and the PIN pad"],
+        ["auth/passcode.go", "new"],
+        ["web/signin.tsx", "the sheet and the keypad"],
       ],
     ],
     ["h2", "Risks"],
@@ -155,11 +155,11 @@ const SEEDS: Seed[] = [
         [
           ["Way in", "Lasts"],
           ["Passkey", "30 days"],
-          ["PIN", "30 days"],
+          ["Passcode", "30 days"],
           ["Link", "one use"],
         ],
       ],
-      ["p", "Five wrong PINs lock it for 15 minutes. The link comes from `devbox passkey`."],
+      ["p", "Five wrong passcodes lock it for 15 minutes. The link comes from `devbox passcode`."],
     ],
   },
   {

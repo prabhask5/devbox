@@ -113,7 +113,7 @@ function Step({
       <label class="box9">
         <span>{label}</span>
         <input
-          type={(secret ? "password" : "text") as "text"}
+          {...(secret ? { type: "password" as const } : { type: "text" as const })}
           autocomplete="off"
           autocapitalize="off"
           spellcheck={false}
@@ -190,7 +190,9 @@ function Step({
             )}
             <li>
               <span>
-                {is.takes === true ? "Sign in there, and copy the code it gives you" : "Sign in there"}
+                {is.takes === true
+                  ? "Sign in there, and copy the code it gives you"
+                  : "Sign in there"}
               </span>
               <a class="btn p wide" href={is.url ?? ""} target="_blank" rel="noreferrer">
                 {ICON.link}

@@ -36,10 +36,7 @@ const change = (next: Said[]): void => {
 };
 
 export function say(m: Says): void {
-  change([
-    ...waiting.filter((x) => m.key === undefined || x.key !== m.key),
-    { ...m, id: ++count },
-  ]);
+  change([...waiting.filter((x) => m.key === undefined || x.key !== m.key), { ...m, id: ++count }]);
 }
 export const unsay = (key: string): void => {
   change(waiting.filter((x) => x.key !== key));

@@ -476,6 +476,9 @@ html:has(.full) .ph .slips {
 html:has(.app.detail .comp) .ph .slips {
   bottom: calc(var(--sab) + 128px);
 }
+html:has(.app.detail :is(.vp.dv, .rdc)) .ph .slips {
+  bottom: calc(var(--foot) + 70px);
+}
 html[data-keys] .ph .slips {
   bottom: 10px;
 }
@@ -707,6 +710,11 @@ html[data-keys] .ph .slips {
 }
 .mt9.small p {
   font-size: 14.5px;
+}
+.push:has(> .mt9) {
+  display: grid;
+  place-content: center;
+  padding: 12px 0;
 }
 .pg:has(> .mt9) {
   min-height: 0;
@@ -1456,7 +1464,11 @@ html[data-keys] .ph .slips {
   right: 0;
   top: 0;
   height: 62px;
-  background: linear-gradient(100deg, color-mix(in srgb, var(--tc) 20%, transparent), transparent 62%);
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--tc) 20%, transparent),
+    transparent 62%
+  );
 }
 .ag9 > * {
   position: relative;
@@ -1744,10 +1756,12 @@ html[data-keys] .ph .slips {
   background: #f2b0a9;
   color: #2b1210;
 }
-.sheet .shf:has(> .dg),
+.sheet .asks9,
+.sheet .shf:has(> .r),
 .sheet .shf:has(> .btn:only-child) {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
 }
 .sheet .shf .btn {
   height: 48px;
@@ -2006,9 +2020,20 @@ html[data-keys] .ph .slips {
   cursor: pointer;
 }
 
+/* ---- an artifact on a phone: it goes on to the bottom of the screen, under what floats there */
+.ph .vp .dp {
+  overflow: visible;
+}
+.ph .pg.fixed .dsc {
+  margin-bottom: calc(-1 * var(--foot));
+}
+.ph .pg.fixed .artifact {
+  padding-bottom: calc(96px + var(--sab));
+}
+
 /* ---- a terminal on a phone: from edge to edge, down to the bottom of the screen */
 .ph .vp .term {
-  inset: 0 -18px calc(-24px - var(--sab));
+  inset: 0 -18px calc(-1 * var(--foot));
   border-radius: 24px 24px 0 0;
   padding: 0;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
@@ -2041,9 +2066,6 @@ html[data-keys] .ph .slips {
   transform: translateY(2px);
   background: #8fe8cf;
   color: #0b1a17;
-}
-html[data-keys] .ph .vp .term {
-  bottom: -24px;
 }
 html[data-keys] .ph .term .keys {
   padding-bottom: 8px;

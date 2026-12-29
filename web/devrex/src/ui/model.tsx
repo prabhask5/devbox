@@ -4,8 +4,8 @@ import { ICON } from "./icons.tsx";
 import { css } from "./kit.tsx";
 
 /** What an agent calls a model: its id where its name is not enough. */
-export const idOf = (m: Model): string => m.id ?? m.name;
-export const modelOf = (models: Model[], v: string): Model | undefined =>
+const idOf = (m: Model): string => m.id ?? m.name;
+const modelOf = (models: Model[], v: string): Model | undefined =>
   models.find((m) => idOf(m) === v || m.name === v);
 
 /** What a new session starts with. "" is the agent's own choice, which goes on with its releases. */
@@ -69,7 +69,13 @@ export function ModelList({
     <div class="mods" role="radiogroup" aria-label="Model">
       {own === undefined
         ? null
-        : row("", `${own.name}, its default`, "Changes when the agent's own choice does", 0, now === undefined)}
+        : row(
+            "",
+            `${own.name}, its default`,
+            "Changes when the agent's own choice does",
+            0,
+            now === undefined,
+          )}
       {models
         .filter((m) => m !== own || m === now)
         .map((m, i) => row(idOf(m), m.name, m.about, i + 1, m === now))}

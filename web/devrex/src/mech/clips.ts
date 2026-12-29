@@ -76,7 +76,14 @@ export function servo(t: number, at: number, d: number, from: number, to: number
 }
 
 /** A ratchet: the same move in n notches, with a dwell in each. */
-export function ratchet(t: number, at: number, d: number, from: number, to: number, n: number): number {
+export function ratchet(
+  t: number,
+  at: number,
+  d: number,
+  from: number,
+  to: number,
+  n: number,
+): number {
   const p = (t - at) / d;
   if (p <= 0) return from;
   const k = Math.min(n - 1, Math.floor(clamp(p) * n));
@@ -129,7 +136,9 @@ export function alive(own: Pose, t: number, u: number): Pose {
     lit: (own.lit ?? five(() => 1)).map((v, i) =>
       v > 0 ? 0.55 + 0.45 * Math.max(0, 1 - Math.abs(run - i) * 0.6) : t % 1.9 < 0.05 ? 0.3 : 0,
     ),
-    ex: (own.ex ?? 0) + (seen ? moves(t % 5.2, 0, [1.2, 0.08, 6], [2.7, 0.08, -5], [4.1, 0.08, 0]) : 0),
+    ex:
+      (own.ex ?? 0) +
+      (seen ? moves(t % 5.2, 0, [1.2, 0.08, 6], [2.7, 0.08, -5], [4.1, 0.08, 0]) : 0),
     core: (own.core ?? 1) * (0.72 + 0.28 * beat) + 0.08 * beat,
     iris: (own.iris ?? 0) + t * (30 + 130 * on),
     tail: (own.tail ?? [0, 0, 0, 0]).map((v, i) => v + Math.sin(t * 1.7 - i * 0.7) * (1 + i * 0.8)),
@@ -422,7 +431,15 @@ export const CLIPS: Record<ClipName, Clip> = {
         [0.43, 0.08, 9],
         [0.56, 0.08, 0],
       ),
-      ex: moves(t, 0, [0.06, 0.07, -7], [0.17, 0.08, 7], [0.3, 0.08, -7], [0.43, 0.08, 7], [0.6, 0.1, 0]),
+      ex: moves(
+        t,
+        0,
+        [0.06, 0.07, -7],
+        [0.17, 0.08, 7],
+        [0.3, 0.08, -7],
+        [0.43, 0.08, 7],
+        [0.6, 0.1, 0],
+      ),
       eye: t < 1.1 ? "bar" : "calm",
       col: t < 1.1 ? CORAL : MINT,
       lit: five((i) => (t < 1.1 ? Number(Math.floor(t * 9) % 2 === i % 2) : 1)),
@@ -443,7 +460,12 @@ export const CLIPS: Record<ClipName, Clip> = {
       el: t > 2.4 && t < 2.5 ? 0 : 1,
       er: t > 2.4 && t < 2.5 ? 0 : 1,
       iris: Math.floor(t * 2) * 15,
-      tail: [0, 0, moves(t, 0, [3.6, 0.12, -6], [5.2, 0.12, 0]), moves(t, 0, [3.7, 0.12, -9], [5.3, 0.12, 0])],
+      tail: [
+        0,
+        0,
+        moves(t, 0, [3.6, 0.12, -6], [5.2, 0.12, 0]),
+        moves(t, 0, [3.7, 0.12, -9], [5.3, 0.12, 0]),
+      ],
     }),
     ev: [],
   },

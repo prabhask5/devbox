@@ -215,7 +215,11 @@ function Card({ now: is }: { now: Says | undefined }): JSX.Element {
   last.current = is ?? last.current;
   const it = last.current;
   return (
-    <div class="demo-card" data-on={is === undefined ? undefined : ""} aria-hidden={is === undefined}>
+    <div
+      class="demo-card"
+      data-on={is === undefined ? undefined : ""}
+      aria-hidden={is === undefined}
+    >
       {it === undefined ? null : (
         <div>
           <h1>{it.name}</h1>

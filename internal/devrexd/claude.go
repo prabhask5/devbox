@@ -93,7 +93,7 @@ func (c *claude) start(_ context.Context, p *plan, first message, resume bool) e
 		p.Args = append(p.Args, "--model", modelID(c.s.d.models(devapi.Claude), k.Model))
 	}
 	if k.Effort != "" {
-		p.Args = append(p.Args, "--effort", strings.ToLower(k.Effort))
+		p.Args = append(p.Args, "--effort", effortWord(k.Effort))
 	}
 	if resume && k.Thread != "" {
 		// Its transcript lies under the folder it ran in, and the session may have a new one.
@@ -235,7 +235,7 @@ func (c *claude) model(ctx context.Context, model, effort string) error {
 		}
 	}
 	if effort != "" && effort != k.Effort {
-		return c.s.paste(ctx, "/effort "+strings.ToLower(effort))
+		return c.s.paste(ctx, "/effort "+effortWord(effort))
 	}
 	return nil
 }

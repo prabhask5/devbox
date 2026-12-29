@@ -54,7 +54,7 @@ export function useDetails(s: Session): () => void {
 
 function Details({ s, close }: { s: Session; close: () => void }): JSX.Element {
   const ui = useUi();
-  const { backend, go, phone, sheet, toast, refused } = ui;
+  const { backend, go, phone, sheet, refused } = ui;
   const chat = usePart((st) => st.chats[s.id]);
   const now = useNow();
   const to = (path: string): void => {
@@ -298,7 +298,7 @@ export function ScheduleSheet({
   close: () => void;
   first?: Partial<Schedule>;
 }): JSX.Element {
-  const { backend, toast, refused, go, phone } = useUi();
+  const { backend, refused, go, phone } = useUi();
   const settings = usePart((s) => s.settings);
   const [text, type] = useState(first.text ?? "");
   const [repeat, choose] = useState<Schedule["repeat"]>(first.repeat ?? "weekdays");

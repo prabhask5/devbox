@@ -118,11 +118,7 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
         <Section>Running</Section>
         <div class="card it">
           {running.map((s) => (
-            <SessionRow
-              key={s.id}
-              s={s}
-              right={<span class="ela">{span(now - s.started)}</span>}
-            />
+            <SessionRow key={s.id} s={s} right={<span class="ela">{span(now - s.started)}</span>} />
           ))}
         </div>
         <Section>devbox</Section>

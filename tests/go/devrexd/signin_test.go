@@ -25,11 +25,11 @@ func TestTheModelsOfEveryAgentAreKnownBeforeASession(t *testing.T) {
 	h := start(t)
 	want := map[string][]devapi.Model{
 		devapi.Claude: {
-			{ID: "opus", Name: "Opus 5.6", About: "For complex work and everyday tasks", Efforts: []string{"Low", "Medium", "High", "Xhigh", "Max"}, Default: true},
-			{ID: "sonnet", Name: "Sonnet 5.6", About: "Most efficient for simpler tasks", Efforts: []string{"Low", "Medium", "High", "Xhigh", "Max"}},
+			{ID: "opus", Name: "Opus 5.6", About: "For complex work and everyday tasks", Efforts: []string{"Low", "Medium", "High", "Extra high", "Max"}, Default: true},
+			{ID: "sonnet", Name: "Sonnet 5.6", About: "Most efficient for simpler tasks", Efforts: []string{"Low", "Medium", "High", "Extra high", "Max"}},
 			{ID: "haiku", Name: "Haiku 5.5", About: "Fastest for quick answers", Efforts: []string{}},
 		},
-		devapi.Codex: {{ID: "gpt-6.3-astra", Name: "GPT-6.3-Astra", About: "Our strongest model", Efforts: []string{"Low", "Medium", "Xhigh"}, Effort: "Medium", Default: true}},
+		devapi.Codex: {{ID: "gpt-6.3-astra", Name: "GPT-6.3-Astra", About: "Our strongest model", Efforts: []string{"Low", "Medium", "Extra high"}, Effort: "Medium", Default: true}},
 		devapi.OpenCode: {
 			{ID: "acme/big-2", Name: "Big 2", About: "Acme", Efforts: []string{"High", "Max"}, Default: true},
 			{ID: "acme/small-1", Name: "Small 1", About: "Acme", Efforts: []string{}},

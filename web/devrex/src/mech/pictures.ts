@@ -118,8 +118,7 @@ export function lost(card: HTMLElement, rig: Rig): (t: number) => void {
     const scans = t > 1.2 && t < 3.4;
     const scan = scans ? ((t - 1.2) / 1.1) % 1 : -1;
     const puzzled = t > 3.7;
-    const head =
-      servo(t, 0.6, 0.16, 0, -5) + servo(t, 3.7, 0.16, 0, 14) - servo(t, 5.7, 0.2, 0, 9);
+    const head = servo(t, 0.6, 0.16, 0, -5) + servo(t, 3.7, 0.16, 0, 14) - servo(t, 5.7, 0.2, 0, 9);
     const shut = t > 5 && t < 5.12 ? 0 : 1;
     const flick = puzzled && t < 4.2;
     rig.draw(

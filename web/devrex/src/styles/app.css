@@ -25,7 +25,7 @@
   --sp: cubic-bezier(0.3, 1.35, 0.5, 1);
   --pb: 120px;
   position: relative;
-  overflow: hidden;
+  overflow: clip;
   background: var(--pg);
   color: var(--ink);
   font: 14px/1.45 var(--ft);
@@ -217,7 +217,7 @@
 .main {
   position: relative;
   z-index: 1;
-  overflow: hidden;
+  overflow: clip;
   padding: 24px 28px 26px 22px;
   display: flex;
   flex-direction: column;
@@ -2376,7 +2376,7 @@
 .dp {
   background: var(--cd);
   border-radius: 20px;
-  overflow: hidden;
+  overflow: clip;
   display: flex;
   flex-direction: column;
   min-width: 0;

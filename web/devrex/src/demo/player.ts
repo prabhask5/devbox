@@ -45,7 +45,7 @@ const JOURNEY_MS = 1900;
 const FADE_MS = 220;
 const LEFT = "devrex-demo-left";
 /** From here on the page has a sidebar, and the bar of the demo stands in the middle. */
-export const wide = (): boolean => matchMedia("(min-width: 900px)").matches;
+const wide = (): boolean => matchMedia("(min-width: 900px)").matches;
 const really = (ms: number): Promise<void> => new Promise((done) => real.setTimeout(done, ms));
 const rest = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
@@ -75,8 +75,7 @@ export class Player {
   /** The step that is on, or that it is on its way to. */
   at = (): number => this.goal ?? this.playing?.step ?? 0;
   /** How far it is just now, from 0 to 1. */
-  far = (): number =>
-    this.playing === undefined ? 0 : this.measured.far(this.at(), this.spent());
+  far = (): number => (this.playing === undefined ? 0 : this.measured.far(this.at(), this.spent()));
   ends = (): number[] => this.measured.ends;
   part = (): number => partOf(this.parts, this.at());
   /** Whether going back goes to the one before, and does not begin this one again. */
@@ -173,6 +172,7 @@ export class Player {
     const last = (): boolean => mine === this.turn;
     const { hand } = this.on;
     const quick = (): boolean => this.goal !== undefined;
+    const there = (i: number): boolean => this.goal !== undefined && i >= this.goal;
     this.goal = to;
     this.asked = real.now();
     this.hurries(false);
@@ -189,7 +189,7 @@ export class Player {
     this.took[j.id] = took;
     const small = wide() ? "phone" : "computer";
     for (const [i, s] of j.steps.entries()) {
-      if (this.goal !== undefined && i >= this.goal) await this.arrives(j, last);
+      if (there(i)) await this.arrives(j, last);
       if (!last()) return;
       if (s.on === small) {
         took[i] = 0;
@@ -201,7 +201,9 @@ export class Player {
       for (const p of doesOf(s)) {
         if (!last()) return;
         if (!(await hand.do(p)) && last())
-          this.missed.push(`“${j.name}”, step ${String(i + 1)}: ${JSON.stringify(p)} is not there.`);
+          this.missed.push(
+            `“${j.name}”, step ${String(i + 1)}: ${JSON.stringify(p)} is not there.`,
+          );
         await hand.rest();
       }
       // What goes on by itself is watched to its end.

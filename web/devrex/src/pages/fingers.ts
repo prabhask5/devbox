@@ -30,7 +30,8 @@ export function fingers(
   const high = (): number => screen().clientHeight / t.rows;
   const cell = (x: number, y: number): [number, number] => {
     const b = screen().getBoundingClientRect();
-    const within = (v: number, most: number): number => Math.min(most - 1, Math.max(0, Math.floor(v)));
+    const within = (v: number, most: number): number =>
+      Math.min(most - 1, Math.max(0, Math.floor(v)));
     return [
       within(((x - b.left) / b.width) * t.cols, t.cols),
       within(((y - b.top) / b.height) * t.rows, t.rows) + t.buffer.active.viewportY,
@@ -49,7 +50,15 @@ export function fingers(
     let b = x;
     while (a > 0 && /\S/.test(line.charAt(a - 1))) a--;
     while (b < line.length - 1 && /\S/.test(line.charAt(b + 1))) b++;
-    return /\S/.test(line.charAt(x)) ? [[a, y], [b, y]] : [[x, y], [x, y]];
+    return /\S/.test(line.charAt(x))
+      ? [
+          [a, y],
+          [b, y],
+        ]
+      : [
+          [x, y],
+          [x, y],
+        ];
   };
   const scroll = (lines: number, x: number, y: number): void => {
     if (t.buffer.active.type === "normal") {

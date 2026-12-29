@@ -56,7 +56,7 @@ func (c *codex) start(_ context.Context, p *plan, first message, resume bool) er
 		options = append(options, "-c", fmt.Sprintf("model=%q", modelID(c.s.d.models(devapi.Codex), k.Model)))
 	}
 	if k.Effort != "" {
-		options = append(options, "-c", fmt.Sprintf("model_reasoning_effort=%q", strings.ToLower(k.Effort)))
+		options = append(options, "-c", fmt.Sprintf("model_reasoning_effort=%q", effortWord(k.Effort)))
 	}
 	for name, argv := range p.servers {
 		args, _ := json.Marshal(argv[1:])
@@ -914,7 +914,7 @@ func (c *codex) model(ctx context.Context, model, effort string) error {
 		params["model"] = modelID(models, model)
 	}
 	if effort != "" {
-		params["effort"] = strings.ToLower(effort)
+		params["effort"] = effortWord(effort)
 	}
 	return c.call(ctx, "thread/settings/update", params, nil)
 }

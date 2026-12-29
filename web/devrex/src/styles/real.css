@@ -34,7 +34,7 @@ html[data-night="0"] body {
   position: fixed;
   inset: var(--bar) 0 0;
 }
-/* a phone's keyboard is up: the app has what is left (keyboard.ts) */
+/* a phone's keyboard is up: the app has what is left (viewport.ts) */
 html[data-keys] #app {
   --sab: 0px;
 }
@@ -136,17 +136,18 @@ html:has(.full) body {
   display: none;
 }
 .pg.fixed {
-  overflow: hidden;
+  overflow: clip;
 }
 .ph .pg {
   padding: 0 18px calc(120px + var(--sab));
 }
-.ph .pg.fixed {
-  padding-bottom: calc(24px + var(--sab));
-}
 .ph .detail .pg,
 .ph.detail .pg {
   padding-bottom: calc(30px + var(--sab));
+}
+.ph .pg.fixed,
+.ph.detail .pg.fixed {
+  padding-bottom: var(--foot);
 }
 .ph .nb {
   padding-top: calc(var(--sat) + 8px);

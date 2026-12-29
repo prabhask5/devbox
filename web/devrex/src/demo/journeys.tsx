@@ -92,13 +92,6 @@ const enter = (selector: string): Does =>
       ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
 
-const asleep = (w: World): void => {
-  w.set({ power: { state: "asleep", since: now() - 38 * MIN - 5000, why: "with nothing running" } });
-};
-const live = (w: World): void => {
-  w.set({ line: "live", seen: now() });
-};
-
 export const journeys = (): Journey[] => {
   const going = new Going();
   const until = (): boolean => going.on === 0;
@@ -128,7 +121,11 @@ export const journeys = (): Journey[] => {
           do: [
             { wait: 2600 },
             does((w) => {
-              w.set({ seen: now(), power: { state: "awake", since: now(), after: 5 * MIN }, gate: { is: "setup" } });
+              w.set({
+                seen: now(),
+                power: { state: "awake", since: now(), after: 5 * MIN },
+                gate: { is: "setup" },
+              });
             }),
           ],
         },
@@ -185,7 +182,11 @@ export const journeys = (): Journey[] => {
         { says: "First, how you pay for it.", do: [{ wait: 900 }, tap(/^A subscription/)] },
         {
           says: "Its page opens in the browser, and gives a code to bring back.",
-          do: [{ wait: 1000 }, { type: "Paste the code here", text: "FAKE-code-from-the-page" }, tap("Go on")],
+          do: [
+            { wait: 1000 },
+            { type: "Paste the code here", text: "FAKE-code-from-the-page" },
+            tap("Go on"),
+          ],
         },
         {
           says: "Signed in. A handshake, and its models are there.",
@@ -279,7 +280,10 @@ export const journeys = (): Journey[] => {
           do: [
             { wait: 1800 },
             does((w) => {
-              w.set({ sessions: sessions().filter((s) => s.ask === undefined || s.id === "init"), load: load(true) });
+              w.set({
+                sessions: sessions().filter((s) => s.ask === undefined || s.id === "init"),
+                load: load(true),
+              });
             }),
           ],
         },
@@ -302,7 +306,10 @@ export const journeys = (): Journey[] => {
           says: "That cannot be taken back, so it asks first.",
           do: [{ wait: 600 }, tap("Stop it")],
         },
-        { says: "This one may stay as long as it likes.", do: [{ wait: 1300 }, inRow9("npm run dev", "Keep")] },
+        {
+          says: "This one may stay as long as it likes.",
+          do: [{ wait: 1300 }, inRow9("npm run dev", "Keep")],
+        },
         {
           part: "Full",
           says: "When there is no room for another agent, it says so.",
@@ -339,7 +346,10 @@ export const journeys = (): Journey[] => {
             }),
           ],
         },
-        { says: "By what they do. The one chosen slides under your finger.", do: [filter("Running"), { wait: 900 }, filter("Needs you"), { wait: 900 }, filter("All")] },
+        {
+          says: "By what they do. The one chosen slides under your finger.",
+          do: [filter("Running"), { wait: 900 }, filter("Needs you"), { wait: 900 }, filter("All")],
+        },
         {
           part: "A new one",
           says: "A new session. Codex this time.",
@@ -359,7 +369,13 @@ export const journeys = (): Journey[] => {
         },
         {
           says: "opencode isn't signed in yet, and says so. Back to Claude Code.",
-          do: [{ wait: 900 }, tap("Claude Code"), { type: ".nw .prompt", text: "Build the Saved page of the reader." }, { wait: 500 }, tap("Start")],
+          do: [
+            { wait: 900 },
+            tap("Claude Code"),
+            { type: ".nw .prompt", text: "Build the Saved page of the reader." },
+            { wait: 500 },
+            tap("Start"),
+          ],
         },
         {
           part: "It asks",
@@ -393,13 +409,17 @@ export const journeys = (): Journey[] => {
               for (const n of [0, 1]) {
                 const picture = pasted(n);
                 const drawn = decodeURIComponent(picture.slice(picture.indexOf(",") + 1));
-                files.items.add(new File([drawn], `shot${String(n)}.svg`, { type: "image/svg+xml" }));
-              }
-              document
-                .querySelector(".comp")
-                ?.dispatchEvent(
-                  new ClipboardEvent("paste", { clipboardData: files, bubbles: true, cancelable: true }),
+                files.items.add(
+                  new File([drawn], `shot${String(n)}.svg`, { type: "image/svg+xml" }),
                 );
+              }
+              document.querySelector(".comp")?.dispatchEvent(
+                new ClipboardEvent("paste", {
+                  clipboardData: files,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
             }),
             { type: ".comp textarea", text: "Make it look like these, in @List" },
             { wait: 1100 },
@@ -457,7 +477,12 @@ export const journeys = (): Journey[] => {
                 ...c,
                 items: [
                   ...c.items,
-                  ...said.map((text, i) => ({ id: `o${String(i)}`, k: "say" as const, text })),
+                  // (a computer's page has room for twice as much)
+                  ...[...said, ...(narrow ? [] : said)].map((text, i) => ({
+                    id: `o${String(i)}`,
+                    k: "say" as const,
+                    text,
+                  })),
                 ],
               }));
             }),
@@ -491,7 +516,10 @@ export const journeys = (): Journey[] => {
             does((w) => {
               const ask = NONE(now());
               w.session("saved", { state: "need", status: "Waiting on you", ask });
-              w.chatSet("saved", (c) => ({ ...c, items: [...c.items, { id: "s3", k: "ask", ask }] }));
+              w.chatSet("saved", (c) => ({
+                ...c,
+                items: [...c.items, { id: "s3", k: "ask", ask }],
+              }));
             }),
           ],
         },
@@ -566,7 +594,11 @@ export const journeys = (): Journey[] => {
       says: "A shell on devbox that stays open.",
       to: "/sessions",
       steps: [
-        { part: "Open", says: "A terminal is a session like the others.", do: [filter("Terminals"), { wait: 500 }, session("~/code")] },
+        {
+          part: "Open",
+          says: "A terminal is a session like the others.",
+          do: [filter("Terminals"), { wait: 500 }, session("~/code")],
+        },
         { says: "The whole width of the screen, down to its edge.", do: { wait: 1900 } },
         {
           part: "Its keys",
@@ -574,8 +606,19 @@ export const journeys = (): Journey[] => {
             ? "The keys a phone's keyboard does not have. They are yours to choose."
             : "What scrolled by can be searched.",
           do: narrow
-            ? [tap("ctrl", ".keys"), { wait: 500 }, tap("ctrl", ".keys"), tap("↑", ".keys"), tap("tab", ".keys")]
-            : [tap("Search scrollback"), { type: "Search scrollback", text: "test" }, { wait: 900 }, tap("Search scrollback", ".hd")],
+            ? [
+                tap("ctrl", ".keys"),
+                { wait: 500 },
+                tap("ctrl", ".keys"),
+                tap("↑", ".keys"),
+                tap("tab", ".keys"),
+              ]
+            : [
+                tap("Search scrollback"),
+                { type: "Search scrollback", text: "test" },
+                { wait: 900 },
+                tap("Search scrollback", ".hd"),
+              ],
         },
         {
           says: "One finger scrolls, two make the letters larger, one that stays selects.",
@@ -598,7 +641,15 @@ export const journeys = (): Journey[] => {
         {
           part: "An agent's own",
           says: "Every agent has one too, behind its chat.",
-          do: [leave("/sessions"), filter("All"), session("Session list"), { wait: 700 }, view("Terminal"), { wait: 1900 }, view("Chat")],
+          do: [
+            leave("/sessions"),
+            filter("All"),
+            session("Session list"),
+            { wait: 700 },
+            view("Terminal"),
+            { wait: 1900 },
+            view("Chat"),
+          ],
         },
         {
           part: "The end",
@@ -641,7 +692,7 @@ export const journeys = (): Journey[] => {
           says: "Touch an element, and say what you think of it.",
           do: comment("b3", "Say what happens without Access."),
         },
-        { says: "One for the drawing.", do: comment("b5", "The PIN goes in here too.") },
+        { says: "One for the drawing.", do: comment("b5", "The passcode goes in here too.") },
         {
           says: "They wait until all of them are sent together.",
           do: [...comment("b9", "How long does it stay locked?"), { wait: 700 }],
@@ -698,8 +749,12 @@ export const journeys = (): Journey[] => {
           do: [
             does((w) => {
               planned(w, "done");
-              w.act({ do: "artifact-version", artifact: "passkey", version: 1 }).catch(() => undefined);
-              w.act({ do: "artifact-version", artifact: "passkey", version: 3 }).catch(() => undefined);
+              w.act({ do: "artifact-version", artifact: "passkey", version: 1 }).catch(
+                () => undefined,
+              );
+              w.act({ do: "artifact-version", artifact: "passkey", version: 3 }).catch(
+                () => undefined,
+              );
             }),
             { wait: 500 },
             tap("Versions"),
@@ -709,7 +764,10 @@ export const journeys = (): Journey[] => {
             tap(".dver .btn.p"),
           ],
         },
-        { says: "As plain markdown, to take along.", do: [{ wait: 800 }, tap("Markdown"), { wait: 1400 }, tap("Markdown")] },
+        {
+          says: "As plain markdown, to take along.",
+          do: [{ wait: 800 }, tap("Markdown"), { wait: 1400 }, tap("Markdown")],
+        },
         {
           part: "More than one",
           says: "It wrote three. The one it touched lights up.",
@@ -719,7 +777,10 @@ export const journeys = (): Journey[] => {
             }),
             { wait: 600 },
             does((w) => {
-              w.session("passkey", { artifacts: ["passkey", "reader", "rules"], artifact: "reader" });
+              w.session("passkey", {
+                artifacts: ["passkey", "reader", "rules"],
+                artifact: "reader",
+              });
             }),
             { wait: 1200 },
             tap(".dchip.lit"),
@@ -784,10 +845,24 @@ export const journeys = (): Journey[] => {
             { wait: 1000 },
           ],
         },
-        { part: "Find one", says: "By its repository, or by a word in it.", do: [filter("moi"), { wait: 900 }, filter("All"), { type: "Search artifacts", text: "plan" }, { wait: 900 }] },
+        {
+          part: "Find one",
+          says: "By its repository, or by a word in it.",
+          do: [
+            filter("moi"),
+            { wait: 900 },
+            filter("All"),
+            { type: "Search artifacts", text: "plan" },
+            { wait: 900 },
+          ],
+        },
         {
           says: "Nothing has this word.",
-          do: [{ type: "Search artifacts", text: "xylophone" }, { wait: 1200 }, { type: "Search artifacts", text: "" }],
+          do: [
+            { type: "Search artifacts", text: "xylophone" },
+            { wait: 1200 },
+            { type: "Search artifacts", text: "" },
+          ],
         },
         {
           part: "Pin and delete",
@@ -804,7 +879,15 @@ export const journeys = (): Journey[] => {
         {
           says: "Deleted at once, because it can be taken back.",
           do: narrow
-            ? [tap('[data-key="fonts"] .cover8'), { wait: 700 }, tap("More"), { wait: 500 }, tap("Delete", ".menu"), { wait: 900 }, tap("Undo")]
+            ? [
+                tap('[data-key="fonts"] .cover8'),
+                { wait: 700 },
+                tap("More"),
+                { wait: 500 },
+                tap("Delete", ".menu"),
+                { wait: 900 },
+                tap("Undo"),
+              ]
             : [tap('[data-key="fonts"] .del8'), { wait: 900 }, tap("Undo")],
         },
         {
@@ -879,7 +962,12 @@ export const journeys = (): Journey[] => {
         },
         {
           says: "A link to one that nobody has written yet offers to start it.",
-          do: [{ wait: 1200 }, go("/artifacts/~Release%20checklist"), { wait: 1500 }, tap("Start it")],
+          do: [
+            { wait: 1200 },
+            go("/artifacts/~Release%20checklist"),
+            { wait: 1500 },
+            tap("Start it"),
+          ],
         },
       ],
     },
@@ -892,9 +980,34 @@ export const journeys = (): Journey[] => {
         scene(w, "shots");
       },
       steps: [
-        { part: "Pictures", says: "It took a picture of every screen it changed.", do: [{ wait: 800 }, tap(".msgs .strip")] },
-        { says: "By size, and by day and night.", do: [{ wait: 800 }, filter("Phone"), { wait: 700 }, filter("Night"), { wait: 700 }, filter("Day"), { wait: 500 }, filter("All")] },
-        { part: "Before and after", says: "One line between before and after, to pull across.", do: [tap(".shg figure:nth-child(2) .pic"), { wait: 800 }, { drag: ".ba .hd2", by: [-110, 0] }, { drag: ".ba .hd2", by: [190, 0] }] },
+        {
+          part: "Pictures",
+          says: "It took a picture of every screen it changed.",
+          do: [{ wait: 800 }, tap(".msgs .strip")],
+        },
+        {
+          says: "By size, and by day and night.",
+          do: [
+            { wait: 800 },
+            filter("Phone"),
+            { wait: 700 },
+            filter("Night"),
+            { wait: 700 },
+            filter("Day"),
+            { wait: 500 },
+            filter("All"),
+          ],
+        },
+        {
+          part: "Before and after",
+          says: "One line between before and after, to pull across.",
+          do: [
+            tap(".shg figure:nth-child(2) .pic"),
+            { wait: 800 },
+            { drag: ".ba .hd2", by: [-110, 0] },
+            { drag: ".ba .hd2", by: [190, 0] },
+          ],
+        },
         {
           part: "A note on it",
           says: "Touch a place in it, and write what is wrong there.",
@@ -908,7 +1021,11 @@ export const journeys = (): Journey[] => {
             tap(/^Send to/),
           ],
         },
-        { part: "The files", says: "And what it wrote, line by line.", do: [go("/sessions/saved/changes"), { wait: 900 }, tap(".filec .srow"), { wait: 900 }] },
+        {
+          part: "The files",
+          says: "And what it wrote, line by line.",
+          do: [go("/sessions/saved/changes"), { wait: 900 }, tap(".filec .srow"), { wait: 900 }],
+        },
         {
           says: "A session that has changed nothing yet.",
           do: [
@@ -930,11 +1047,28 @@ export const journeys = (): Journey[] => {
       says: "Schedules, sleep, and the wake in the morning.",
       to: "/scheduled",
       first: (w) => {
-        w.set({ sessions: sessions().map((s) => (s.state === "run" ? { ...s, state: "idle" as const, status: "Finished" } : s)) });
+        w.set({
+          sessions: sessions().map((s) =>
+            s.state === "run" ? { ...s, state: "idle" as const, status: "Finished" } : s,
+          ),
+        });
       },
       steps: [
-        { part: "A schedule", says: "What starts by itself, with its next time and a switch.", do: [{ wait: 600 }, tap(having(".row .plain", "Morning check"))] },
-        { says: "What it does, how often, when, and with which model.", do: [filter("Weekly"), { wait: 700 }, { choose: "On", to: "Friday" }, { wait: 500 }, tap("Save")] },
+        {
+          part: "A schedule",
+          says: "What starts by itself, with its next time and a switch.",
+          do: [{ wait: 600 }, tap(having(".row .plain", "Morning check"))],
+        },
+        {
+          says: "What it does, how often, when, and with which model.",
+          do: [
+            filter("Weekly"),
+            { wait: 700 },
+            { choose: "On", to: "Friday" },
+            { wait: 500 },
+            tap("Save"),
+          ],
+        },
         { says: "Off for a while, with its switch.", do: tap("Update dependencies in feed is on") },
         {
           part: "It gets tired",
@@ -945,7 +1079,9 @@ export const journeys = (): Journey[] => {
             }),
             { wait: 3200 },
             tap(".zwarn .btn"),
-            does(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))),
+            does(() =>
+              document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })),
+            ),
           ],
         },
         {
@@ -1010,12 +1146,30 @@ export const journeys = (): Journey[] => {
       says: "Passcode, passkeys, the lock, devices and tokens.",
       to: "/settings",
       steps: [
-        { part: "The passcode", says: "Settings: a list, and a page behind each row.", do: [row("Passcode"), { wait: 500 }, row("Change it")] },
-        { says: "Changing it asks for the one there is. He looks at every key.", do: { pad: "246810" } },
+        {
+          part: "The passcode",
+          says: "Settings: a list, and a page behind each row.",
+          do: [row("Passcode"), { wait: 500 }, row("Change it")],
+        },
+        {
+          says: "Changing it asks for the one there is. He looks at every key.",
+          do: { pad: "246810" },
+        },
         { says: "Then the new one, twice.", do: [{ pad: "135791" }, { pad: "135791" }] },
-        { part: "A passkey", says: "Passkeys are listed, added and removed here.", do: [{ wait: 500 }, tap("Add a passkey"), { wait: 1500 }, inRow("MacBook", "Remove")] },
-        { says: "What cannot be undone asks first. Stay leaves it.", do: [{ wait: 700 }, tap("Stay")] },
-        { part: "The lock", says: "This device can ask for the passcode after a while away.", do: [back, tap("Lock"), { wait: 500 }, { pad: "135791" }] },
+        {
+          part: "A passkey",
+          says: "Passkeys are listed, added and removed here.",
+          do: [{ wait: 500 }, tap("Add a passkey"), { wait: 1500 }, inRow("MacBook", "Remove")],
+        },
+        {
+          says: "What cannot be undone asks first. Stay leaves it.",
+          do: [{ wait: 700 }, tap("Stay")],
+        },
+        {
+          part: "The lock",
+          says: "This device can ask for the passcode after a while away.",
+          do: [back, tap("Lock"), { wait: 500 }, { pad: "135791" }],
+        },
         {
           says: "On, after five minutes. Now it is locked.",
           do: [
@@ -1027,14 +1181,63 @@ export const journeys = (): Journey[] => {
             { pad: "111111" },
           ],
         },
-        { says: "Not that one. The right one opens it, with no signal too.", do: [{ wait: 500 }, { pad: "135791" }, { wait: 1400 }] },
-        { part: "Devices", says: "Who is signed in, and when each was last seen.", do: [row("Devices"), { wait: 600 }, inRow("Safari on iPad", "Sign out"), { wait: 600 }, tap("Sign it out")] },
-        { says: "One more comes in with a code, which works once.", do: [{ wait: 600 }, tap("Add a device"), { wait: 1500 }, tap("Done")] },
-        { part: "Tokens", says: "A token opens it for an app or a script. It is shown once.", do: [back, row("API tokens"), { wait: 400 }, { type: "What is the new one for?", text: "Reading list" }, tap("Make a token"), { wait: 900 }, tap("Copy the token")] },
-        { says: "Stopped, it is cut off at once.", do: [{ wait: 500 }, inRow("Morning script", "Stop it"), { wait: 600 }, tap("Stop it")] },
-        { part: "Signed out", says: "Out again, on this device.", do: [{ wait: 500 }, back, row("Devices"), { wait: 400 }, tap("Sign out here"), { wait: 600 }, tap("Sign out")] },
-        { says: "The way in has no words. Somebody guesses.", do: [{ pad: "222222" }, { wait: 400 }, { pad: "333333" }] },
-        { says: "After five wrong ones it waits, and counts down.", do: [{ pad: "444444" }, { pad: "555555" }, { pad: "666666" }, { wait: 2200 }] },
+        {
+          says: "Not that one. The right one opens it, with no signal too.",
+          do: [{ wait: 500 }, { pad: "135791" }, { wait: 1400 }],
+        },
+        {
+          part: "Devices",
+          says: "Who is signed in, and when each was last seen.",
+          do: [
+            row("Devices"),
+            { wait: 600 },
+            inRow("Safari on iPad", "Sign out"),
+            { wait: 600 },
+            tap("Sign it out"),
+          ],
+        },
+        {
+          says: "One more comes in with a code, which works once.",
+          do: [{ wait: 600 }, tap("Add a device"), { wait: 1500 }, tap("Done")],
+        },
+        {
+          part: "Tokens",
+          says: "A token opens it for an app or a script. It is shown once.",
+          do: [
+            back,
+            row("API tokens"),
+            { wait: 400 },
+            { type: "What is the new one for?", text: "Reading list" },
+            tap("Make a token"),
+            { wait: 900 },
+            tap("Copy the token"),
+          ],
+        },
+        {
+          says: "Stopped, it is cut off at once.",
+          do: [{ wait: 500 }, inRow("Morning script", "Stop it"), { wait: 600 }, tap("Stop it")],
+        },
+        {
+          part: "Signed out",
+          says: "Out again, on this device.",
+          do: [
+            { wait: 500 },
+            back,
+            row("Devices"),
+            { wait: 400 },
+            tap("Sign out here"),
+            { wait: 600 },
+            tap("Sign out"),
+          ],
+        },
+        {
+          says: "The way in has no words. Somebody guesses.",
+          do: [{ pad: "222222" }, { wait: 400 }, { pad: "333333" }],
+        },
+        {
+          says: "After five wrong ones it waits, and counts down.",
+          do: [{ pad: "444444" }, { pad: "555555" }, { pad: "666666" }, { wait: 2200 }],
+        },
         {
           says: "A passkey opens it all the same.",
           do: [
@@ -1054,14 +1257,56 @@ export const journeys = (): Journey[] => {
       says: "Night and day, agents, connections, your Mac, repositories.",
       to: "/settings",
       steps: [
-        { part: "Night and day", says: "By day it has another skin. It follows your phone unless you change it.", do: [tap("Night"), { wait: 1800 }, tap("Night")] },
-        { part: "Notifications", says: "What rings, how soon, and not at night.", do: [row("Notifications"), { wait: 500 }, ...(narrow ? [{ choose: "System", to: "Batched" }] : [tap(its(".srow", "System", "Batched"))]), { wait: 600 }, tap("Quiet hours")] },
-        { part: "Agents", says: "Each agent has its own model and effort.", do: [{ wait: 500 }, back, row("Agents"), { wait: 500 }, tap(having(".ag9.cc .srow", "Model")), { wait: 900 }, tap(/^Sonnet 5.6/), { wait: 600 }, tap("High", ".ag9.cc")] },
-        { says: "Codex signs in with a code for its own page.", do: [inRow("Codex", "Change"), { wait: 1100 }, tap(/^A ChatGPT account/), { wait: 1600 }] },
+        {
+          part: "Night and day",
+          says: "By day it has another skin. It follows your phone unless you change it.",
+          do: [tap("Night"), { wait: 1800 }, tap("Night")],
+        },
+        {
+          part: "Notifications",
+          says: "What rings, how soon, and not at night.",
+          do: [
+            row("Notifications"),
+            { wait: 500 },
+            ...(narrow
+              ? [{ choose: "System", to: "Batched" }]
+              : [tap(its(".srow", "System", "Batched"))]),
+            { wait: 600 },
+            tap("Quiet hours"),
+          ],
+        },
+        {
+          part: "Agents",
+          says: "Each agent has its own model and effort.",
+          do: [
+            { wait: 500 },
+            back,
+            row("Agents"),
+            { wait: 500 },
+            tap(having(".ag9.cc .srow", "Model")),
+            { wait: 900 },
+            tap(/^Sonnet 5.6/),
+            { wait: 600 },
+            tap("High", ".ag9.cc"),
+          ],
+        },
+        {
+          says: "Codex signs in with a code for its own page.",
+          do: [inRow("Codex", "Change"), { wait: 1100 }, tap(/^A ChatGPT account/), { wait: 1600 }],
+        },
         { says: "It goes on by itself once you were there.", do: [{ wait: 4300 }, { wait: 2400 }] },
         {
           says: "opencode takes the key of whoever has the models.",
-          do: [inRow("opencode", "Sign in"), { wait: 1100 }, { type: "Find one", text: "router" }, tap(/^OpenRouter/), { wait: 1000 }, { type: "Your OpenRouter key", text: "FAKE-key" }, tap("Go on"), { wait: 3400 }],
+          do: [
+            inRow("opencode", "Sign in"),
+            { wait: 1100 },
+            { type: "Find one", text: "router" },
+            tap(/^OpenRouter/),
+            { wait: 1000 },
+            { type: "Your OpenRouter key", text: "FAKE-key" },
+            tap("Go on"),
+            { wait: 3400 },
+          ],
         },
         {
           says: "And when it is refused, it says so.",
@@ -1069,13 +1314,27 @@ export const journeys = (): Journey[] => {
             inRow("Codex", "Change"),
             { wait: 1000 },
             does((w) => {
-              w.force("agents/cx/in", { v: { step: "failed", text: "That code ran out. Begin again." } });
+              w.force("agents/cx/in", {
+                v: { step: "failed", text: "That code ran out. Begin again." },
+              });
             }),
             { wait: 1700 },
             shut,
           ],
         },
-        { part: "Connections", says: "What every agent can reach beyond its repository.", do: [back, row("Connections"), { wait: 700 }, tap("Add a connection"), { type: "https://mcp.example.com", text: "https://mcp.example.com" }, { wait: 500 }, tap("Continue")] },
+        {
+          part: "Connections",
+          says: "What every agent can reach beyond its repository.",
+          do: [
+            back,
+            row("Connections"),
+            { wait: 700 },
+            tap("Add a connection"),
+            { type: "https://mcp.example.com", text: "https://mcp.example.com" },
+            { wait: 500 },
+            tap("Continue"),
+          ],
+        },
         {
           says: "Its own page did not let DevRex in.",
           do: [
@@ -1088,12 +1347,58 @@ export const journeys = (): Journey[] => {
             tap("Remove it"),
           ],
         },
-        { part: "Your Mac", says: "With your Mac, agents try iPhone apps in its Simulator.", do: [{ wait: 500 }, back, row("Your Mac"), { wait: 700 }, tap("Agents may use it"), { wait: 600 }, inRow("MacBook Pro", "Disconnect"), { wait: 500 }, tap("Disconnect")] },
-        { says: "One line in its terminal connects it again.", do: [{ wait: 500 }, tap("Copy the line")] },
-        { part: "Repositories", says: "All of them, with a light for each. What differs comes first.", do: [back, row("Repositories"), { wait: 900 }, { type: "Find a repository", text: "st" }, { wait: 800 }, { type: "Find a repository", text: "" }, tap(/^Show \d+ more/)] },
-        { says: "Brought up to date at once.", do: [see(having("button", "Sync now")), tap("Sync now"), { wait: 1500 }] },
-        { part: "devbox, keys, about", says: "Its size, and when it sleeps.", do: [back, row("devbox"), { wait: 1100 }] },
-        { says: "The keys under a phone's terminal: drag one, or hold it to change it.", do: [back, row("Terminal keys"), { wait: 500 }, { press: "[data-key8='6']" }, { wait: 700 }, tap("$")] },
+        {
+          part: "Your Mac",
+          says: "With your Mac, agents try iPhone apps in its Simulator.",
+          do: [
+            { wait: 500 },
+            back,
+            row("Your Mac"),
+            { wait: 700 },
+            tap("Agents may use it"),
+            { wait: 600 },
+            inRow("MacBook Pro", "Disconnect"),
+            { wait: 500 },
+            tap("Disconnect"),
+          ],
+        },
+        {
+          says: "One line in its terminal connects it again.",
+          do: [{ wait: 500 }, tap("Copy the line")],
+        },
+        {
+          part: "Repositories",
+          says: "All of them, with a light for each. What differs comes first.",
+          do: [
+            back,
+            row("Repositories"),
+            { wait: 900 },
+            { type: "Find a repository", text: "st" },
+            { wait: 800 },
+            { type: "Find a repository", text: "" },
+            tap(/^Show \d+ more/),
+          ],
+        },
+        {
+          says: "Brought up to date at once.",
+          do: [see(having("button", "Sync now")), tap("Sync now"), { wait: 1500 }],
+        },
+        {
+          part: "devbox, keys, about",
+          says: "Its size, and when it sleeps.",
+          do: [back, row("devbox"), { wait: 1100 }],
+        },
+        {
+          says: "The keys under a phone's terminal: drag one, or hold it to change it.",
+          do: [
+            back,
+            row("Terminal keys"),
+            { wait: 500 },
+            { press: "[data-key8='6']" },
+            { wait: 700 },
+            tap("$"),
+          ],
+        },
         { says: "And what this is.", do: [{ wait: 500 }, back, row("About"), { wait: 1800 }] },
       ],
     },
@@ -1169,7 +1474,11 @@ export const journeys = (): Journey[] => {
             }),
             { wait: 1900 },
             does((w) => {
-              w.rings({ title: "Notification settings page", body: "Should quiet hours be on by default?", path: "/sessions/notify" });
+              w.rings({
+                title: "Notification settings page",
+                body: "Should quiet hours be on by default?",
+                path: "/sessions/notify",
+              });
               w.put(asking());
               w.chatSet("notify", (c) => c);
             }),
@@ -1245,8 +1554,25 @@ export const journeys = (): Journey[] => {
       name: "Finding things",
       says: "The search, the archive, and what comes back from it.",
       steps: [
-        { part: "Search", says: "Everything by its name: ⌘K, or the slash.", on: "computer", do: [does((w) => w.ui()?.find()), { wait: 900 }, { type: "Search or jump to", text: "pass" }, { wait: 900 }, enter(".pal input"), { wait: 900 }] },
-        { part: "Around", says: "Through the pages. The bar's eyes go ahead.", on: "phone", do: [SESSIONS, { wait: 500 }, ARTIFACTS, { wait: 500 }, SETTINGS, { wait: 500 }, HOME] },
+        {
+          part: "Search",
+          says: "Everything by its name: ⌘K, or the slash.",
+          on: "computer",
+          do: [
+            does((w) => w.ui()?.find()),
+            { wait: 900 },
+            { type: "Search or jump to", text: "pass" },
+            { wait: 900 },
+            enter(".pal input"),
+            { wait: 900 },
+          ],
+        },
+        {
+          part: "Around",
+          says: "Through the pages. The bar's eyes go ahead.",
+          on: "phone",
+          do: [SESSIONS, { wait: 500 }, ARTIFACTS, { wait: 500 }, SETTINGS, { wait: 500 }, HOME],
+        },
         {
           part: "The archive",
           says: "Every session that ended, with what it did.",
@@ -1263,8 +1589,22 @@ export const journeys = (): Journey[] => {
             { wait: 1500 },
           ],
         },
-        { part: "A word in it", says: "Search goes through prompts and transcripts.", do: [{ type: "Search prompts and transcripts", text: "firewalld" }, { wait: 1200 }, { type: "Search prompts and transcripts", text: "dinosaur" }, { wait: 1500 }, { type: "Search prompts and transcripts", text: "" }] },
-        { part: "Go on with it", says: "One that ended goes on where it stopped.", do: [tap(its(".hc", "Boot screen", "Resume")), { wait: 1400 }] },
+        {
+          part: "A word in it",
+          says: "Search goes through prompts and transcripts.",
+          do: [
+            { type: "Search prompts and transcripts", text: "firewalld" },
+            { wait: 1200 },
+            { type: "Search prompts and transcripts", text: "dinosaur" },
+            { wait: 1500 },
+            { type: "Search prompts and transcripts", text: "" },
+          ],
+        },
+        {
+          part: "Go on with it",
+          says: "One that ended goes on where it stopped.",
+          do: [tap(its(".hc", "Boot screen", "Resume")), { wait: 1400 }],
+        },
         {
           part: "None left",
           says: "And when nothing is left of one, that is said too.",

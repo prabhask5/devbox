@@ -28,9 +28,10 @@ export const partOf = (parts: Part[], step: number): number =>
 export const readingTime = (words: string): number => Math.min(4600, 1150 + words.length * 42);
 
 type Lengths = Record<"phone" | "computer", Record<string, number[]>>;
+const LENGTHS: Lengths = lengths;
 /** How long each step takes: as it was measured (lengths.mjs), and guessed for one that is newer. */
 export function lengthsOf(j: Journey, wide: boolean): number[] {
-  const measured = (lengths as Lengths)[wide ? "computer" : "phone"][j.id] ?? [];
+  const measured = LENGTHS[wide ? "computer" : "phone"][j.id] ?? [];
   const does = (s: Step): number =>
     s.do === undefined ? 0 : Array.isArray(s.do) ? s.do.length : 1;
   return j.steps.map((s, i) =>

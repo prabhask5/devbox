@@ -99,8 +99,7 @@ function useWake(wake: Wake): { began: number; part: number } {
     at.current = { phase: wake.phase, part: wake.part, t: now, began: now - had };
   } else if (at.current.phase !== wake.phase)
     at.current = { phase: wake.phase, part: wake.part, t: now, began: now };
-  else if (at.current.part !== wake.part)
-    at.current = { ...at.current, part: wake.part, t: now };
+  else if (at.current.part !== wake.part) at.current = { ...at.current, part: wake.part, t: now };
   const each = Math.max(500, wake.each?.[wake.phase] ?? wake.usual / 5);
   // It nears the end of its part and never reaches it by itself.
   const gone = (now - at.current.t) / each;
@@ -196,13 +195,7 @@ export function PowerUp({
             <div key={p.name} class={is} style={{ "--p": is === "on" ? part.toFixed(3) : "0" }}>
               <i class="ph9">{ICON.tick}</i>
               <b>{p.name}</b>
-              <span>
-                {is === "ok"
-                  ? secs(tookOf(i))
-                  : is === "on"
-                    ? secs(here)
-                    : ""}
-              </span>
+              <span>{is === "ok" ? secs(tookOf(i)) : is === "on" ? secs(here) : ""}</span>
             </div>
           );
         })}
@@ -230,9 +223,17 @@ function Repos({ list, synced }: { list: RepoSync[]; synced: number }): JSX.Elem
         {plural(list.length, "repo")}
       </p>
       <div>
-        <ul style={{ transform: `translateY(${String(-Math.min(most, Math.max(0, at - 1)) * ROW)}px)` }}>
+        <ul
+          style={{
+            transform: `translateY(${String(-Math.min(most, Math.max(0, at - 1)) * ROW)}px)`,
+          }}
+        >
           {list.map((r) => (
-            <li key={r.name} class={r.state} style={{ "--f": String(r.state === "ok" ? 1 : r.part) }}>
+            <li
+              key={r.name}
+              class={r.state}
+              style={{ "--f": String(r.state === "ok" ? 1 : r.part) }}
+            >
               <i>
                 {r.state === "wait" ? (
                   <u />

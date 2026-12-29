@@ -246,7 +246,9 @@ function Agent({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
   const as = (v: View): string =>
     slide?.from === v ? `slA ${back}` : slide?.to === v ? `slB ${back}` : "";
   const shows = slide === undefined ? view : slide.from;
-  const panel = <DocSide s={s} chat={chat} artifacts={artifacts} open={open} choose={choose} lit={lit} />;
+  const panel = (
+    <DocSide s={s} chat={chat} artifacts={artifacts} open={open} choose={choose} lit={lit} />
+  );
   const sess = useRef<HTMLDivElement>(null);
   return (
     <>
@@ -393,7 +395,10 @@ function DocSide({
 }): JSX.Element {
   const { backend, phone } = useUi();
   const [tab, turn] = useState<(typeof TABS)[number]>("Artifacts");
-  const { value: artifact } = useLive<Artifact>(backend, open == null ? undefined : `artifacts/${open}`);
+  const { value: artifact } = useLive<Artifact>(
+    backend,
+    open == null ? undefined : `artifacts/${open}`,
+  );
   const gone = (artifact?.deleted ?? 0) > 0;
   const { tools, raw, at, see } = useTools(gone ? undefined : artifact);
   const names = open == null ? [] : [open, ...s.artifacts.filter((d) => d !== open)];
@@ -491,7 +496,12 @@ function DocSide({
           ) : artifact === undefined ? (
             <div class="dsc" />
           ) : (
-            <Turned key={artifact.id} artifact={artifact} raw={raw} {...(at === undefined ? {} : { at })} />
+            <Turned
+              key={artifact.id}
+              artifact={artifact}
+              raw={raw}
+              {...(at === undefined ? {} : { at })}
+            />
           )}
           {artifact === undefined || gone || open === null ? null : (
             <>

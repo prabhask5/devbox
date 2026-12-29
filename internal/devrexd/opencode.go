@@ -879,7 +879,7 @@ func (c *openCode) as(v map[string]any) map[string]any {
 		}
 	}
 	if k.Effort != "" {
-		v["variant"] = strings.ToLower(k.Effort)
+		v["variant"] = effortWord(k.Effort)
 	}
 	return v
 }

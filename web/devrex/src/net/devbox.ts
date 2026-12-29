@@ -642,8 +642,7 @@ export class Devbox implements Backend {
       path: string,
       body?: unknown,
       change: () => () => void = none,
-    ): Promise<Done> =>
-      this.at(change, () => http.call(method, path, body) as Promise<Done>);
+    ): Promise<Done> => this.at(change, () => http.call(method, path, body) as Promise<Done>);
     switch (a.do) {
       case "answer":
         return call(

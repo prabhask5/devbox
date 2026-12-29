@@ -37,7 +37,13 @@ function Out({ at }: { at: Extract<At, { is: "out" | "removed" }> }): JSX.Elemen
   const link = usePart((s) => s.link);
   useEffect(() => {
     if (at.is === "removed")
-      say({ text: "You are signed out.", about: "Sign in to go on.", ms: 6000, mood: "sleep", key: "out" });
+      say({
+        text: "You are signed out.",
+        about: "Sign in to go on.",
+        ms: 6000,
+        mood: "sleep",
+        key: "out",
+      });
   }, [at.is]);
   useEffect(() => {
     if (link !== undefined)
@@ -121,7 +127,8 @@ function First({ later = false }: { later?: boolean }): JSX.Element {
       );
   }, [step]);
   const at = { code: 0, key: 1, phone: 2 }[step];
-  const typed = step === "code" ? (choice.typed / choice.of) * 0.5 + (choice.step === "again" ? 0.5 : 0) : 0;
+  const typed =
+    step === "code" ? (choice.typed / choice.of) * 0.5 + (choice.step === "again" ? 0.5 : 0) : 0;
   const done = useRise((at + (step === "code" ? typed : 0.12)) / 3, at / 3);
   if (step === "code")
     return (
@@ -149,7 +156,8 @@ function First({ later = false }: { later?: boolean }): JSX.Element {
         <Scene name="key" />
         <h2>Add a passkey?</h2>
         <p>
-          Then Face ID or Touch ID opens DevRex here. Your passcode goes on working, on every device.
+          Then Face ID or Touch ID opens DevRex here. Your passcode goes on working, on every
+          device.
         </p>
         <div class="pk">
           <button

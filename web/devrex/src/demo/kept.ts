@@ -7,6 +7,7 @@ export function keep(name: string, v: unknown): void {
     // Without storage it is as it was the first time.
   }
 }
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- whoever kept it knows what it is
 export function read<T>(name: string): T | undefined {
   try {
     const v = sessionStorage.getItem(name);

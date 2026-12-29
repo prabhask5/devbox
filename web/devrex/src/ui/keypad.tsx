@@ -5,7 +5,7 @@ import { Eyes } from "./eyes.tsx";
 import { css } from "./kit.tsx";
 
 export const LEAST = 6;
-export const MOST = 12;
+const MOST = 12;
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /** A passcode as it was looked at: what was wrong with it, and how long none is looked at. */
@@ -303,5 +303,3 @@ export function useChoice({
     ),
   };
 }
-
-export const Busy = (): JSX.Element => <Eyes mood="work" />;

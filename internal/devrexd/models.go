@@ -138,7 +138,7 @@ func (d *Daemon) claudeModels(ctx context.Context) ([]devapi.Model, error) {
 			continue
 		}
 		// "Opus 5.6 · For complex work and everyday tasks · $4/$20 per Mtok"
-		one := devapi.Model{ID: m.Value, Name: m.Name, About: m.About, Efforts: titles(m.Efforts), Default: m.Resolved == usual && usual != ""}
+		one := devapi.Model{ID: m.Value, Name: m.Name, About: m.About, Efforts: efforts(m.Efforts), Default: m.Resolved == usual && usual != ""}
 		if version, about, ok := strings.Cut(m.About, " · "); ok && strings.HasPrefix(version, m.Name) {
 			one.Name = version
 			one.About, _, _ = strings.Cut(about, " · ")
@@ -148,12 +148,27 @@ func (d *Daemon) claudeModels(ctx context.Context) ([]devapi.Model, error) {
 	return models, nil
 }
 
-func titles(words []string) []string {
+func efforts(words []string) []string {
 	out := make([]string, len(words))
 	for i, w := range words {
-		out[i] = title(w)
+		out[i] = effortName(w)
 	}
 	return out
+}
+
+// effortName is an agent's word for how hard it thinks, as a person reads it; effortWord is the way back.
+func effortName(word string) string {
+	if word == "xhigh" {
+		return "Extra high"
+	}
+	return title(word)
+}
+
+func effortWord(name string) string {
+	if name == "Extra high" {
+		return "xhigh"
+	}
+	return strings.ToLower(name)
 }
 
 // codexTalk is the app server of Codex, spoken with over its input and output.
@@ -262,9 +277,9 @@ func (l codexModelList) models() []devapi.Model {
 		if m.Hidden {
 			continue
 		}
-		o := devapi.Model{ID: m.Model, Name: cmp.Or(m.Name, m.Model), About: strings.TrimSuffix(m.About, "."), Efforts: []string{}, Effort: title(m.Effort), Default: m.Default}
+		o := devapi.Model{ID: m.Model, Name: cmp.Or(m.Name, m.Model), About: strings.TrimSuffix(m.About, "."), Efforts: []string{}, Effort: effortName(m.Effort), Default: m.Default}
 		for _, e := range m.Efforts {
-			o.Efforts = append(o.Efforts, title(e.Name))
+			o.Efforts = append(o.Efforts, effortName(e.Name))
 		}
 		models = append(models, o)
 	}
@@ -366,7 +381,7 @@ func (l openCodeModelList) models(usual string) []devapi.Model {
 			o.Default = o.ID == usual
 			for _, v := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
 				if _, ok := m.Variants[v]; ok {
-					o.Efforts = append(o.Efforts, title(v))
+					o.Efforts = append(o.Efforts, effortName(v))
 				}
 			}
 			models = append(models, o)

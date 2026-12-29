@@ -9,7 +9,11 @@ import { after, frames, reduced } from "../motion.ts";
 
 /** Has a picture drawn into its box, one frame after the other, while it is on the page. */
 function usePicture(
-  make: (box: HTMLElement, rig: Rig, art: typeof import("../mech/pictures.ts")) => {
+  make: (
+    box: HTMLElement,
+    rig: Rig,
+    art: typeof import("../mech/pictures.ts"),
+  ) => {
     draw: (t: number) => void;
     still: number;
   },
@@ -121,6 +125,7 @@ export class Broken extends Component<
     return { bad: e instanceof Error ? e.message : String(e) };
   }
   override componentDidCatch(e: unknown): void {
+    // eslint-disable-next-line no-console -- the page says that it broke, and this says where
     console.error(e);
   }
   override componentDidUpdate(was: { at: string }): void {

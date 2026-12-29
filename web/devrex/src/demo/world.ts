@@ -19,7 +19,17 @@ import type {
   Shot,
   SigningIn,
 } from "../types.ts";
-import { CHANGES, CODEX, MODELS, OPENCODE, fresh, list, planChat, reviewer, saved } from "./chats.ts";
+import {
+  CHANGES,
+  CODEX,
+  MODELS,
+  OPENCODE,
+  fresh,
+  list,
+  planChat,
+  reviewer,
+  saved,
+} from "./chats.ts";
 import type { Ui } from "../context.ts";
 import { artifacts, info, markdown, version } from "./artifacts.ts";
 import { shots } from "./shots.ts";
@@ -328,14 +338,34 @@ const settings = (): Settings => ({
   computers: [{ id: "k1", name: "MacBook Pro", seen: START - 4 * M - 5 * S }],
   devices: [
     { id: "d1", name: "Safari on iPhone", how: "Passcode", kind: "phone", here: true, seen: START },
-    { id: "d2", name: "Chrome on MacBook", how: "Passkey", kind: "computer", here: false, seen: START - 4 * M - 5 * S },
-    { id: "d3", name: "Safari on iPad", how: "Passcode", kind: "tablet", here: false, seen: START - 26 * H },
+    {
+      id: "d2",
+      name: "Chrome on MacBook",
+      how: "Passkey",
+      kind: "computer",
+      here: false,
+      seen: START - 4 * M - 5 * S,
+    },
+    {
+      id: "d3",
+      name: "Safari on iPad",
+      how: "Passcode",
+      kind: "tablet",
+      here: false,
+      seen: START - 26 * H,
+    },
   ],
   passkeys: [
     { id: "p1", name: "MacBook", made: new Date(2026, 11, 3, 9).getTime(), seen: START - 26 * H },
   ],
   tokens: [
-    { id: "t1", name: "Morning script", start: "dr_x2Af", made: START - 40 * H, seen: START - 16 * H },
+    {
+      id: "t1",
+      name: "Morning script",
+      start: "dr_x2Af",
+      made: START - 40 * H,
+      seen: START - 16 * H,
+    },
   ],
   passcode: true,
   digits: 6,
@@ -604,7 +634,11 @@ export class World implements Backend {
       artifacts: this.artifactList(),
       settings: {
         ...settings(),
-        agents: (["cc", "cx", "oc"] as const).map((kind) => ({ kind, signedIn: false, models: [] })),
+        agents: (["cc", "cx", "oc"] as const).map((kind) => ({
+          kind,
+          signedIn: false,
+          models: [],
+        })),
         connections: [],
         computers: [],
         passkeys: [],
@@ -650,7 +684,12 @@ export class World implements Backend {
       this.settings({
         agents: (this.store.state.settings?.agents ?? []).map((a) =>
           a.kind === kind
-            ? { ...a, signedIn: true, plan: PLAN[kind], models: { cc: MODELS, cx: CODEX, oc: OPENCODE }[kind] }
+            ? {
+                ...a,
+                signedIn: true,
+                plan: PLAN[kind],
+                models: { cc: MODELS, cx: CODEX, oc: OPENCODE }[kind],
+              }
             : a,
         ),
       });
@@ -824,7 +863,8 @@ export class World implements Backend {
           { kind: "file", name: "ListRow.tsx", where: "web/sessions", value: "ListRow.tsx" },
           { kind: "file", name: "Saved.tsx", where: "reader", value: "Saved.tsx" },
         ].filter(
-          (f) => w === "" || f.name.toLowerCase().includes(w) || (w === "list" && f.kind === "artifact"),
+          (f) =>
+            w === "" || f.name.toLowerCase().includes(w) || (w === "list" && f.kind === "artifact"),
         );
       }
       case "agents":
@@ -853,7 +893,7 @@ export class World implements Backend {
   }
 
   upload(file: File): Promise<string> {
-    return Promise.resolve(file.name);
+    return Promise.resolve(file.type.startsWith("image/") ? URL.createObjectURL(file) : file.name);
   }
 
   act(a: Act): Promise<Done> {
@@ -1073,7 +1113,10 @@ export class World implements Backend {
           soon(1100, () => {
             const had = this.store.state.settings?.passkeys ?? [];
             this.settings({
-              passkeys: [...had, { id: `p${String(now())}`, name: "This iPhone", made: now(), seen: now() }],
+              passkeys: [
+                ...had,
+                { id: `p${String(now())}`, name: "This iPhone", made: now(), seen: now() },
+              ],
             });
             done({});
           });
@@ -1093,9 +1136,15 @@ export class World implements Backend {
       case "token-make": {
         const had = this.store.state.settings?.tokens ?? [];
         this.settings({
-          tokens: [{ id: `t${String(now())}`, name: a.name, start: "dr_FAKE", made: now() }, ...had],
+          tokens: [
+            { id: `t${String(now())}`, name: a.name, start: "dr_FAKE", made: now() },
+            ...had,
+          ],
         });
-        return Promise.resolve({ id: "dr_FAKEvTn6Yw3bLx9RdE5mHs7J", url: "https://dev.example.com" });
+        return Promise.resolve({
+          id: "dr_FAKEvTn6Yw3bLx9RdE5mHs7J",
+          url: "https://dev.example.com",
+        });
       }
       case "token-stop":
         this.settings({
@@ -1144,7 +1193,9 @@ export class World implements Backend {
           });
         if (a.key === "connection.remove")
           this.settings({
-            connections: (this.store.state.settings?.connections ?? []).filter((c) => c.id !== a.value),
+            connections: (this.store.state.settings?.connections ?? []).filter(
+              (c) => c.id !== a.value,
+            ),
           });
         if (a.key === "computer.remove")
           this.settings({
@@ -1245,7 +1296,10 @@ export class World implements Backend {
         }));
         break;
       case "comment-drop":
-        this.artifact(a.artifact, (d) => ({ ...d, comments_: d.comments_.filter((c) => c.id !== a.id) }));
+        this.artifact(a.artifact, (d) => ({
+          ...d,
+          comments_: d.comments_.filter((c) => c.id !== a.id),
+        }));
         break;
       case "comment-reply":
         this.comment(a.artifact, a.id, { state: "draft", reply: a.text });
@@ -1353,6 +1407,11 @@ export class World implements Backend {
     if (s !== undefined && this.store.state.chats[id] === undefined)
       this.chatSet(id, {
         ...fresh(s.title),
+        ...(s.agent === "cx"
+          ? { models: CODEX, model: "GPT-5.5 Codex", effort: "High" }
+          : s.agent === "oc"
+            ? { models: OPENCODE, model: "Kimi K3", effort: "" }
+            : {}),
         items: [
           ...fresh(s.title).items,
           ...(s.ask === undefined ? [] : [{ id: "ask", k: "ask" as const, ask: s.ask }]),
@@ -1370,7 +1429,7 @@ export class World implements Backend {
           () => {
             sink.data(l + (i < lines.length - 1 ? "\r\n" : ""));
           },
-          (200 + i * 110),
+          200 + i * 110,
         ),
       ),
     );

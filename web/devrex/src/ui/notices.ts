@@ -16,7 +16,7 @@ export function newVersion(reload: () => void): void {
 const SAID = "devrex-home-said";
 /** Once, in Safari on an iPhone: only from the Home Screen has it the whole screen, and can ring. */
 export function offerHome(): void {
-  if (asApp() || !/iPhone/.test(navigator.userAgent)) return;
+  if (asApp() || !navigator.userAgent.includes("iPhone")) return;
   try {
     if (localStorage.getItem(SAID) !== null) return;
     localStorage.setItem(SAID, "1");

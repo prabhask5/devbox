@@ -26,7 +26,7 @@ export const CODEX: Model[] = [
     id: "gpt-5.5-codex",
     name: "GPT-5.5 Codex",
     about: "Made for code",
-    efforts: ["Low", "Medium", "High", "Xhigh"],
+    efforts: ["Low", "Medium", "High", "Extra high"],
     effort: "Medium",
     default: true,
   },
@@ -37,12 +37,24 @@ export const CODEX: Model[] = [
     efforts: ["Minimal", "Low", "Medium", "High"],
     effort: "Medium",
   },
-  { id: "gpt-5.5-mini", name: "GPT-5.5 mini", about: "Quicker", efforts: ["Medium", "High"], effort: "Medium" },
+  {
+    id: "gpt-5.5-mini",
+    name: "GPT-5.5 mini",
+    about: "Quicker",
+    efforts: ["Medium", "High"],
+    effort: "Medium",
+  },
 ];
 export const OPENCODE: Model[] = [
   { id: "openrouter/kimi-k3", name: "Kimi K3", about: "OpenRouter", efforts: [], default: true },
   { id: "openrouter/qwen-4-coder", name: "Qwen 4 Coder", about: "OpenRouter", efforts: [] },
-  { id: "openrouter/glm-5", name: "GLM 5", about: "OpenRouter", efforts: ["Low", "High"], effort: "Low" },
+  {
+    id: "openrouter/glm-5",
+    name: "GLM 5",
+    about: "OpenRouter",
+    efforts: ["Low", "High"],
+    effort: "Low",
+  },
 ];
 const COMMANDS = [
   { name: "review", about: "Read the changes with fresh eyes" },
@@ -363,7 +375,7 @@ const DOC = (more: Partial<Tool>): Omit<Tool, "id"> => ({
   ...more,
 });
 const ASKED = you("p0", "Make a plan for signing in with a passkey. Don't build anything yet.");
-const HERE = "The plan is beside us. The one thing I'd look at first is the PIN rule.";
+const HERE = "The plan is beside us. The one thing I'd look at first is the passcode rule.";
 export type PlanScene =
   "asked" | "writes" | "done" | "sent" | "changing" | "changed" | "start" | "reads" | "builds";
 export function planChat(k: PlanScene): Chat {
@@ -380,7 +392,11 @@ export function planChat(k: PlanScene): Chat {
       case "done":
         return [
           ASKED,
-          tools("p2", did("Read", "gateway/auth.go", 0.1), DOC({ said: "new", artifact: "passkey" })),
+          tools(
+            "p2",
+            did("Read", "gateway/auth.go", 0.1),
+            DOC({ said: "new", artifact: "passkey" }),
+          ),
           say("p3", HERE),
         ];
       case "sent":
@@ -402,12 +418,17 @@ export function planChat(k: PlanScene): Chat {
           },
           ...(k === "sent"
             ? []
-            : [tools("p5", DOC(k === "changing" ? {} : { said: "3 changes", artifact: "passkey" }))]),
+            : [
+                tools(
+                  "p5",
+                  DOC(k === "changing" ? {} : { said: "3 changes", artifact: "passkey" }),
+                ),
+              ]),
           ...(k === "changed"
             ? [
                 say(
                   "p6",
-                  "All three are in. Access now sits in front in the drawing, and the PIN allows five tries.",
+                  "All three are in. Access now sits in front in the drawing, and the passcode allows five tries.",
                 ),
               ]
             : []),
@@ -442,7 +463,7 @@ export function planChat(k: PlanScene): Chat {
       { text: "Read the passkey plan", state: "done" },
       { text: "Keep passkeys in gateway.db", state: "now" },
       { text: "Add a passkey from Settings", state: "next" },
-      { text: "PIN and its lock", state: "next" },
+      { text: "The passcode and its lock", state: "next" },
     ],
     files: [
       { path: "auth/passkey.go", added: 88, removed: 0, fresh: true },

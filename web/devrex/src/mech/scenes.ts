@@ -91,10 +91,15 @@ const nut = (x: number, y: number, r: number, size = 1, colour: string = C.line)
 const tick = (x: number, y: number, p: number, colour: string = C.mint, s = 1): string =>
   p <= 0
     ? ""
-    : line(`M${n(x - 8 * s)} ${n(y)}l${n(6 * s)} ${n(6 * s)} ${n(11 * s)}-${n(12 * s)}`, colour, 4 * s, {
-        pathLength: 1,
-        "stroke-dasharray": `${clamp(p).toFixed(2)} 2`,
-      });
+    : line(
+        `M${n(x - 8 * s)} ${n(y)}l${n(6 * s)} ${n(6 * s)} ${n(11 * s)}-${n(12 * s)}`,
+        colour,
+        4 * s,
+        {
+          pathLength: 1,
+          "stroke-dasharray": `${clamp(p).toFixed(2)} 2`,
+        },
+      );
 
 /** A place where a session would stand: a frame of dashes, and what lights up in it. */
 const bay = (x: number, lit: number, card: number): string =>
@@ -124,9 +129,16 @@ const sheet = (x: number, y: number, r: number, printed: number): string =>
     { transform: move(x, y, r) },
     box(-34, -46, 68, 92, 7, { fill: C.ink }),
     ...[0, 1, 2, 3, 4].map((i) =>
-      box(-24, -34 + i * 15, (i === 0 ? 30 : [0, 46, 38, 48, 26][i] ?? 40) * clamp(printed - i), i === 0 ? 7 : 5, 2, {
-        fill: i === 0 ? "#1fa98a" : "#8b94b8",
-      }),
+      box(
+        -24,
+        -34 + i * 15,
+        (i === 0 ? 30 : ([0, 46, 38, 48, 26][i] ?? 40)) * clamp(printed - i),
+        i === 0 ? 7 : 5,
+        2,
+        {
+          fill: i === 0 ? "#1fa98a" : "#8b94b8",
+        },
+      ),
     ),
   );
 
@@ -211,7 +223,9 @@ export const SCENES: Record<SceneName, Scene> = {
       const u = t - i * 0.9;
       const nod = t < 4.5;
       return {
-        head: nod ? moves(u, 0, [0.3, 0.07, 7], [0.5, 0.08, 0]) : moves(t, 0, [4.6, 0.1, -8], [5.7, 0.14, 0]),
+        head: nod
+          ? moves(u, 0, [0.3, 0.07, 7], [0.5, 0.08, 0])
+          : moves(t, 0, [4.6, 0.1, -8], [5.7, 0.14, 0]),
         ex: 4 + (i - 2) * 1.6,
         eye: nod ? (u > 0.32 && u < 0.5 ? "bar" : "calm") : t < 5.7 ? "ready" : "calm",
         core: 0.9 + (nod && u > 0.3 && u < 0.5 ? 0.4 : 0),
@@ -252,7 +266,12 @@ export const SCENES: Record<SceneName, Scene> = {
       ex: moves(t, 4, [0.3, 0.1, 5], [2.5, 0.1, 7], [4.7, 0.1, 9]),
       el: blink(t, 3.6),
       er: blink(t, 3.6),
-      tail: [0, 0, moves(t, 0, [1.4, 0.1, -7], [3.8, 0.1, 0]), moves(t, 0, [1.5, 0.1, -11], [3.9, 0.1, 0])],
+      tail: [
+        0,
+        0,
+        moves(t, 0, [1.4, 0.1, -7], [3.8, 0.1, 0]),
+        moves(t, 0, [1.5, 0.1, -11], [3.9, 0.1, 0]),
+      ],
       core: 0.9,
       iris: Math.floor(t * 3) * 12,
     }),
@@ -264,7 +283,7 @@ export const SCENES: Record<SceneName, Scene> = {
           const u = t - i * 2.2;
           const p = shown(u, 0.4, 2, 0.18);
           return (
-            shape(`M${n(x - 26)} 296l-14-150h80l-14 150Z`, `${C.mint}`, { opacity: 0.12 * p }) +
+            shape(`M${n(x - 26)} 296l-14-150h80l-14 150Z`, C.mint, { opacity: 0.12 * p }) +
             box(x - 32, 284, 64, 15, 7, { fill: p > 0.3 ? C.mint : C.c }) +
             box(x - 22, 196 - 4 * Math.sin(u * 2.4) * p, 44, 44, 14, {
               fill: "none",
@@ -296,7 +315,9 @@ export const SCENES: Record<SceneName, Scene> = {
       floor() +
       line("M398 299V250", C.c, 8) +
       box(314, 84, 168, 168, 16, { fill: "#090c1a", stroke: C.c, "stroke-width": 3 }) +
-      [0, 1, 2].map((i) => dot(332 + i * 13, 102, 4, { fill: [C.cor, C.amb, C.mint][i] ?? C.line })).join("") +
+      [0, 1, 2]
+        .map((i) => dot(332 + i * 13, 102, 4, { fill: [C.cor, C.amb, C.mint][i] ?? C.line }))
+        .join("") +
       line("M334 138l9 8-9 8", MINT, 4) +
       box(352, 140, 11 * typed(t), 9, 3, { fill: "#dbe3f5" }) +
       box(356 + 11 * typed(t), 136, 10, 18, 2, {
@@ -304,7 +325,8 @@ export const SCENES: Record<SceneName, Scene> = {
         opacity: t > 0.5 && t < 4.4 ? 1 : Math.floor(t * 2) % 2,
       }) +
       (t > 2.7 && t < 3.6
-        ? box(334, 168, 92, 7, 3, { fill: CORAL }) + box(334, 184, 60, 7, 3, { fill: CORAL, opacity: 0.5 })
+        ? box(334, 168, 92, 7, 3, { fill: CORAL }) +
+          box(334, 184, 60, 7, 3, { fill: CORAL, opacity: 0.5 })
         : ""),
   },
   // Nothing is planned: it watches a clock, and the clock does not care.
@@ -330,9 +352,14 @@ export const SCENES: Record<SceneName, Scene> = {
         dot(398, 152, 74, { fill: C.a, stroke: C.c, "stroke-width": 6 }) +
         Array.from({ length: 12 }, (_, i) => {
           const a = (i * Math.PI) / 6;
-          return dot(398 + Math.sin(a) * 58, 152 - Math.cos(a) * 58, i % 3 === 0 ? 4 : 2.2, { fill: C.line });
+          return dot(398 + Math.sin(a) * 58, 152 - Math.cos(a) * 58, i % 3 === 0 ? 4 : 2.2, {
+            fill: C.line,
+          });
         }).join("") +
-        group({ transform: `rotate(${n(-50 + t * 1.2)} 398 152)` }, line("M398 152V118", C.ink, 7)) +
+        group(
+          { transform: `rotate(${n(-50 + t * 1.2)} 398 152)` },
+          line("M398 152V118", C.ink, 7),
+        ) +
         group({ transform: `rotate(${n(120 + t * 4)} 398 152)` }, line("M398 152V104", C.ink, 5)) +
         group({ transform: `rotate(${n(s)} 398 152)` }, line("M398 166V98", C.mint, 3)) +
         dot(398, 152, 6, { fill: C.mint })
@@ -393,7 +420,9 @@ export const SCENES: Record<SceneName, Scene> = {
       scan: t < 4.4 ? (t / 1.1) % 1 : -1,
       tail: [0, 0, t > 4.4 && t < 5 ? -7 : 0, t > 4.4 && t < 5 ? -11 : 0],
       hx: moves(t, 0, [4.5, 0.08, -5], [4.64, 0.08, 5], [4.78, 0.08, 0]),
-      lit: five((i) => (t < 4.4 ? 0.3 + 0.7 * clamp(1 - Math.abs(((t * 4) % 7) - 1 - i) * 0.7) : 0.8)),
+      lit: five((i) =>
+        t < 4.4 ? 0.3 + 0.7 * clamp(1 - Math.abs(((t * 4) % 7) - 1 - i) * 0.7) : 0.8,
+      ),
     }),
     back: (t) => {
       const y = 97 + sweep(t) * 74;
@@ -405,8 +434,15 @@ export const SCENES: Record<SceneName, Scene> = {
             const cy = 74 + i * 56;
             const near = lit * clamp(1 - Math.abs(cy + 21 - (y + 20)) / 42);
             return (
-              box(356, cy, 112, 44, 10, { fill: near > 0.4 ? C.c : C.a, stroke: C.c, "stroke-width": 3, "stroke-dasharray": "8 7" }) +
-              line(`M405 ${n(cy + 17)}q0-7 7-7t7 6q0 5-7 8v2M412 ${n(cy + 33)}v.5`, C.mint, 3.5, { opacity: near })
+              box(356, cy, 112, 44, 10, {
+                fill: near > 0.4 ? C.c : C.a,
+                stroke: C.c,
+                "stroke-width": 3,
+                "stroke-dasharray": "8 7",
+              }) +
+              line(`M405 ${n(cy + 17)}q0-7 7-7t7 6q0 5-7 8v2M412 ${n(cy + 33)}v.5`, C.mint, 3.5, {
+                opacity: near,
+              })
             );
           })
           .join("") +
@@ -437,14 +473,21 @@ export const SCENES: Record<SceneName, Scene> = {
         (t > 0.5 && up < 1
           ? group(
               { opacity: 1 - up * up },
-              sheet(400 + Math.sin(up * 6) * 16, 262 - p * 78 - up * 190, Math.sin(up * 7) * 9, p * 5),
+              sheet(
+                400 + Math.sin(up * 6) * 16,
+                262 - p * 78 - up * 190,
+                Math.sin(up * 7) * 9,
+                p * 5,
+              ),
             )
           : "") +
         box(340, 236, 120, 63, 14, { fill: C.a, stroke: C.c, "stroke-width": 3 }) +
         box(356, 246, 88, 8, 4, { fill: C.c }) +
         [0, 1, 2]
           .map((i) =>
-            dot(362 + i * 18, 278, 5, { fill: t > 0.6 && t < 3.4 && Math.floor(t * 6) % 3 === i ? C.mint : C.c }),
+            dot(362 + i * 18, 278, 5, {
+              fill: t > 0.6 && t < 3.4 && Math.floor(t * 6) % 3 === i ? C.mint : C.c,
+            }),
           )
           .join("")
       );
@@ -512,7 +555,11 @@ export const SCENES: Record<SceneName, Scene> = {
       const lit = t > 2.4 && t < 3 ? flicker(t, 2.4, "1010010") : 0;
       return (
         floor() +
-        box(420, 162, 56, 74, 14, { fill: C.a, stroke: lit > 0 ? C.mint : C.c, "stroke-width": 3 }) +
+        box(420, 162, 56, 74, 14, {
+          fill: C.a,
+          stroke: lit > 0 ? C.mint : C.c,
+          "stroke-width": 3,
+        }) +
         dot(440, 192, 5, { fill: C.line }) +
         dot(456, 192, 5, { fill: C.line }) +
         box(444, 212, 8, 8, 4, { fill: lit > 0 ? C.mint : C.cor }) +
@@ -672,7 +719,10 @@ export const SCENES: Record<SceneName, Scene> = {
         dot(426, 254, 13, { fill: t > 0.68 && t < 1 ? C.mint : C.c }) +
         box(388, 164, 76, 12, 6, { fill: C.c }) +
         group(
-          { transform: `translate(${n(-out * 62 - off * 40)} ${n(off * 96)}) rotate(${n(-off * 24)} 380 170)`, opacity: 1 - off },
+          {
+            transform: `translate(${n(-out * 62 - off * 40)} ${n(off * 96)}) rotate(${n(-off * 24)} 380 170)`,
+            opacity: 1 - off,
+          },
           box(388, 151, 84 * clamp(out * 1.6), 38, 6, { fill: C.mint }),
           line("M398 170h7M412 170h26", "#0b1a17", 5, { opacity: clamp(out * 1.6 - 0.4) }),
         )
@@ -694,16 +744,29 @@ export const SCENES: Record<SceneName, Scene> = {
     back: (t) => {
       const beam = (x: number, y: number, at: number): string => {
         const p = clamp(((t - at) % 1.35) / 1.1);
-        return t < at || t > at + 2.7 ? "" : dot(292 + (x - 292) * p, 98 + (y - 98) * p, 5, { fill: C.mint, opacity: p < 1 ? 1 : 0 });
+        return t < at || t > at + 2.7
+          ? ""
+          : dot(292 + (x - 292) * p, 98 + (y - 98) * p, 5, {
+              fill: C.mint,
+              opacity: p < 1 ? 1 : 0,
+            });
       };
       return (
         floor() +
-        box(330, 178, 126, 82, 10, { fill: C.b, stroke: t < 2.7 ? C.mint : C.c, "stroke-width": 4 }) +
+        box(330, 178, 126, 82, 10, {
+          fill: C.b,
+          stroke: t < 2.7 ? C.mint : C.c,
+          "stroke-width": 4,
+        }) +
         shape("M314 262h158l10 24H304Z", C.c) +
         box(350, 196, 60, 7, 3, { fill: C.line }) +
         box(350, 211, 84, 7, 3, { fill: C.c }) +
         box(350, 226, 44, 7, 3, { fill: C.c }) +
-        box(414, 40, 58, 108, 13, { fill: C.b, stroke: t > 2.7 ? C.mint : C.c, "stroke-width": 4 }) +
+        box(414, 40, 58, 108, 13, {
+          fill: C.b,
+          stroke: t > 2.7 ? C.mint : C.c,
+          "stroke-width": 4,
+        }) +
         box(433, 48, 20, 5, 2.5, { fill: C.c }) +
         box(425, 66, 36, 6, 3, { fill: C.line }) +
         box(425, 80, 26, 6, 3, { fill: C.c }) +
@@ -722,7 +785,12 @@ export const SCENES: Record<SceneName, Scene> = {
       eye: t > 0.6 && t < 3.3 ? "ready" : "calm",
       jaw: t > 1.8 && t < 3.3 ? 0.25 : 0,
       arm: moves(t, 0, [0.6, 0.1, -24], [3.4, 0.14, 0]),
-      tail: [0, moves(t, 0, [0.6, 0.12, -6], [3.4, 0.12, 0]), moves(t, 0, [0.7, 0.12, -9], [3.5, 0.12, 0]), 0],
+      tail: [
+        0,
+        moves(t, 0, [0.6, 0.12, -6], [3.4, 0.12, 0]),
+        moves(t, 0, [0.7, 0.12, -9], [3.5, 0.12, 0]),
+        0,
+      ],
       el: blink(t, 2.44),
       er: blink(t, 2.44),
       core: t > 2.35 && t < 2.6 ? 1.5 : 0.9,
@@ -735,7 +803,9 @@ export const SCENES: Record<SceneName, Scene> = {
       dot(398, 152, 25, { fill: C.c }) +
       dot(398, 152, 15, { fill: "#090c1a" }) +
       dot(393, 147, 4, { fill: C.mint }) +
-      dot(456, 132, 5, { fill: t > 1.2 && Math.floor(t * 4) % 2 === 0 && t < 2.3 ? C.cor : C.line }),
+      dot(456, 132, 5, {
+        fill: t > 1.2 && Math.floor(t * 4) % 2 === 0 && t < 2.3 ? C.cor : C.line,
+      }),
     front: (t) =>
       t > 2.35 && t < 2.75
         ? box(-110, -64, 600, 390, 0, { fill: "#fff", opacity: 0.85 * (1 - (t - 2.35) / 0.4) })
@@ -763,7 +833,13 @@ export const SCENES: Record<SceneName, Scene> = {
         floor() +
         Array.from({ length: 7 }, (_, i) => {
           const p = (t / 5 + i / 7) % 1;
-          return nut(330 + p * 150, 292 - Math.abs(Math.sin(p * 22)) * 22, p * 700, 0.34, [C.pch, C.lil, C.blu][i % 3]);
+          return nut(
+            330 + p * 150,
+            292 - Math.abs(Math.sin(p * 22)) * 22,
+            p * 700,
+            0.34,
+            [C.pch, C.lil, C.blu][i % 3],
+          );
         }).join("") +
         line(`M262 190L${n(346 + x)} 268`, C.line, 8) +
         shape(`M${n(326 + x)} 262l38 8 18 29h-70Z`, C.amb) +
@@ -821,7 +897,11 @@ export const SCENES: Record<SceneName, Scene> = {
         const colour = [C.mint, C.lil, C.pch, C.amb, C.blu][i % 5] ?? C.mint;
         return i % 3 === 0
           ? nut(x, y, p * 900, 0.42, colour)
-          : box(-6, -3, 12, 6, 2, { fill: colour, transform: move(x, y, p * 800 + i * 40), opacity: 1 - p * p });
+          : box(-6, -3, 12, 6, 2, {
+              fill: colour,
+              transform: move(x, y, p * 800 + i * 40),
+              opacity: 1 - p * p,
+            });
       }).join(""),
   },
   // Two machines that shake on it: a sign-in to an agent.
@@ -829,9 +909,25 @@ export const SCENES: Record<SceneName, Scene> = {
     d: 5.6,
     still: 2.4,
     pose: (t) => ({
-      head: moves(t, 0, [0.5, 0.12, 5], [1.5, 0.08, -4], [1.9, 0.08, 5], [2.3, 0.08, -4], [2.8, 0.12, 0]),
+      head: moves(
+        t,
+        0,
+        [0.5, 0.12, 5],
+        [1.5, 0.08, -4],
+        [1.9, 0.08, 5],
+        [2.3, 0.08, -4],
+        [2.8, 0.12, 0],
+      ),
       ex: 7,
-      arm: moves(t, 0, [0.6, 0.12, -30], [1.5, 0.08, -18], [1.9, 0.08, -34], [2.3, 0.08, -18], [3.1, 0.14, 0]),
+      arm: moves(
+        t,
+        0,
+        [0.6, 0.12, -30],
+        [1.5, 0.08, -18],
+        [1.9, 0.08, -34],
+        [2.3, 0.08, -18],
+        [3.1, 0.14, 0],
+      ),
       eye: t > 1.4 && t < 3.4 ? "ready" : "calm",
       core: t > 1.4 && t < 3.4 ? 1.3 : 0.9,
       el: blink(t, 4.4),
@@ -875,5 +971,7 @@ function typed(t: number): number {
 
 /** The light goes down and up again, from -1 to 1. */
 function sweep(t: number): number {
-  return t < 4.4 ? -Math.cos((t / 4.4) * Math.PI * 2) : moves(t, -1, [4.8, 0.14, -0.3], [6, 0.14, -1]);
+  return t < 4.4
+    ? -Math.cos((t / 4.4) * Math.PI * 2)
+    : moves(t, -1, [4.8, 0.14, -0.3], [6, 0.14, -1]);
 }

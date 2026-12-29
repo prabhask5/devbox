@@ -31,11 +31,16 @@ const AFTER: [string, string][] = [
   ["5", "Five minutes"],
   ["60", "One hour"],
 ];
-export const afterOf = (n: number): string =>
+const afterOf = (n: number): string =>
   (AFTER.find(([v]) => v === String(n))?.[1] ?? "Five minutes").toLowerCase();
 
 /** The mascot over a keypad, looking at the key that was pressed. */
-function Pad({ title, about, pad, look }: {
+function Pad({
+  title,
+  about,
+  pad,
+  look,
+}: {
   title: string;
   about: string;
   pad: JSX.Element;
@@ -69,7 +74,7 @@ function ChangeIt({ all, close }: { all: Settings; close: () => void }): JSX.Ele
   });
   return <Pad title={choice.title} about={choice.about} pad={choice.pad} look="" />;
 }
-export const changePasscode = (ui: Ui, all: Settings): void => {
+const changePasscode = (ui: Ui, all: Settings): void => {
   ui.sheet((close) => <ChangeIt all={all} close={close} />, "Passcode", 400);
 };
 
@@ -159,7 +164,12 @@ export function Passcode({ all }: { all: Settings }): JSX.Element {
       </Card>
       <Card title="Passkeys">
         {all.passkeys.length === 0 && keys.length === 0 ? (
-          <Empty small scene="key" title="No passkey yet" about="Your face or finger opens DevRex then." />
+          <Empty
+            small
+            scene="key"
+            title="No passkey yet"
+            about="Your face or finger opens DevRex then."
+          />
         ) : (
           keys.map(({ item: p, is }) => (
             <Row
@@ -321,7 +331,9 @@ function AddDevice({ close }: { close: () => void }): JSX.Element {
   return (
     <div class="pad9">
       <h3>Add a device</h3>
-      <p class="sub2">Point its camera at this code, or open the link on it. It works once, for ten minutes.</p>
+      <p class="sub2">
+        Point its camera at this code, or open the link on it. It works once, for ten minutes.
+      </p>
       <Qr text={url} />
       {url === undefined ? <Eyes mood="work" /> : <Copy text={url} />}
       <button type="button" class="btn wide" onClick={close}>
@@ -368,7 +380,12 @@ export function Tokens({ all }: { all: Settings }): JSX.Element {
       )}
       {all.tokens.length === 0 && list.length === 0 ? (
         made === undefined ? (
-          <Empty small scene="ticket" title="No token yet" about="Make one, and an app or a script can talk to your devbox." />
+          <Empty
+            small
+            scene="ticket"
+            title="No token yet"
+            about="Make one, and an app or a script can talk to your devbox."
+          />
         ) : null
       ) : (
         <Card>
@@ -430,8 +447,12 @@ export function useAccess(all: Settings): { lock: string; devices: string; token
   const others = all.devices.filter((d) => !d.here).length;
   usePart((s) => s.settings);
   return {
-    lock: lock === undefined ? "Asks for your passcode after five minutes away." : `Asks for your passcode ${lock === 0 ? "at once" : `after ${afterOf(lock)} away`}.`,
-    devices: others === 0 ? "This one" : `This one and ${String(others)} ${plural(others, "other")}`,
+    lock:
+      lock === undefined
+        ? "Asks for your passcode after five minutes away."
+        : `Asks for your passcode ${lock === 0 ? "at once" : `after ${afterOf(lock)} away`}.`,
+    devices:
+      others === 0 ? "This one" : `This one and ${String(others)} ${plural(others, "other")}`,
     tokens: all.tokens.length === 0 ? "None" : `${String(all.tokens.length)} in use`,
   };
 }

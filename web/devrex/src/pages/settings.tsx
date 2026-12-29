@@ -1,7 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
-import type { Ui } from "../context.ts";
 import { useLock } from "../lock.ts";
 import { usePresence } from "../motion.ts";
 import { AGENT, gib, plural, span, wholeGib } from "../text.ts";
@@ -28,7 +27,11 @@ const PAGES = {
     about:
       "For your iPhone app or a script. Whoever has one can start sessions and use the terminal.",
   },
-  agents: { name: "Agents", icon: ICON.sessions, about: "What each one starts with, and who is signed in." },
+  agents: {
+    name: "Agents",
+    icon: ICON.sessions,
+    about: "What each one starts with, and who is signed in.",
+  },
   connections: { name: "Connections", icon: ICON.plug },
   mac: { name: "Your Mac", icon: ICON.mac },
   repositories: { name: "Repositories", icon: ICON.branch },
@@ -47,7 +50,7 @@ const WHEN: { value: When; label: string }[] = [
 const whenOf = (w: When): string => WHEN.find((x) => x.value === w)?.label ?? "";
 
 /** What is said when a server's own sign-in page came back without letting DevRex in. */
-export const REFUSED = "It did not let DevRex in. Sign in again from here";
+const REFUSED = "It did not let DevRex in. Sign in again from here";
 
 type Set = (key: string, value: unknown, change: Partial<All>, said?: string) => void;
 
@@ -163,7 +166,19 @@ function List({ all }: { all: All }): JSX.Element {
           }}
         />
       </Row>
-      {(["passcode", "devices", "tokens", "agents", "connections", "mac", "repositories", "devbox", "keys"] as const).map(to)}
+      {(
+        [
+          "passcode",
+          "devices",
+          "tokens",
+          "agents",
+          "connections",
+          "mac",
+          "repositories",
+          "devbox",
+          "keys",
+        ] as const
+      ).map(to)}
       <Row icon={ICON.play} title="Demo mode" about="Every part of DevRex, on invented data">
         <button
           type="button"
@@ -725,9 +740,11 @@ const SyncButton = ({ busy, go }: { busy: boolean; go: () => void }): JSX.Elemen
 
 function About({ version }: { version: string }): JSX.Element {
   const { backend } = useUi();
-  const to = (href: string): (() => void) => () => {
-    window.open(href, "_blank", "noreferrer");
-  };
+  const to =
+    (href: string): (() => void) =>
+    () => {
+      window.open(href, "_blank", "noreferrer");
+    };
   return (
     <>
       <Empty scene="done" title="DevRex" about={`Version ${version}`} />
@@ -736,7 +753,11 @@ function About({ version }: { version: string }): JSX.Element {
           icon={ICON.raw}
           title="The API's description"
           about="Every address an app or a script can use"
-          press={to(backend.demo ? "https://github.com/prabhask5/devbox/blob/main/docs/iphone-app.md" : "/api/v1/openapi.json")}
+          press={to(
+            backend.demo
+              ? "https://github.com/prabhask5/devbox/blob/main/docs/iphone-app.md"
+              : "/api/v1/openapi.json",
+          )}
         />
         <Row
           icon={ICON.branch}

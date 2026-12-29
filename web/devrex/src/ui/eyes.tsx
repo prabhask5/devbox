@@ -5,7 +5,13 @@ export type Mood = "calm" | "work" | "wide" | "good" | "bad" | "sleep";
 
 /** DevRex's visor by itself, for where the whole of it has no room: in a message, in a button that
  * waits, in the bar at the bottom. The eyes move by the styles alone. */
-export const Eyes = ({ mood = "calm", class: name = "" }: { mood?: Mood; class?: string }): JSX.Element => (
+export const Eyes = ({
+  mood = "calm",
+  class: name = "",
+}: {
+  mood?: Mood;
+  class?: string;
+}): JSX.Element => (
   <svg class={`eyes ${mood} ${name}`} viewBox="0 0 44 26" aria-hidden="true">
     <rect class="vs" x="1" y="1" width="42" height="24" rx="10" />
     <g class="ey">

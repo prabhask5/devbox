@@ -66,7 +66,8 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
     return a === undefined || a === "last" ? (last().agent ?? "cc") : a;
   });
   const [text, type] = useState(
-    o.text ?? (artifact === undefined ? "" : `Read the ${artifact.title}, then build the first step.`),
+    o.text ??
+      (artifact === undefined ? "" : `Read the ${artifact.title}, then build the first step.`),
   );
   const [repo, choose] = useState(last().repo ?? "");
   const [branch, on] = useState<string>();
@@ -270,9 +271,9 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
                   sheet(
                     (shut) => (
                       <ScheduleSheet
-                          close={shut}
-                          first={{ agent: kind, text, repo: place, ...at }}
-                        />
+                        close={shut}
+                        first={{ agent: kind, text, repo: place, ...at }}
+                      />
                     ),
                     "New session, later",
                     500,
@@ -287,13 +288,18 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
       </div>
       <div class="shf">
         <span class="fit">{out ? `${AGENT[kind]} isn't signed in yet` : fit}</span>
-        <button type="button" class="btn p" data-start onClick={
+        <button
+          type="button"
+          class="btn p"
+          data-start
+          onClick={
             out
               ? () => {
                   signInTo(ui, kind);
                 }
               : send
-          }>
+          }
+        >
           {out ? "Sign in" : asleep ? "Power up" : full ? "Start anyway" : "Start"}
         </button>
       </div>

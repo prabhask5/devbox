@@ -20,7 +20,8 @@ export function Artifacts(): JSX.Element {
   if (phone && asleep) return <Asleep />;
   return (
     <Page ready={artifacts !== undefined} of={["artifacts"]} shape={<Shape phone={phone} />}>
-      {artifacts === undefined ? null : artifacts.list.length === 0 && artifacts.bin.length === 0 ? (
+      {artifacts === undefined ? null : artifacts.list.length === 0 &&
+        artifacts.bin.length === 0 ? (
         <None />
       ) : (
         <List artifacts={artifacts} />
@@ -92,7 +93,7 @@ export function AsleepPill({ short = false }: { short?: boolean }): JSX.Element 
 }
 
 function NewDoc({ small = false }: { small?: boolean }): JSX.Element {
-  const { backend, go, toast, refused } = useUi();
+  const { backend, go, refused } = useUi();
   return (
     <button
       type="button"
@@ -472,7 +473,8 @@ export function Reader({ id }: { id: string }): JSX.Element {
       </Page>
     );
   }
-  const blank = artifact?.blocks.length === 0 || (artifact?.blocks.length === 1 && artifact.title === "");
+  const blank =
+    artifact?.blocks.length === 0 || (artifact?.blocks.length === 1 && artifact.title === "");
   return (
     <Page
       ready={artifact !== undefined}

@@ -17,7 +17,7 @@ const OPENS = 1250;
 /** The page a passcode opens. It has no words: DevRex in its ring, the dots, the keys, and the other
  * way in where there is one. It sleeps when devbox does, and while that is not known; each digit
  * lights a part of the ring, and it looks at the key that was pressed. */
-export function Door({
+function Door({
   digits,
   tried,
   busy,
@@ -37,7 +37,15 @@ export function Door({
   const part = typed.n / digits;
   // Asleep it comes up a notch with each digit, as it does when it wakes.
   const stirs = !awake && typed.n > 0;
-  const clip: ClipName = right ? "ready" : tried.n > 0 && typed.n === 0 && awake ? "no" : stirs ? "boot" : awake ? "keys" : "off";
+  const clip: ClipName = right
+    ? "ready"
+    : tried.n > 0 && typed.n === 0 && awake
+      ? "no"
+      : stirs
+        ? "boot"
+        : awake
+          ? "keys"
+          : "off";
   return (
     <section class={`full door ${right ? "right" : ""} ${awake || right ? "" : "dark"}`}>
       <div class="view9">
@@ -127,7 +135,9 @@ export function Locked({ open }: { open: () => void }): JSX.Element {
       digits={kept?.digits ?? LEAST}
       send={(passcode) => {
         send(() =>
-          unlock(passcode, (code) => backend.act({ do: "passcode-check", passcode: code })).then(opens),
+          unlock(passcode, (code) => backend.act({ do: "passcode-check", passcode: code })).then(
+            opens,
+          ),
         );
       }}
       passkey={

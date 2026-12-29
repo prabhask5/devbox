@@ -38,7 +38,7 @@ const parts = (): Head =>
   });
 
 /** One moment of it, on a page of W by H. The icon's middle is 224, 94; its eye is at 258, 97. */
-export function moment(x: CanvasRenderingContext2D, ms: number, W: number, H: number): void {
+function moment(x: CanvasRenderingContext2D, ms: number, W: number, H: number): void {
   const { spines, head, jaw, eye } = parts();
   const u = Math.min(330, W * 0.85) / 240;
   const cy = H * 0.47;
@@ -72,8 +72,7 @@ export function moment(x: CanvasRenderingContext2D, ms: number, W: number, H: nu
     x.globalAlpha = 1;
   }
   x.save();
-  if (roars)
-    x.translate(Math.sin(ms * 0.9) * (1 - roar) * 5, Math.cos(ms * 1.13) * (1 - roar) * 5);
+  if (roars) x.translate(Math.sin(ms * 0.9) * (1 - roar) * 5, Math.cos(ms * 1.13) * (1 - roar) * 5);
   // The camera goes to the eye.
   x.translate(mix(W / 2 + 34 * u, W / 2, into), mix(cy + 3 * u, H / 2, into));
   x.scale(u * zoom, u * zoom);
@@ -100,9 +99,7 @@ export function moment(x: CanvasRenderingContext2D, ms: number, W: number, H: nu
   });
   x.fill(head);
   const wide =
-    ms < 1010
-      ? 0
-      : springs(from(ms, 1010, 1130)) * (1 - 0.72 * eases(from(ms, 1250, 1480)));
+    ms < 1010 ? 0 : springs(from(ms, 1010, 1130)) * (1 - 0.72 * eases(from(ms, 1250, 1480)));
   x.save();
   x.translate(166, 136);
   x.rotate((mix(-4, 15, wide) * Math.PI) / 180);

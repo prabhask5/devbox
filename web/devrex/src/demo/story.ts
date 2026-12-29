@@ -8,7 +8,7 @@ import type { World } from "./world.ts";
 
 const GIB = 1024 ** 3;
 export const MIN = 60_000;
-export const wait = (ms: number): Promise<void> => new Promise((go) => setTimeout(go, ms));
+const wait = (ms: number): Promise<void> => new Promise((go) => setTimeout(go, ms));
 
 /** A session that has just asked something. */
 export const asking = (): Session => ({

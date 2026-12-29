@@ -82,7 +82,11 @@ export function find(what: Find, among = ""): HTMLElement | undefined {
       if (e instanceof HTMLButtonElement && e.disabled) continue;
       const label = (e.getAttribute("aria-label") ?? "").trim();
       const text = e.textContent.trim();
-      if (typeof what === "string" ? text === what || label === what : what.test(text) || what.test(label))
+      if (
+        typeof what === "string"
+          ? text === what || label === what
+          : what.test(text) || what.test(label)
+      )
         return e;
     }
   return undefined;
@@ -108,7 +112,9 @@ export const its =
 
 const field = (what: Find): HTMLElement | undefined => {
   if (typeof what !== "string" || /^[.#[]/.test(what)) return find(what);
-  return [...root().querySelectorAll<HTMLElement>("input, textarea, select, [contenteditable]")].find(
+  return [
+    ...root().querySelectorAll<HTMLElement>("input, textarea, select, [contenteditable]"),
+  ].find(
     (e) =>
       seen(e) &&
       (e.getAttribute("aria-label") === what ||
@@ -267,10 +273,12 @@ export class Hand {
     if ("see" in p) return true;
     e = targetOf(p) ?? e;
     if ("pad" in p) {
-      for (const [i, digit] of [...p.pad].entries()) {
+      for (const [i, digit] of Array.from(p.pad).entries()) {
         // (what was typed before is looked at first, and the dots are empty again)
         if (i === 0) await this.until(() => find(".dots9 .on") === undefined, 3000);
-        const key = [...e.querySelectorAll<HTMLElement>("button")].find((k) => k.textContent === digit);
+        const key = [...e.querySelectorAll<HTMLElement>("button")].find(
+          (k) => k.textContent === digit,
+        );
         if (key === undefined) return false;
         await this.touch(key, i > 0);
         key.click();
@@ -281,7 +289,12 @@ export class Hand {
     if ("drag" in p) return this.drags(e, p.by);
     await this.touch(e, false, "press" in p);
     const r = e.getBoundingClientRect();
-    const at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true };
+    const at = {
+      clientX: r.left + r.width / 2,
+      clientY: r.top + r.height / 2,
+      bubbles: true,
+      cancelable: true,
+    };
     if ("press" in p) {
       e.dispatchEvent(new PointerEvent("pointerdown", { ...at, pointerId: 77 }));
       await wait(620);
@@ -325,10 +338,19 @@ export class Hand {
       );
       const f = this.finger();
       if (!this.fast && f !== null)
-        f.animate([{ translate: `${String(at.clientX)}px ${String(at.clientY)}px`, opacity: 1, scale: 0.72 }], {
-          duration: 1,
-          fill: "forwards",
-        });
+        f.animate(
+          [
+            {
+              translate: `${String(at.clientX)}px ${String(at.clientY)}px`,
+              opacity: 1,
+              scale: 0.72,
+            },
+          ],
+          {
+            duration: 1,
+            fill: "forwards",
+          },
+        );
     };
     send("pointerdown", 0);
     for (let i = 1; i <= 24; i++) {

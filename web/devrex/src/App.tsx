@@ -322,7 +322,14 @@ export function App({
 }
 
 /** The question before something that cannot be undone. DevRex looks over the edge. */
-function Ask({ title, about, verb, mild, do: act, close }: Asks & { close: () => void }): JSX.Element {
+function Ask({
+  title,
+  about,
+  verb,
+  mild,
+  do: act,
+  close,
+}: Asks & { close: () => void }): JSX.Element {
   const { refused } = useUi();
   const [busy, set] = useState(false);
   return (
@@ -332,7 +339,7 @@ function Ask({ title, about, verb, mild, do: act, close }: Asks & { close: () =>
       </div>
       <h3>{title}</h3>
       <p class="sub2">{about}</p>
-      <div class="shf">
+      <div class="shf asks9">
         <button
           type="button"
           class={`btn ${mild === true ? "p" : "dg"}`}

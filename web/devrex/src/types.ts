@@ -182,7 +182,7 @@ export interface PowerNote {
 }
 
 /** What a session has of GitHub's. */
-export interface Machine {
+interface Machine {
   system: "Linux" | "macOS" | "Linux and macOS";
   state: "waits" | "starting" | "up";
   since: number;
@@ -233,7 +233,7 @@ export interface Device {
   seen: number;
 }
 
-export interface Passkey {
+interface Passkey {
   id: string;
   name: string;
   made: number;
@@ -241,7 +241,7 @@ export interface Passkey {
 }
 
 /** What opens the API for a program. */
-export interface Token {
+interface Token {
   id: string;
   name: string;
   start: string;

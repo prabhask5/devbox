@@ -12,7 +12,7 @@ export type Asking = Session & { ask: Ask };
 
 /** A question of an agent: the first in full with its answers, the others as rows. */
 export function Need({ s, lead, is }: { s: Asking; lead: boolean; is: Presence }): JSX.Element {
-  const { backend, go, toast, refused } = useUi();
+  const { backend, go, refused } = useUi();
   const now = useNow();
   const [sent, send] = useState(false);
   const open = (): void => {
@@ -24,12 +24,10 @@ export function Need({ s, lead, is }: { s: Asking; lead: boolean; is: Presence }
   const answer = (text: string): void => {
     if (sent) return;
     send(true);
-    backend
-      .act({ do: "answer", session: s.id, ask: s.ask.id, answers: [[text]] })
-      .catch((e: unknown) => {
-        send(false);
-        refused();
-      });
+    backend.act({ do: "answer", session: s.id, ask: s.ask.id, answers: [[text]] }).catch(() => {
+      send(false);
+      refused();
+    });
   };
   const stopped = s.ask.stopped === true;
   return (

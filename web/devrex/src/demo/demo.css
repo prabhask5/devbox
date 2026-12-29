@@ -297,7 +297,8 @@
   display: grid;
   align-content: start;
   gap: 8px;
-  padding: calc(76px + env(safe-area-inset-top)) 16px calc(24px + 7rem + env(safe-area-inset-bottom));
+  padding: calc(76px + env(safe-area-inset-top)) 16px
+    calc(24px + 7rem + env(safe-area-inset-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--ground);

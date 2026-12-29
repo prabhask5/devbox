@@ -81,15 +81,28 @@ export function Bar({
       if (!moves && time - last < REST_MS) return;
       // (The last of the way at once, or it would be on its way for ever.)
       at.shown =
-        at.drag ?? (Math.abs(apart) < 2e-4 ? far : at.shown + apart * (1 - Math.exp(-(moves ? passed : time - last) / CATCH_UP_MS)));
+        at.drag ??
+        (Math.abs(apart) < 2e-4
+          ? far
+          : at.shown + apart * (1 - Math.exp(-(moves ? passed : time - last) / CATCH_UP_MS)));
       last = time;
       const step = passed / FOLD_MS;
-      at.fold = reduced() ? at.to : at.to > at.fold ? Math.min(at.to, at.fold + step) : Math.max(at.to, at.fold - step);
+      at.fold = reduced()
+        ? at.to
+        : at.to > at.fold
+          ? Math.min(at.to, at.fold + step)
+          : Math.max(at.to, at.fold - step);
       const e = ease(at.fold);
       const form = shape.current;
       if (form === undefined) return;
       const { x, y, w, h } = boxAt(form, e);
-      for (const [name, value] of Object.entries({ x, y, width: w, height: h, rx: cornerAt(form, e) }))
+      for (const [name, value] of Object.entries({
+        x,
+        y,
+        width: w,
+        height: h,
+        rx: cornerAt(form, e),
+      }))
         set(box, name, value.toFixed(2));
       face.style.opacity = String(Math.max(0, 1 - e * 4));
       face.style.visibility = e > 0.4 ? "hidden" : "";
@@ -147,29 +160,42 @@ export function Bar({
     <div class="demo-bar" ref={root} role="region" aria-label="The journey">
       <svg aria-hidden="true">
         <rect />
-        <g class="line">{parts.flatMap(({ name }) => [
+        <g class="line">
+          {parts.flatMap(({ name }) => [
             <path key={`${name}-all`} />,
             <path key={`${name}-done`} class="done" />,
-          ])}</g>
+          ])}
+        </g>
         <path class="stands" d="M-3.5-7v14l10.5-7z" />
       </svg>
       <div class="face" inert={folded}>
         <div class="said-row">
           <p aria-live="polite">
-            <span key={
+            <span
+              key={
                 under === undefined
                   ? `${String(playing.journey)} ${String(player.at())}`
                   : `part ${String(under)}`
-              }>
+              }
+            >
               {under === undefined ? says : parts[under]?.name}
             </span>
           </p>
-          <Key name="Collapse" kind="fold" sign="M20 4l-6 6M14 5v5h5M4 20l6-6M10 19v-5H5" does={() => {
+          <Key
+            name="Collapse"
+            kind="fold"
+            sign="M20 4l-6 6M14 5v5h5M4 20l6-6M10 19v-5H5"
+            does={() => {
               setFolded(true);
-            }} />
-          <Key name="Stop the journey" sign="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" does={() => {
+            }}
+          />
+          <Key
+            name="Stop the journey"
+            sign="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9"
+            does={() => {
               player.stop();
-            }} />
+            }}
+          />
         </div>
         <div class="keys-row">
           <Key
@@ -180,9 +206,14 @@ export function Bar({
               player.back("journey");
             }}
           />
-          <Key name="The part before" sign="M15 5l-7 7 7 7" off={part === 0} does={() => {
+          <Key
+            name="The part before"
+            sign="M15 5l-7 7 7 7"
+            off={part === 0}
+            does={() => {
               player.back("part");
-            }} />
+            }}
+          />
           <Key
             name={playing.held ? "Go on" : "Stand still"}
             sign={playing.held ? "M8 5v14l11-7z" : "M8 5v14M16 5v14"}
@@ -190,12 +221,22 @@ export function Bar({
               player.stand(!playing.held);
             }}
           />
-          <Key name="The next part" sign="M9 5l7 7-7 7" off={part + 1 >= parts.length} does={() => {
+          <Key
+            name="The next part"
+            sign="M9 5l7 7-7 7"
+            off={part + 1 >= parts.length}
+            does={() => {
               player.next("part");
-            }} />
-          <Key name="The next journey" sign="M5 5l10 7-10 7zM19 5v14" off={player.isLast()} does={() => {
+            }}
+          />
+          <Key
+            name="The next journey"
+            sign="M5 5l10 7-10 7zM19 5v14"
+            off={player.isLast()}
+            does={() => {
               player.next("journey");
-            }} />
+            }}
+          />
         </div>
         <div
           class="along"
@@ -226,9 +267,15 @@ export function Bar({
           }}
         />
       </div>
-      <button type="button" class="ring" aria-label="Open the bar" inert={!folded} onClick={() => {
+      <button
+        type="button"
+        class="ring"
+        aria-label="Open the bar"
+        inert={!folded}
+        onClick={() => {
           setFolded(false);
-        }} />
+        }}
+      />
     </div>
   );
 }
@@ -246,9 +293,9 @@ const Key = ({
   kind?: string;
   off?: boolean;
 }): JSX.Element => (
-    <button type="button" class={kind} aria-label={name} title={name} disabled={off} onClick={does}>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d={sign} />
-      </svg>
-    </button>
+  <button type="button" class={kind} aria-label={name} title={name} disabled={off} onClick={does}>
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={sign} />
+    </svg>
+  </button>
 );

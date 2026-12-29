@@ -37,7 +37,10 @@ export function Sidebar({ path }: { path: string }): JSX.Element {
   const load = usePart((s) => s.load);
   const power = usePart((s) => s.power.state);
   const at = NAV.findIndex((n) => n.path === owner(path));
-  const count: Record<string, number | undefined> = { "/sessions": sessions, "/artifacts": artifacts };
+  const count: Record<string, number | undefined> = {
+    "/sessions": sessions,
+    "/artifacts": artifacts,
+  };
   return (
     <nav class="side" aria-label="DevRex">
       <div class="logo">
@@ -346,7 +349,13 @@ export function Away({ line, seen }: { line: LineState; seen: number }): JSX.Ele
     if (line === was) return;
     if (line === "offline") {
       unsay("server");
-      say({ text: "No signal.", about: `You see it as it was ${age} ago.`, ms: 4000, mood: "sleep", key: "signal" });
+      say({
+        text: "No signal.",
+        about: `You see it as it was ${age} ago.`,
+        ms: 4000,
+        mood: "sleep",
+        key: "signal",
+      });
       return;
     }
     if (line === "trying") {
@@ -366,7 +375,13 @@ export function Away({ line, seen }: { line: LineState; seen: number }): JSX.Ele
     }
     unsay("server");
     if (line === "live" && (was === "offline" || was === "trying"))
-      say({ text: "Back online.", about: "Everything is new again.", ms: 4000, mood: "good", key: "signal" });
+      say({
+        text: "Back online.",
+        about: "Everything is new again.",
+        ms: 4000,
+        mood: "good",
+        key: "signal",
+      });
   }, [line]);
   if (line === "live" || line === "reading") return null;
   return (
@@ -413,7 +428,7 @@ export function WhileAsleep({ children }: { children: ComponentChildren }): JSX.
 
 /** devbox sleeps in a minute: it is said on every page, and any key, click or tap calls it off. */
 export function Warning(): JSX.Element | null {
-  const { backend, phone, toast, refused, now } = useUi();
+  const { backend, phone, toast, now } = useUi();
   const until = usePart((s) => s.power.sleeps);
   const [left, count] = useState(60);
   const called = useRef(false);
