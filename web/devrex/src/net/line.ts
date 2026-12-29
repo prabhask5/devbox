@@ -66,7 +66,7 @@ export class Line {
     });
     listen(window, "offline", () => {
       this.drop();
-      this.o.state("offline");
+      this.off();
     });
     listen(document, "visibilitychange", () => {
       clearTimeout(this.hiding);
@@ -121,7 +121,7 @@ export class Line {
 
   private async connect(): Promise<void> {
     if (!navigator.onLine) {
-      this.o.state("offline");
+      this.off();
       return;
     }
     this.say();
@@ -207,7 +207,7 @@ export class Line {
   private later(): void {
     if (!this.on) return;
     if (!navigator.onLine) {
-      this.o.state("offline");
+      this.off();
       return;
     }
     this.say();
@@ -217,6 +217,13 @@ export class Line {
     this.retry = setTimeout(() => {
       void this.connect();
     }, wait);
+  }
+
+  /** There is no signal: nothing to try, and nothing to say but that. */
+  private off(): void {
+    clearTimeout(this.saying);
+    this.saying = undefined;
+    this.o.state("offline");
   }
 
   /** Says that it connects again, once that takes long enough to notice. */

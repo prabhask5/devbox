@@ -1,7 +1,7 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useUi } from "../context.ts";
-import { after, reduced, words as split } from "../motion.ts";
+import { after, later, reduced, words as split } from "../motion.ts";
 import { useLive } from "../store.ts";
 import { AGENT, plural } from "../text.ts";
 import type { Author, Block as BlockData, Comment, Artifact } from "../types.ts";
@@ -105,10 +105,10 @@ function Changing({ md, mine }: { md: string; mine: boolean }): JSX.Element {
   }
   useEffect(() => {
     if (play === undefined) return;
-    const a = after(950, () => {
+    const a = later(950, () => {
       leave(true);
     });
-    const b = after(2600, () => {
+    const b = later(2600, () => {
       set(undefined);
     });
     return () => {

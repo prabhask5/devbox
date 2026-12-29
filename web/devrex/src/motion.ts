@@ -42,12 +42,16 @@ function tween(ms: number, f: (p: number) => void): () => void {
   };
 }
 
-export const after = (ms: number, f: () => void): (() => void) => {
-  const id = setTimeout(f, reduced() ? Math.min(ms, 40) : ms);
+/** After so long, whoever wants less motion too: what somebody reads, or waits for. */
+export const later = (ms: number, f: () => void): (() => void) => {
+  const id = setTimeout(f, ms);
   return () => {
     clearTimeout(id);
   };
 };
+/** After a movement of so long: at once where there is none. */
+export const after = (ms: number, f: () => void): (() => void) =>
+  later(reduced() ? Math.min(ms, 40) : ms, f);
 
 const EASE = "cubic-bezier(.2,.8,.2,1)";
 const easeOut = (p: number): number => 1 - Math.pow(1 - p, 3);

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import type { Act, Backend, Problem } from "./backend.ts";
 import { UiContext, usePart, useUi } from "./context.ts";
 import type { Asks, Begin, Ui } from "./context.ts";
-import { after } from "./motion.ts";
+import { after, later } from "./motion.ts";
 import { Mech } from "./mech/Mech.tsx";
 import { Artifacts, Reader } from "./pages/artifacts.tsx";
 import { Dashboard } from "./pages/dashboard.tsx";
@@ -472,7 +472,7 @@ export function Power({ editor }: { editor?: () => void }): JSX.Element | null {
     was.current = power.state;
     if (from !== "waking" || power.state !== "awake") return;
     keep(true);
-    return after(1700 + 480, () => {
+    return later(1700 + 480, () => {
       keep(false);
     });
   }, [power.state]);

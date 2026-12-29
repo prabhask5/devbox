@@ -1,7 +1,7 @@
 import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import { useUi } from "../context.ts";
-import { after } from "../motion.ts";
+import { later } from "../motion.ts";
 import { ICON } from "./icons.tsx";
 
 /** Something to take along: a press anywhere on it copies it, and its sign says that it did. */
@@ -28,7 +28,7 @@ export function Copy({
         navigator.clipboard.writeText(text).then(
           () => {
             set(true);
-            after(1600, () => {
+            later(1600, () => {
               set(false);
             });
           },

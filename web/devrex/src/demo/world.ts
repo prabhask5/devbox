@@ -270,7 +270,7 @@ export const load = (left = false): Load => ({
 
 const at = (daysAgo: number, h: number): number =>
   new Date(2026, 11, 24 - daysAgo, h, 0, 0).getTime();
-const history = (): Ended[] => [
+export const history = (): Ended[] => [
   {
     id: "h1",
     agent: "cc",
@@ -313,7 +313,7 @@ const history = (): Ended[] => [
   },
 ];
 
-const settings = (): Settings => ({
+export const settings = (): Settings => ({
   notify: { needs: "now", system: "now" },
   quiet: { on: true, from: "22:00", to: "07:00" },
   agents: [
@@ -580,8 +580,10 @@ const query = (path: string): URLSearchParams => new URLSearchParams(path.split(
 export class World implements Backend {
   readonly demo = true;
   readonly store = new Store();
-  /** What the next acts are refused with, to show a refusal. */
+  /** What the next acts are refused with, to show a refusal; "" when they never got there. */
   refuse: string | undefined;
+  /** What is under way does not come to its end yet: a picture sent up, a sleep. */
+  holds = false;
   /** What opens it: in the demo it is 246810 until another is chosen. */
   passcode = "246810";
   /** The sign-in to an agent that is under way, and what its next answer leads to. */
@@ -610,6 +612,7 @@ export class World implements Backend {
     began = performance.now();
     this.refuse = undefined;
     this.wrong = 0;
+    this.holds = false;
     this.waking = {};
     this.forced.clear();
     this.artifacts = artifacts(START);
@@ -893,7 +896,13 @@ export class World implements Backend {
   }
 
   upload(file: File): Promise<string> {
-    return Promise.resolve(file.type.startsWith("image/") ? URL.createObjectURL(file) : file.name);
+    return new Promise((done) => {
+      const there = (): void => {
+        if (this.holds) setTimeout(there, 100);
+        else done(file.type.startsWith("image/") ? URL.createObjectURL(file) : file.name);
+      };
+      there();
+    });
   }
 
   act(a: Act): Promise<Done> {
@@ -901,7 +910,7 @@ export class World implements Backend {
       const why = this.refuse;
       return new Promise((_done, no) => {
         setTimeout(() => {
-          no(new Refused("refused", why));
+          no(new Refused(why === "" ? "line" : "refused", why));
         }, 500);
       });
     }
@@ -1045,7 +1054,7 @@ export class World implements Backend {
                 a.do === "stop-rest" || k.id === a.keeper;
               const left = l.keeping.some((k) => goes(k) && k.leftover);
               this.load({
-                keeping: l.keeping.filter((k) => !goes(k)),
+                keeping: l.keeping.filter((k) => !goes(k) || (a.do === "stop-rest" && k.agent)),
                 ...(left
                   ? {
                       memory: {
@@ -1188,8 +1197,12 @@ export class World implements Backend {
       }
       case "set":
         if (a.key === "connect")
-          return Promise.resolve({
-            id: "bash <(curl -fsS https://dev.example.com/api/v1/connect/FAKE4M2)",
+          return new Promise((done) => {
+            soon(700, () => {
+              done({
+                id: "bash <(curl -fsS https://dev.example.com/api/v1/connect/FAKE4M2)",
+              });
+            });
           });
         if (a.key === "connection.remove")
           this.settings({
@@ -1317,12 +1330,12 @@ export class World implements Backend {
   }
 
   /** What a sleep looks like from the page: upkeep, saving, stopped. */
-  async sleep(ms = 5200): Promise<void> {
+  async sleep(ms = 7000): Promise<void> {
     const mine = (this.waking = {});
     const t0 = performance.now();
     const total = 3.4 * GIB;
     for (;;) {
-      const p = Math.min(1, (performance.now() - t0) / ms);
+      const p = Math.min(this.holds ? 0.94 : 1, (performance.now() - t0) / ms);
       const save = Math.max(0, (p - 0.2) / 0.8);
       this.set({
         power: {
@@ -1343,7 +1356,12 @@ export class World implements Backend {
       await new Promise((r) => setTimeout(r, 60));
       if (this.waking !== mine) return;
     }
-    const again = this.store.state.power.down?.again === true;
+    const { down } = this.store.state.power;
+    const again = down?.again === true;
+    if (down !== undefined)
+      this.set({ power: { ...this.store.state.power, down: { ...down, phase: 2, part: 0 } } });
+    await new Promise((r) => setTimeout(r, 700));
+    if (this.waking !== mine) return;
     this.set({ power: { state: "asleep", since: now() } });
     if (again) void this.wake();
   }

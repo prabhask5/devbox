@@ -6,6 +6,7 @@ import { Mech } from "../mech/Mech.tsx";
 import { reduced, usePresence } from "../motion.ts";
 import { clock, few, gib, size, span, wholeGib } from "../text.ts";
 import type { Load } from "../types.ts";
+import { Empty } from "../ui/empty.tsx";
 import { Eyes } from "../ui/eyes.tsx";
 import { colourOf } from "../ui/gauge.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
@@ -224,11 +225,12 @@ function Full({ load }: { load: Load }): JSX.Element {
           </div>
         ))}
         {keepers.length === 0 ? (
-          <div class="srow">
-            <div>
-              <small>Only agents at work. {sleeps("the last one")}</small>
-            </div>
-          </div>
+          <Empty
+            small
+            scene="sweep"
+            title="Nothing is left running"
+            about={`Only agents at work. ${sleeps("the last one")}`}
+          />
         ) : null}
       </div>
       {log.length === 0 ? null : (

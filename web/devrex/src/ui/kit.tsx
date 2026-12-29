@@ -2,7 +2,7 @@ import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { usePart, useUi } from "../context.ts";
 import { Mech } from "../mech/Mech.tsx";
-import { after, stagger, useRoll, useSize } from "../motion.ts";
+import { after, later, stagger, useRoll, useSize } from "../motion.ts";
 import { Empty } from "./empty.tsx";
 import { ICON } from "./icons.tsx";
 
@@ -293,7 +293,7 @@ export function Page({
     is(false);
     return ready
       ? undefined
-      : after(900, () => {
+      : later(900, () => {
           is(true);
         });
   }, [ready]);
@@ -334,7 +334,7 @@ export function Page({
               onClick={() => {
                 is(false);
                 backend.again();
-                after(1500, () => {
+                later(1500, () => {
                   is(true);
                 });
               }}

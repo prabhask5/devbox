@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { after, reduced } from "../motion.ts";
+import { after, later, reduced } from "../motion.ts";
 import { Eyes } from "./eyes.tsx";
 import type { Mood } from "./eyes.tsx";
 import { ICON } from "./icons.tsx";
@@ -67,7 +67,7 @@ export function Slips(): JSX.Element {
   };
   useEffect(() => {
     if (now?.ms === undefined) return;
-    return after(now.ms, () => {
+    return later(now.ms, () => {
       go(now);
     });
   }, [now?.id]);

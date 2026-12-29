@@ -8,7 +8,7 @@ import type { PowerNote } from "../types.ts";
 import { keepAsApp, newVersion } from "../ui/notices.ts";
 import { unsay } from "../ui/slip.tsx";
 import { notes, plan } from "./artifacts.ts";
-import { NONE } from "./chats.ts";
+import { CHANGES, NONE } from "./chats.ts";
 import { find, having, its } from "./hand.ts";
 import type { Does, Find, Journey } from "./hand.ts";
 import { pasted } from "./shots.ts";
@@ -25,7 +25,7 @@ import {
   works,
   writes,
 } from "./story.ts";
-import { load, now, sessions } from "./world.ts";
+import { history as archive, load, now, sessions, settings } from "./world.ts";
 import type { World } from "./world.ts";
 
 const narrow = matchMedia("(max-width: 899px)").matches;
@@ -68,6 +68,17 @@ const shows = (block: string): void => {
   document
     .querySelector(`.artifact [data-b="${block}"]`)
     ?.scrollIntoView({ block: "center", behavior: "smooth" });
+};
+/** To the top as a thumb brings it there, by the journey's own clock. */
+const up = async (what: string): Promise<void> => {
+  const e = document.querySelector(what);
+  if (e === null) return;
+  const from = e.scrollTop;
+  const began = performance.now();
+  for (let p = 0; p < 1; await new Promise((go) => requestAnimationFrame(go))) {
+    p = Math.min(1, (performance.now() - began) / 600);
+    e.scrollTop = from * (1 - p) ** 3;
+  }
 };
 const block = (id: string, more = ""): string => `.artifact [data-b="${id}"] ${more}`.trim();
 /** Opens an element of an artifact to write in it. */
@@ -117,7 +128,7 @@ export const journeys = (): Journey[] => {
           until: () => document.querySelector(".opening9") === null,
         },
         {
-          says: "The first time, before its server answers: DevRex is on his way to work.",
+          says: "Before its server answers the first time, DevRex is on his way to work.",
           do: [
             { wait: 2600 },
             does((w) => {
@@ -173,10 +184,44 @@ export const journeys = (): Journey[] => {
         { says: "A prompt that nobody typed at.", do: filter("Scheduled") },
         { says: "And a clock with nothing to ring for.", do: ARTIFACTS },
         { says: "No artifact has been printed.", do: HISTORY },
-        { says: "And the archive is empty.", do: [SETTINGS, row("Agents")] },
+        {
+          says: "And the archive is empty.",
+          do: [
+            { wait: 600 },
+            does((w) => {
+              w.settings({ passkeys: [] });
+            }),
+            SETTINGS,
+            row("Passcode"),
+            { wait: 1100 },
+            back,
+            row("API tokens"),
+            { wait: 1100 },
+            back,
+            row("Connections"),
+            { wait: 1100 },
+            back,
+          ],
+        },
+        {
+          says: "No key, no token, no plug. The first repository comes by itself.",
+          do: [
+            does((w) => {
+              w.settings({ repos: [] });
+            }),
+            row("Repositories"),
+            { wait: 1500 },
+            does((w) => {
+              w.settings({ repos: settings().repos });
+            }),
+            { wait: 700 },
+            back,
+            row("Agents"),
+          ],
+        },
         {
           part: "An agent signs in",
-          says: "No agent is signed in. Its own sign-in runs on devbox, its questions are asked here.",
+          says: "No agent is signed in. It signs in on devbox, and its questions come here.",
           do: inRow("Claude Code", "Sign in"),
         },
         { says: "First, how you pay for it.", do: [{ wait: 900 }, tap(/^A subscription/)] },
@@ -221,7 +266,7 @@ export const journeys = (): Journey[] => {
       steps: [
         {
           part: "The first page",
-          says: "The page has the shape of what is coming. If that takes long, DevRex fetches it.",
+          says: "A page has the shape of what is coming. If that takes long, he fetches it.",
           do: [
             { wait: 1500 },
             does((w) => {
@@ -315,16 +360,55 @@ export const journeys = (): Journey[] => {
           says: "When there is no room for another agent, it says so.",
           do: [
             does((w) => {
-              w.load({ ...load(true), room: 0 });
-              document.querySelector(".pg[data-scroll]")?.scrollTo({ top: 0, behavior: "smooth" });
+              const l = load(true);
+              const agent = {
+                id: "k3",
+                name: "Session list",
+                why: "Claude Code is working",
+                leftover: false,
+                bytes: 0,
+                agent: true,
+              };
+              w.load({ ...l, room: 0, keeping: [agent, ...l.keeping] });
+              return up(".pg[data-scroll]");
             }),
-            { wait: 1600 },
+            { wait: 1300 },
+            ...(narrow ? [] : [HOME, { wait: 1200 }, go("/devbox"), { wait: 500 }]),
+            tap("Open anyway"),
+            { wait: 1500 },
+            shut,
+            { wait: 500 },
             see(".ka"),
             tap("Stop everything except agents"),
           ],
         },
-        { says: "All of it at once, except agents.", do: [{ wait: 600 }, tap("Stop them")] },
-        { says: "And there is room again.", do: { wait: 1500 } },
+        {
+          says: "All of it at once, except agents.",
+          do: [
+            { wait: 600 },
+            tap("Stop them"),
+            { wait: 1200 },
+            tap(its(".ka .row", "Session list", "Stop")),
+            { wait: 900 },
+            tap("Stay"),
+          ],
+        },
+        {
+          says: "And there is room again. The floor is swept.",
+          do: [
+            { wait: 700 },
+            does((w) => {
+              const { after: _, ...power } = w.store.state.power;
+              w.load({ keeping: [], room: 1 });
+              w.store.set({ power });
+            }),
+            see(".ka"),
+            { wait: 1800 },
+            does((w) => w.ui()?.begin()),
+            { wait: 1300 },
+            shut,
+          ],
+        },
       ],
     },
     {
@@ -404,7 +488,8 @@ export const journeys = (): Journey[] => {
             tap("Add", ".comp"),
             { wait: 900 },
             tap("Add", ".comp"),
-            does(() => {
+            does((w) => {
+              w.holds = true;
               const files = new DataTransfer();
               for (const n of [0, 1]) {
                 const picture = pasted(n);
@@ -420,6 +505,10 @@ export const journeys = (): Journey[] => {
                   cancelable: true,
                 }),
               );
+            }),
+            tap("Send"),
+            does((w) => {
+              w.holds = false;
             }),
             { type: ".comp textarea", text: "Make it look like these, in @List" },
             { wait: 1100 },
@@ -477,8 +566,7 @@ export const journeys = (): Journey[] => {
                 ...c,
                 items: [
                   ...c.items,
-                  // (a computer's page has room for twice as much)
-                  ...[...said, ...(narrow ? [] : said)].map((text, i) => ({
+                  ...[...said, ...said].map((text, i) => ({
                     id: `o${String(i)}`,
                     k: "say" as const,
                     text,
@@ -487,9 +575,7 @@ export const journeys = (): Journey[] => {
               }));
             }),
             { wait: 500 },
-            does(() => {
-              document.querySelector(".msgs")?.scrollTo({ top: 0, behavior: "smooth" });
-            }),
+            does(() => up(".msgs")),
             { wait: 900 },
             does((w) => {
               w.chatSet("saved", (c) => ({
@@ -531,11 +617,23 @@ export const journeys = (): Journey[] => {
             { wait: 600 },
             does((w) => {
               w.chatSet("saved", (c) =>
-                c.machine === undefined ? c : { ...c, machine: { ...c.machine, here: true } },
+                c.machine === undefined
+                  ? c
+                  : {
+                      ...c,
+                      machine: { ...c.machine, here: true },
+                      items: c.items.map((i) =>
+                        i.k === "tools"
+                          ? { ...i, tools: i.tools.map((t) => ({ ...t, ms: t.ms ?? 660_000 })) }
+                          : i,
+                      ),
+                    },
               );
             }),
-            { wait: 1500 },
-            tap("Run on devbox"),
+            { wait: 1200 },
+            tap("Session details"),
+            { wait: 1100 },
+            tap(/^Run on devbox/, ".goes"),
           ],
         },
         {
@@ -579,11 +677,50 @@ export const journeys = (): Journey[] => {
         },
         {
           says: "What it has done, and what is next.",
-          do: [{ wait: 1200 }, shut, { wait: 500 }, tap("Session details"), tap(/^Close session/)],
+          do: [
+            { wait: 1200 },
+            shut,
+            { wait: 500 },
+            tap("Session details"),
+            tap(/^Run it on a schedule/),
+            { wait: 1100 },
+            shut,
+            does((w) => {
+              w.closing = { commits: 0, files: 0 };
+            }),
+            { wait: 500 },
+            tap("Session details"),
+            tap(/^Close session/),
+          ],
         },
         {
-          says: "Closing says what would be lost, and what goes on.",
-          do: [{ wait: 2600 }, tap(/^Close and lose/)],
+          says: "Closing says what goes with it. Here everything is on GitHub.",
+          do: [
+            { wait: 1800 },
+            shut,
+            does((w) => {
+              w.force("sessions/saved/closing", { bad: { code: "gone", text: "" } });
+            }),
+            { wait: 500 },
+            tap("Session details"),
+            tap(/^Close session/),
+          ],
+        },
+        {
+          says: "When it cannot say, nothing is closed. And this would be lost:",
+          do: [
+            { wait: 1600 },
+            shut,
+            does((w) => {
+              w.unforce("sessions/saved/closing");
+              w.closing = { commits: 2, files: 3 };
+            }),
+            { wait: 500 },
+            tap("Session details"),
+            tap(/^Close session/),
+            { wait: 1900 },
+            tap(/^Close and lose/),
+          ],
         },
         { says: "Closed, and back in the list." },
       ],
@@ -766,7 +903,13 @@ export const journeys = (): Journey[] => {
         },
         {
           says: "As plain markdown, to take along.",
-          do: [{ wait: 800 }, tap("Markdown"), { wait: 1400 }, tap("Markdown")],
+          do: [
+            { wait: 800 },
+            tap("Markdown"),
+            { wait: 1400 },
+            tap("Markdown"),
+            ...(narrow ? [{ wait: 400 }, view("Chat"), { wait: 900 }, view("Artifact")] : []),
+          ],
         },
         {
           part: "More than one",
@@ -865,6 +1008,24 @@ export const journeys = (): Journey[] => {
           ],
         },
         {
+          says: "The last one of a repository goes, and its shelf is bare.",
+          do: [
+            filter("feed"),
+            { wait: 700 },
+            does((w) => {
+              for (const d of w.store.state.artifacts?.list ?? [])
+                if (d.repo === "feed") w.artifact(d.id, { deleted: now() });
+            }),
+            { wait: 1300 },
+            does((w) => {
+              for (const d of w.store.state.artifacts?.bin ?? [])
+                if (d.repo === "feed") w.artifact(d.id, { deleted: undefined } as object);
+            }),
+            { wait: 500 },
+            filter("All"),
+          ],
+        },
+        {
           part: "Pin and delete",
           says: "Its sign pins it, and it goes up to the others.",
           do: [
@@ -888,7 +1049,7 @@ export const journeys = (): Journey[] => {
                 { wait: 900 },
                 tap("Undo"),
               ]
-            : [tap('[data-key="fonts"] .del8'), { wait: 900 }, tap("Undo")],
+            : [tap('[data-key="fonts"] .del8'), { wait: 500 }, tap("Undo")],
         },
         {
           says: "What stays deleted is kept for 30 days.",
@@ -926,6 +1087,14 @@ export const journeys = (): Journey[] => {
             tap("[data-send]"),
             { wait: 1100 },
             tap(".who button"),
+            { wait: 600 },
+            does((w) => {
+              w.artifact("passkey", { reading: true });
+            }),
+            { wait: 1500 },
+            does((w) => {
+              w.artifact("passkey", { reading: false });
+            }),
           ],
         },
         {
@@ -969,6 +1138,10 @@ export const journeys = (): Journey[] => {
             tap("Start it"),
           ],
         },
+        {
+          says: "And one to an artifact that is gone says where to look.",
+          do: [{ wait: 900 }, visit("/artifacts/gone"), { wait: 1600 }, tap("See all artifacts")],
+        },
       ],
     },
     {
@@ -989,13 +1162,18 @@ export const journeys = (): Journey[] => {
           says: "By size, and by day and night.",
           do: [
             { wait: 800 },
+            does((w) => {
+              w.shots = w.shots.filter((x) => !(x.night && x.phone));
+              w.tell("sessions");
+            }),
             filter("Phone"),
             { wait: 700 },
             filter("Night"),
-            { wait: 700 },
+            { wait: 1100 },
             filter("Day"),
             { wait: 500 },
             filter("All"),
+            ...(narrow ? [] : [{ wait: 400 }, tap("Take them again")]),
           ],
         },
         {
@@ -1025,6 +1203,17 @@ export const journeys = (): Journey[] => {
           part: "The files",
           says: "And what it wrote, line by line.",
           do: [go("/sessions/saved/changes"), { wait: 900 }, tap(".filec .srow"), { wait: 900 }],
+        },
+        {
+          says: "Whether it is on GitHub stands beside it.",
+          do: [
+            { wait: 500 },
+            go("/sessions/saved/changes"),
+            does((w) => {
+              w.force("sessions/saved/changes", { v: { files: CHANGES, pushed: true } });
+            }),
+            { wait: 1300 },
+          ],
         },
         {
           says: "A session that has changed nothing yet.",
@@ -1091,10 +1280,27 @@ export const journeys = (): Journey[] => {
         },
         {
           says: "Everything is frozen with its memory, and goes on after the wake.",
-          do: [{ wait: 700 }, tap("Put it to sleep")],
+          do: [
+            { wait: 700 },
+            does((w) => {
+              w.holds = true;
+            }),
+            tap("Put it to sleep"),
+          ],
         },
         {
-          says: "He lies down, light by light, while the memory is saved.",
+          says: "He lies down, light by light. It can wake again right after.",
+          do: [
+            { wait: 300 },
+            tap("Wake it right after"),
+            { wait: 1500 },
+            does((w) => {
+              w.holds = false;
+              const { power } = w.store.state;
+              if (power.down !== undefined)
+                w.set({ power: { ...power, down: { ...power.down, again: false } } });
+            }),
+          ],
           until: (w) => w.store.state.power.state === "asleep",
         },
         {
@@ -1102,7 +1308,23 @@ export const journeys = (): Journey[] => {
           says: narrow
             ? "What was last known stays, without its colours."
             : "The hall is dark. Only your press wakes it.",
-          do: narrow ? [SESSIONS, { wait: 900 }, ARTIFACTS, { wait: 1200 }] : { wait: 900 },
+          do: narrow
+            ? [
+                ARTIFACTS,
+                { wait: 900 },
+                SESSIONS,
+                { wait: 900 },
+                does((w) => w.ui()?.begin()),
+                { wait: 1300 },
+                shut,
+              ]
+            : [
+                { wait: 1500 },
+                does((w) => {
+                  w.set({ power: { state: "asleep", since: 0 } });
+                }),
+                { wait: 900 },
+              ],
         },
         {
           part: "It does not wake",
@@ -1183,7 +1405,7 @@ export const journeys = (): Journey[] => {
         },
         {
           says: "Not that one. The right one opens it, with no signal too.",
-          do: [{ wait: 500 }, { pad: "135791" }, { wait: 1400 }],
+          do: [{ wait: 500 }, { pad: "135791" }, { wait: 1400 }, tap("Lock"), { wait: 1300 }],
         },
         {
           part: "Devices",
@@ -1207,7 +1429,7 @@ export const journeys = (): Journey[] => {
             back,
             row("API tokens"),
             { wait: 400 },
-            { type: "What is the new one for?", text: "Reading list" },
+            { type: "What is the new one for?", text: "iPhone app" },
             tap("Make a token"),
             { wait: 900 },
             tap("Copy the token"),
@@ -1225,6 +1447,10 @@ export const journeys = (): Journey[] => {
             back,
             row("Devices"),
             { wait: 400 },
+            tap("Sign out everywhere"),
+            { wait: 900 },
+            tap("Stay"),
+            { wait: 500 },
             tap("Sign out here"),
             { wait: 600 },
             tap("Sign out"),
@@ -1232,7 +1458,18 @@ export const journeys = (): Journey[] => {
         },
         {
           says: "The way in has no words. Somebody guesses.",
-          do: [{ pad: "222222" }, { wait: 400 }, { pad: "333333" }],
+          do: [
+            does((w) => {
+              w.set({ link: "It was used already." });
+            }),
+            { wait: 1500 },
+            does(() => {
+              unsay("link");
+            }),
+            { pad: "222222" },
+            { wait: 400 },
+            { pad: "333333" },
+          ],
         },
         {
           says: "After five wrong ones it waits, and counts down.",
@@ -1281,7 +1518,15 @@ export const journeys = (): Journey[] => {
           do: [
             { wait: 500 },
             back,
+            does((w) => {
+              const had = w.store.state.settings?.agents ?? [];
+              w.settings({ agents: had.map((a) => (a.kind === "cc" ? { ...a, models: [] } : a)) });
+            }),
             row("Agents"),
+            { wait: 1200 },
+            does((w) => {
+              w.settings({ agents: settings().agents });
+            }),
             { wait: 500 },
             tap(having(".ag9.cc .srow", "Model")),
             { wait: 900 },
@@ -1300,6 +1545,8 @@ export const journeys = (): Journey[] => {
           do: [
             inRow("opencode", "Sign in"),
             { wait: 1100 },
+            { type: "Find one", text: "xylophone" },
+            { wait: 700 },
             { type: "Find one", text: "router" },
             tap(/^OpenRouter/),
             { wait: 1000 },
@@ -1354,7 +1601,16 @@ export const journeys = (): Journey[] => {
             { wait: 500 },
             back,
             row("Your Mac"),
-            { wait: 700 },
+            does((w) => {
+              const { mac } = w.store.state.settings ?? {};
+              if (mac !== undefined) w.settings({ mac: { ...mac, connected: false } });
+            }),
+            { wait: 1100 },
+            does((w) => {
+              const { mac } = w.store.state.settings ?? {};
+              if (mac !== undefined) w.settings({ mac: { ...mac, connected: true } });
+            }),
+            { wait: 600 },
             tap("Agents may use it"),
             { wait: 600 },
             inRow("MacBook Pro", "Disconnect"),
@@ -1364,7 +1620,18 @@ export const journeys = (): Journey[] => {
         },
         {
           says: "One line in its terminal connects it again.",
-          do: [{ wait: 500 }, tap("Copy the line")],
+          do: [
+            { wait: 500 },
+            tap("Copy the line"),
+            does((w) => {
+              const had = w.store.state.settings?.computers ?? [];
+              w.settings({ computers: [...had, { id: "new", name: "Workstation", seen: 0 }] });
+            }),
+            { wait: 1000 },
+            inRow("Workstation", "Remove"),
+            { wait: 900 },
+            tap("Remove it"),
+          ],
         },
         {
           part: "Repositories",
@@ -1373,6 +1640,8 @@ export const journeys = (): Journey[] => {
             back,
             row("Repositories"),
             { wait: 900 },
+            { type: "Find a repository", text: "xylophone" },
+            { wait: 1100 },
             { type: "Find a repository", text: "st" },
             { wait: 800 },
             { type: "Find a repository", text: "" },
@@ -1381,12 +1650,31 @@ export const journeys = (): Journey[] => {
         },
         {
           says: "Brought up to date at once.",
-          do: [see(having("button", "Sync now")), tap("Sync now"), { wait: 1500 }],
+          do: [
+            see(having("button", "Sync now")),
+            tap("Sync now"),
+            { wait: 1500 },
+            tap("See"),
+            { wait: 1300 },
+            shut,
+          ],
         },
         {
           part: "devbox, keys, about",
           says: "Its size, and when it sleeps.",
-          do: [back, row("devbox"), { wait: 1100 }],
+          do: [
+            { wait: 400 },
+            back,
+            does((w) => {
+              w.hide("load");
+            }),
+            row("devbox"),
+            { wait: 900 },
+            does((w) => {
+              w.set({ load: load() });
+            }),
+            { wait: 1000 },
+          ],
         },
         {
           says: "The keys under a phone's terminal: drag one, or hold it to change it.",
@@ -1442,15 +1730,36 @@ export const journeys = (): Journey[] => {
           ],
         },
         {
+          says: "A page that did not arrive says so, and tries again.",
+          do: [
+            does((w) => {
+              w.set({ line: "live" });
+              w.hide("history");
+              w.set({ failed: { history: { code: "error", text: "devbox did not answer." } } });
+            }),
+            HISTORY,
+            { wait: 2600 },
+            does((w) => {
+              w.set({ failed: {}, history: archive() });
+            }),
+            { wait: 700 },
+          ],
+        },
+        {
           part: "A refusal",
           says: "What the server refuses is put back, with a word why.",
           do: [
             SETTINGS,
             row("Notifications"),
             does((w) => {
-              w.refuse = "The server's disk is full.";
+              w.refuse = "";
             }),
             { wait: 400 },
+            tap("Quiet hours"),
+            { wait: 1700 },
+            does((w) => {
+              w.refuse = "The server's disk is full.";
+            }),
             tap("Quiet hours"),
             { wait: 1700 },
             does((w) => {

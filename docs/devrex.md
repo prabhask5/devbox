@@ -1,23 +1,29 @@
 # DevRex
 
-DevRex is the app you use your devbox through: agent sessions with a chat and a live terminal, plain terminals, docs you write together with agents, and what the devbox is doing. It is a website at `dev.<domain>`, and the same website installed on your phone. `devbox up` sets it up; there is nothing else to install.
+DevRex is the app you use your devbox through: agent sessions with a chat and a live terminal, plain terminals, artifacts you write together with agents, and what the devbox is doing. It is a website at `dev.<domain>`, and the same website installed on your phone. `devbox up` sets it up; there is nothing else to install.
 
-`https://dev.<domain>/demo` is DevRex with invented work, for anyone to look at. **Show…** in its bar lists every screen, state and transition, and *Play all* goes through them like a film.
+`https://dev.<domain>/demo` is DevRex with invented work, for anyone to look at. It plays **journeys**: stories that go through every page, message and movement, each a few minutes long. A bar says what happens and has the keys of a music player; touch the page and it stands still. *Stop* leaves you where the journey was, to press everything yourself. The demo lasts until you press **Exit** or close the tab, and *Settings, Demo mode* opens it too.
 
 ## Getting in
 
-1. On the server, `devbox passkey` shows a link, and its QR code. The end of the first `devbox up` does the same.
-2. Open it on your computer or your phone and press **Create a passkey**. The link works once, for ten minutes.
+1. On the server, `devbox passcode` shows a link, and its QR code. The end of the first `devbox up` does the same.
+2. Open it on your computer or your phone and choose a **passcode** of 6 to 12 digits. The link works once, for ten minutes.
 
-From then on the passkey signs you in, at `dev.<domain>` and at `code.<domain>` alike. A device stays signed in for 30 days after you last used it.
+From then on the passcode signs you in, at `dev.<domain>` and at `code.<domain>` alike. The last digit sends it. A device stays signed in for 30 days after you last used it.
 
-- **Another device**: open `dev.<domain>` on it. Where your devices share their passkeys (iCloud Keychain, 1Password), that is all; else choose the passkey of another device and scan the code it shows, or run `devbox passkey` again. *Settings, Devices, Add a device* says the same.
-- **A PIN** is for a browser that has no passkeys: *Settings, Devices, PIN*. Five wrong tries lock it for 15 minutes.
-- **Every passkey lost**: `devbox passkey` on the server again.
+- **Another device**: open `dev.<domain>` on it and type the passcode. *Settings, Devices, Add a device* shows a code that does it without.
+- **A passkey** (Face ID, Touch ID, a security key) is offered once and never needed. *Settings, Passcode* has them all.
+- **Wrong passcodes**: after five in a row none is looked at for 30 seconds, then for twice as long each time, an hour at most. Devices that are signed in, and passkeys, go on.
+- **Forgotten**: `devbox passcode` on the server again, and choose another.
+- **The lock**: *Settings, Lock* makes one device ask for the passcode when you come back to it, at once or after 1 minute, 5 minutes or an hour. It opens with no signal too.
 
 ### On your phone
 
-Open `dev.<domain>` in Safari, then *Share*, **Add to Home Screen**. It opens like an app, keeps what it last showed for when there is no line, and can notify you: *Settings, Notifications* asks for the permission. On Android, Chrome's *Install app* does the same.
+Open `dev.<domain>` in Safari, then *Share*, **Add to Home Screen**. It opens like an app, keeps what it last showed for when there is no signal, and can notify you: *Settings, Notifications* asks for the permission. On Android, Chrome's *Install app* does the same.
+
+### From an app or a script
+
+*Settings, API tokens* makes a token, which opens everything DevRex shows to whatever sends it. It is shown once, does not run out, and *Stop it* cuts it off at once. What there is to ask for is at `dev.<domain>/api/v1/openapi.json`; [iphone-app.md](iphone-app.md) says how an app uses it.
 
 ## While it sleeps
 
@@ -28,7 +34,7 @@ Opening DevRex never wakes the devbox. It shows how things stood, and since when
 **New** starts one: Claude Code, Codex or OpenCode, or a terminal. Say what you want, pick the repository, a new branch or one that is there, the model and its effort, and press start.
 
 - **Each agent works alone.** It gets its own copy of the repository on its own branch, its own `localhost` with every port free, its own Docker names, its own scratch space. Two sessions in one repository never meet.
-- **Chat and Terminal** are two views of the same session: the agent's own program runs in the terminal, and what you type in one shows in the other. Steps open to their output or their changes, and a subagent to all it said. Attach pictures, name files and docs with `@`, and use the agent's own commands with `/`.
+- **Chat and Terminal** are two views of the same session: the agent's own program runs in the terminal, and what you type in one shows in the other. Steps open to their output or their changes, and a subagent to all it said. Attach pictures, name files and artifacts with `@`, and use the agent's own commands with `/`.
 - **When it needs you** it is at the top of your dashboard with a card to answer, and on your phone as a notification.
 - **What it built, in pictures**: *Screens* has every screen it changed, on a phone and a computer, by day and by night, beside how it was before. Click a spot, write, and press Send: the comments go to the agent as one message.
 - **Changes** has what it changed in the repository, line by line.
@@ -38,11 +44,11 @@ A **terminal** is a plain shell in `~/code`, without a copy of its own.
 
 **On a schedule**: *When* in New session starts one at a set time, once, daily, on weekdays or weekly. It wakes the devbox, and the devbox sleeps again after it. *Scheduled* in Sessions lists them, with *Run now*. Agents make one with `devbox schedule`.
 
-## Docs
+## Artifacts
 
-*Artifacts* has your docs: plans, designs, notes. Ask an agent for a plan ("make a plan for…", or **Plan** in the message box) and it writes a doc, which opens beside the chat. You both write in it at once. Mark a passage or click a picture to comment; **Send** gives all your comments to an agent, which changes the doc and answers each. *Build it* starts the work.
+Plans, designs, notes. Ask an agent for a plan ("make a plan for…", or **Plan** in the message box) and it writes an artifact, which opens beside the chat. You both write in it at once. Mark a passage or click a picture to comment; **Send** gives all your comments to an agent, which changes the artifact and answers each. *Build it* starts the work.
 
-A doc is a Markdown file in `~/artifacts` on the devbox, with every version of it. They are backed up by themselves to a private repository of yours on GitHub, named in *Settings, Repositories*.
+An artifact is a Markdown file in `~/artifacts` on the devbox, with every version of it. They are backed up by themselves to a private repository of yours on GitHub, named in *Settings, Repositories*.
 
 ## Notifications
 
@@ -57,13 +63,16 @@ Each kind comes at once, batched every 30 minutes, or not at all. In the quiet h
 
 | | |
 |---|---|
-| **Agents** | signs each agent in through its own page; which agent, model and effort new sessions start with |
+| **Passcode**, **Lock** | change the passcode, passkeys, when this device asks for it |
+| **Devices** | who is signed in, with *Sign out*; adding one |
+| **API tokens** | for an app or a script |
+| **Agents** | signs each agent in, without a terminal; the model and the effort its new sessions start with, from the models it has |
 | **Connections** | MCP servers for all three agents, added by their address and signed in to on their own page. Agents use them and never see their keys |
 | **Your Mac** | connects a computer for `ssh devbox` ([ssh.md](ssh.md)), and says whether agents may use your Mac for iPhone apps ([mac.md](mac.md)) |
-| **Repositories** | each with its last sync, *Sync now*, and where docs are backed up |
-| **Devices** | who is signed in, with *Remove*; passkeys, the PIN |
+| **Repositories** | each with its last sync, *Sync now*, and where artifacts are backed up |
 | **Terminal keys** | the eight keys above the phone's keyboard |
 | **devbox** | its size, when it sleeps, its version |
+| **Demo mode** | opens the demo in this tab |
 
 ## Where heavy work runs
 
@@ -90,7 +99,7 @@ It is the command `standards machine` of [standards](https://github.com/prabhask
 | Docker | with Compose and Buildx, without `sudo`. One that is there is kept; Ubuntu's own Docker gets whichever of Compose and Buildx it lacks |
 | Eyes | [`playwright-cli`](https://playwright.dev/docs/getting-started-cli) with Chromium and WebKit, and `qa shots`: they open a page, click through it and look at pictures of it. A repository's own `npx playwright install` needs no root |
 | Phones | an Android emulator on a machine of GitHub's, and the iOS Simulator on your Mac or one of GitHub's: build, tap, type, record ([mac.md](mac.md)) |
-| Words for you | `devbox ask`, `devbox show`, `devbox doc`, `devbox schedule` |
+| Words for you | `devbox ask`, `devbox show`, `devbox artifact`, `devbox schedule` |
 | Tools | compilers, Node, Python, search, database clients: [`packages.txt`](../crates/devbox-core/vm/packages.txt). Other toolchains come from your dotfiles ([dotfiles.md](dotfiles.md)) |
 
 They are told to check their own work and never to ask you to: a test first, then using what they built, then looking at it. `devbox doctor` checks the sign-ins, the author, Docker and the browser, with the fix for each.
@@ -99,7 +108,7 @@ They are told to check their own work and never to ask you to: a test first, the
 
 A sign-in in front of `dev.<domain>` is fine, and is one more lock. Leave two paths open, each as an application of its own with a policy whose action is **Bypass** for **Everyone**:
 
-- `dev.<domain>/api`, which has a sign-in of its own and which your computers' set-up calls;
+- `dev.<domain>/api`, which has a sign-in of its own and which your computers' set-up, apps and scripts call;
 - `dev.<domain>/demo`, if anyone should see the demo.
 
 `code.<domain>` needs nothing open.

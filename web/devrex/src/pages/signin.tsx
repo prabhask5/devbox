@@ -5,7 +5,7 @@ import type { Ui } from "../context.ts";
 import { Mech } from "../mech/Mech.tsx";
 import type { ClipName } from "../mech/clips.ts";
 import { Scene } from "../mech/Scene.tsx";
-import { after } from "../motion.ts";
+import { later } from "../motion.ts";
 import { useLive } from "../store.ts";
 import { AGENT } from "../text.ts";
 import type { Bot, SigningIn } from "../types.ts";
@@ -64,7 +64,7 @@ function AgentSignIn({ kind, close }: { kind: Bot; close: () => void }): JSX.Ele
   useEffect(() => {
     if (is.step !== "done") return;
     over.current = true;
-    return after(2200, () => {
+    return later(2200, () => {
       close();
       toast(`${AGENT[kind]} is signed in`);
     });

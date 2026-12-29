@@ -259,7 +259,7 @@ export class Hand {
   /** Does one part. False where what it is about is not on the page. */
   async do(p: Does): Promise<boolean> {
     if ("then" in p) {
-      p.then(this.world());
+      await p.then(this.world());
       return true;
     }
     if ("wait" in p) {

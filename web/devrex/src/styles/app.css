@@ -422,9 +422,6 @@
   background: var(--c3);
   color: var(--ink);
 }
-.av.wn {
-  background: var(--cor);
-}
 .av.s {
   width: 26px;
   height: 26px;
@@ -819,9 +816,6 @@
   gap: 11px;
   align-items: center;
   padding: 11px 14px 12px;
-}
-.sc.nd1 .pv {
-  background: #2a2438;
 }
 /* session */
 .tog {
@@ -1325,10 +1319,6 @@
   gap: 4px 14px;
   align-items: start;
 }
-.hl {
-  display: grid;
-  gap: 8px;
-}
 .hc b {
   font-weight: 600;
   font-size: 14.5px;
@@ -1612,18 +1602,6 @@
   width: 18px;
   height: 18px;
   flex: none;
-}
-@keyframes drop {
-  from {
-    transform: translate(-50%, 24px) scale(0.95);
-    opacity: 0;
-  }
-}
-@keyframes lift {
-  to {
-    transform: translate(-50%, 16px);
-    opacity: 0;
-  }
 }
 .ov {
   position: absolute;
@@ -1912,58 +1890,12 @@
   color: #0b1a17;
 }
 /* one tag per repo while the last phase syncs from GitHub: waiting, fetching (fills up), synced */
-@keyframes ringo {
-  from {
-    opacity: 1;
-    transform: scale(0.9);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.18);
-  }
-}
-.big .mz {
-  width: 560px;
-  height: 520px;
-}
-.ph .big .mz {
-  width: 340px;
-  height: 330px;
-}
-.big h2 {
-  margin-top: -6px;
-}
 .mz svg {
   width: 100%;
   height: 100%;
   overflow: visible;
 }
 
-.fx {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  z-index: 12;
-}
-.fx i {
-  position: absolute;
-  left: 62%;
-  top: 40%;
-  width: 13px;
-  height: 13px;
-  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
-  animation: burst 1.4s cubic-bezier(0.1, 0.7, 0.3, 1) both;
-}
-@keyframes burst {
-  from {
-    opacity: 1;
-  }
-  to {
-    transform: translate(var(--x), var(--y)) rotate(var(--r));
-    opacity: 0;
-  }
-}
 /* the phone's frame */
 .nb {
   padding: 62px 0 0;
@@ -3454,26 +3386,7 @@ ins .w {
 .delf.on svg {
   transform: rotate(90deg);
 }
-.dline {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: color-mix(in srgb, var(--pg) 50%, transparent);
-  transform-origin: 0 50%;
-  animation: dl 5s linear both;
-}
-@keyframes dl {
-  to {
-    transform: scaleX(0);
-  }
-}
 /* the reader page */
-.rd {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
 .rdc {
   background: var(--cd);
   border-radius: 20px;
@@ -3826,16 +3739,7 @@ ins .w {
 [data-body] .it.in8 {
   opacity: 1;
 }
-.lk .mark.pmk {
-  width: 34px;
-  height: 34px;
-}
 
-@keyframes dn8 {
-  to {
-    transform: translateY(105%);
-  }
-}
 
 .slpb {
   display: grid;
@@ -3886,12 +3790,6 @@ ins .w {
 .lastk.wake {
   filter: none;
   opacity: 1;
-}
-@keyframes lpi {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 22px) scale(0.9);
-  }
 }
 
 /* ---- sessions, complete: composer, menus, questions, subagents, screens, machines, closing, schedules ---- */
@@ -4351,17 +4249,6 @@ ins .w {
 .shot.p h6 {
   font-size: 12cqw;
 }
-.shot .cta {
-  margin-top: auto;
-  height: 9cqw;
-  border-radius: 5cqw;
-  background: var(--sa);
-  flex: none;
-}
-.shot.p .cta {
-  height: 15cqw;
-  border-radius: 8cqw;
-}
 .shot .cols {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
@@ -4369,17 +4256,9 @@ ins .w {
   flex: 1;
   min-height: 0;
 }
-.shot .cols i,
-.shot .im {
+.shot .cols i {
   border-radius: 3cqw;
   background: color-mix(in srgb, var(--sa) 34%, var(--sl));
-}
-.shot .im {
-  height: 24cqw;
-  flex: none;
-}
-.shot.p .im {
-  height: 44cqw;
 }
 .shg {
   display: grid;
@@ -4583,9 +4462,6 @@ ins .w {
   box-shadow: 0 24px 50px -18px rgba(0, 0, 0, 0.65);
   animation: zin 0.55s var(--sp) both;
 }
-.zwarn.mid {
-  left: 50%;
-}
 @keyframes zin {
   from {
     transform: translate(-50%, -70px);
@@ -4651,78 +4527,6 @@ ins .w {
   }
 }
 /* the editor, seen from outside */
-.ed {
-  position: absolute;
-  inset: 0;
-  z-index: 9;
-  background: #10142a;
-  color: #c9d3ea;
-  display: grid;
-  grid-template-columns: 52px 210px 1fr;
-  grid-template-rows: 1fr 190px;
-  font: 13px/1.8 var(--fm);
-}
-.ed > * {
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.ed .a1 {
-  grid-row: span 2;
-  background: #0b0e1e;
-  display: grid;
-  align-content: start;
-  gap: 20px;
-  justify-items: center;
-  padding-top: 20px;
-  color: #8690b3;
-}
-.ed .a1 svg {
-  width: 21px;
-}
-.ed .a2 {
-  grid-row: span 2;
-  background: #0e1225;
-  padding: 18px 16px;
-  font: 13px/2.05 var(--ft);
-  color: #aab1d0;
-}
-.ed .a2 b {
-  display: block;
-  color: #f1f2fb;
-  font-weight: 600;
-}
-.ed .a2 u {
-  text-decoration: none;
-  color: #f1f2fb;
-  background: #1d2445;
-  border-radius: 8px;
-  display: block;
-  margin: 0 -8px;
-  padding: 0 8px;
-}
-.ed .a3 {
-  padding: 22px 26px;
-  white-space: pre;
-}
-.ed .a4 {
-  border-top: 1px solid #232a4c;
-  padding: 14px 26px;
-  white-space: pre;
-  color: #aab1d0;
-}
-.ed i {
-  font-style: normal;
-  color: #c0b2f4;
-}
-.ed em {
-  font-style: normal;
-  color: #8fe8cf;
-}
-.ed s {
-  text-decoration: none;
-  color: #6d769b;
-}
 /* setup and sleep, on the stage */
 /* devbox's day */
 .dayl {
@@ -4828,9 +4632,6 @@ ins .w {
 }
 .app.warned:not(.ph) .main {
   padding-top: 88px;
-}
-.warned .ed {
-  border-top: 86px solid #0b0e1e;
 }
 .app.warned:not(.ph)::after {
   content: "";

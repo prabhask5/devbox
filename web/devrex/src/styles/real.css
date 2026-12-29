@@ -78,7 +78,6 @@ html:has(.full) body {
 .app.over > *,
 .app.over .lock,
 .app.over .full,
-.app.over .ed,
 .app.over .ov {
   pointer-events: auto;
 }
@@ -485,9 +484,6 @@ button.srow,
 .app .cmenu button b {
   font-weight: 550;
 }
-.app .cmenu .acc svg {
-  color: var(--acc);
-}
 .app .cmenu .fl button {
   width: auto;
   display: block;
@@ -734,24 +730,18 @@ button.srow,
 .app .filec .srow {
   padding: 0 16px;
 }
-.fold8,
-.grown8 {
+.fold8 {
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows 0.42s var(--e);
 }
-.fold8 > div,
-.grown8 > div {
+.fold8 > div {
   overflow: hidden;
   min-height: 0;
 }
 .on > .fold8,
 .fold8.on {
   grid-template-rows: 1fr;
-}
-.grown8 {
-  grid-template-rows: 1fr;
-  animation: grown8 0.42s var(--e);
 }
 @keyframes grown8 {
   from {
@@ -992,14 +982,6 @@ button.srow,
   font-size: 14px;
   padding: 0 14px;
 }
-.up8 {
-  margin-bottom: 12px;
-}
-.app .btn.up8 {
-  height: 32px;
-  font-size: 13px;
-  padding: 0 13px 0 9px;
-}
 .banner.back8 {
   background: #8fe8cf;
   color: #14182e;
@@ -1128,9 +1110,6 @@ label.fld {
   font: 500 13.5px var(--fm);
   text-align: center;
 }
-.only8 > .sec:first-child {
-  display: none;
-}
 .srow .fl {
   flex: none;
 }
@@ -1164,9 +1143,6 @@ label.fld {
 }
 
 /* what stands before the app */
-.fades8 {
-  animation: in8 0.35s ease-out both;
-}
 .app .lnk {
   border: 0;
   background: none;

@@ -207,9 +207,9 @@ export class Player {
         await hand.rest();
       }
       // What goes on by itself is watched to its end.
-      const end = watched() + 60_000;
+      const end = real.now() + 60_000;
       while (last() && s.until?.(w) === false) {
-        if (watched() > end) {
+        if (real.now() > end) {
           this.missed.push(`“${j.name}”, step ${String(i + 1)}: it does not come to its end.`);
           break;
         }

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { useUi } from "../context.ts";
 import { Mech, drawing } from "../mech/Mech.tsx";
 import { Rig } from "../mech/draw.ts";
-import { after, frames, reduced } from "../motion.ts";
+import { frames, later, reduced } from "../motion.ts";
 
 /** Has a picture drawn into its box, one frame after the other, while it is on the page. */
 function usePicture(
@@ -57,7 +57,7 @@ export function OnItsWay(): JSX.Element {
   const [late, is] = useState(false);
   useEffect(
     () =>
-      after(350, () => {
+      later(350, () => {
         is(true);
       }),
     [],
