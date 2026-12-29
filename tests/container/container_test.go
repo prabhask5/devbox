@@ -232,7 +232,17 @@ host = "code.example.com"
 			t.Logf("gateway log:\n%s", e.logs.String())
 		}
 	})
-	waitFor(t, "the devbox to answer over its sshd", 20*time.Second, func() bool { idle := e.status().Idle; return idle != nil && idle.VMIdleMs != nil })
+	waitFor(t, "the devbox's sshd to answer", 20*time.Second, func() bool {
+		conn, err := net.DialTimeout("tcp", "127.0.0.1:"+vmPort, time.Second)
+		if err != nil {
+			return false
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		banner := make([]byte, 4)
+		_, err = io.ReadFull(conn, banner)
+		return err == nil && string(banner) == "SSH-"
+	})
 	return e
 }
 
