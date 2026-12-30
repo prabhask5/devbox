@@ -252,6 +252,9 @@ test("the first passcode is chosen through the server's link, a passkey is offer
   await expect(page.getByRole("heading", { name: "Choose a passcode" })).toBeVisible();
   await page.getByRole("button", { name: "Longer" }).click();
   const key = page.getByRole("button", { name: "5", exact: true });
+  await page
+    .locator(".ask9")
+    .evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
   const first = await key.boundingBox();
   await page.keyboard.type("4829150");
   await expect(page.getByRole("heading", { name: "Once more" })).toBeVisible();

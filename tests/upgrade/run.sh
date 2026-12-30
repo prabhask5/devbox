@@ -60,14 +60,20 @@ state() { api GET power | jq -r .state; }
 until_is() { for _ in $(seq 1 90); do [ "$(state)" = "$1" ] && return; sleep 2; done; fail "devbox is $(state), want $1"; }
 
 say "its user: a passcode, settings, a schedule, a session's place"
-# The releases before 2.9 have a passkey's link, and a PIN, which is the passcode from then on.
+# The releases before 2.9 let in with a passkey, and know no passcode: their user chooses one after the update.
 command=passcode; devbox passcode --help >/dev/null 2>&1 || command=passkey
 link=$(sudo devbox "$command" 2>&1 | grep -o 'https://[^ ]*/link/[A-Za-z0-9_-]*' | head -1) || fail "no link of devbox $command"
 for _ in $(seq 1 20); do api GET "auth/link/${link##*/}" | grep -q new && break; sleep 1; done
 api POST "auth/link/${link##*/}" >/dev/null; key=$(cookie)
-if [ "$command" = passcode ]; then api PUT auth/passcode '{"passcode":"246810"}' >/dev/null; key=$(cookie)
-else api PUT auth/pin '{"pin":"246810"}' >/dev/null; fi
-[ "$(api GET me | jq -r '.gate.is // "in"')" != out ] || fail 'the link let nobody in'
+choose() { api PUT auth/passcode '{"passcode":"246810"}' >/dev/null; }
+if [ "$command" = passcode ]; then
+  choose
+else
+  challenge=$(api GET auth/passkey | jq -r .challenge)
+  api PUT auth/passkey "$(cd "$repo" && go run ./tests/upgrade/passkey dev.example.test example.test "$challenge")" >/dev/null
+fi
+key=$(cookie)
+has "somebody is in" "$(api GET me)" '"device"'
 api PATCH settings '{"look":"night","notify":{"needs":"batched","system":"off"}}' >/dev/null || true
 api PATCH settings '{"quiet":{"on":true,"from":"22:00","to":"07:00","zone":"America/New_York"}}' >/dev/null || true
 before=$(api GET settings)
@@ -90,8 +96,10 @@ else
   tar -C "$repo/target/release" -czf "$out/devbox-vm-linux-$arch.tar.gz" devbox
   (cd "$out" && sha256sum ./* | sed 's# \./# #' > SHA256SUMS)
   (cd "$work/releases" && exec python3 -m http.server 8799 --bind 127.0.0.1 >/dev/null 2>&1) &
+  for _ in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:8799/ && break; sleep 0.2; done
 fi
-update() { sudo env DEVBOX_RELEASES_URL="$base" devbox update --yes --release "$1"; }
+# update RELEASE [WHERE]
+update() { sudo env DEVBOX_RELEASES_URL="${2:-$base}" devbox update --yes --release "$1"; }
 kept() {
   has "the same cookie is in" "$(api GET me)" '"device"'
   after=$(api GET settings)
@@ -111,6 +119,7 @@ is "and the devbox" "$(sudo incus exec devbox -- sudo -iu dev devbox --version)"
 until_is awake
 kept
 
+[ "$command" = passcode ] || choose
 say "asleep, and awake again"
 api POST power/sleep >/dev/null; until_is asleep
 api POST power/wake >/dev/null; until_is awake
@@ -118,7 +127,7 @@ kept
 is "the passcode still opens it" "$(key='' api POST auth/passcode '{"passcode":"246810"}' | jq -r '.gate // "in"')" in
 
 say "updated while devbox sleeps: back to $from, and here again"
-update "$from"; until_is awake
+update "$from" "$releases"; until_is awake
 api POST power/sleep >/dev/null; until_is asleep
 update "$next"
 is "it was not woken for it" "$(state)" asleep

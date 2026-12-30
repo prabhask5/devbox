@@ -230,7 +230,15 @@ export class Devbox implements Backend {
   }
 
   /** Nobody is in: what this browser kept of devbox goes. */
-  private async out(gate: Gate): Promise<void> {
+  private async out(to: Gate): Promise<void> {
+    // The last digit sends a passcode: how many it has is known before the server says it again.
+    const { settings, gate: was } = this.store.state;
+    const digits =
+      settings?.digits ?? (was !== undefined && "digits" in was ? was.digits : undefined);
+    const gate: Gate =
+      (to.is === "out" || to.is === "removed") && to.digits === undefined && digits !== undefined
+        ? { ...to, digits }
+        : to;
     this.in = false;
     this.line.stop();
     await forget();
