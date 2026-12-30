@@ -273,6 +273,10 @@ func (g *Gateway) serveNowhere(w http.ResponseWriter, r *http.Request) {
 	case g.api == nil:
 		code, text = http.StatusServiceUnavailable, "DevRex could not open its database. The gateway's log says why."
 	}
+	if r.URL.Path == "/favicon.ico" {
+		g.site.ServeHTTP(w, r)
+		return
+	}
 	if isPage(r) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, text, code)

@@ -55,6 +55,13 @@ type kept struct {
 	Schedule  string       `json:"schedule,omitempty"`
 	Here      bool         `json:"here,omitempty"`  // its user lets heavy work run on devbox when GitHub has no machine
 	Skips     bool         `json:"skips,omitempty"` // and has it skipped where GitHub cannot have one
+	Asks      *asking      `json:"asks,omitempty"`  // what it asks now, where nothing else has it written down
+}
+
+// asking is a question as Claude Code's hook says it.
+type asking struct {
+	ID    string         `json:"id"`
+	Input map[string]any `json:"input"`
 }
 
 type session struct {

@@ -404,8 +404,25 @@
 .d.idle {
   background: var(--gray);
 }
+/* a wave of its own colour goes out from under it, by a transform: it is drawn once */
 .d.run {
-  animation: pulse 1.8s ease-in-out infinite;
+  position: relative;
+  isolation: isolate;
+}
+.d.run::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--acc) 45%, transparent);
+  animation: waves9 1.8s ease-in-out infinite;
+}
+@keyframes waves9 {
+  50% {
+    transform: scale(2.25);
+    opacity: 0;
+  }
 }
 @keyframes pulse {
   0%,
@@ -1838,6 +1855,7 @@
   width: 340px;
   height: 340px;
   overflow: visible;
+  will-change: transform;
 }
 .dock .mz {
   position: absolute;
@@ -1846,7 +1864,7 @@
   width: 240px;
   height: 226px;
 }
-.dock circle {
+.dock > svg path {
   fill: none;
   stroke-width: 9;
   stroke-linecap: round;

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -334,24 +335,31 @@ func (g *Gateway) reposNow(w *wakeRun) []devapi.RepoSync {
 	if w.sync == nil {
 		return repos
 	}
-	done := map[string]bool{}
+	done := map[string]SyncResult{}
 	for _, r := range w.sync.Results {
+		done[r.Name] = r
+	}
+	ended := func(r SyncResult) devapi.RepoSync {
 		state := "ok"
 		if r.Status == "conflict" || r.Status == "error" {
 			state = "fail"
 		}
-		done[r.Name] = true
-		repos = append(repos, devapi.RepoSync{Name: r.Name, State: state, Part: 1, Commits: r.Commits})
+		return devapi.RepoSync{Name: r.Name, State: state, Part: 1, Commits: r.Commits}
 	}
+	// Each keeps its place from the first moment on, whichever is done first.
 	for _, name := range w.names {
-		if done[name] {
-			continue
-		}
 		r := devapi.RepoSync{Name: name, State: "wait"}
-		if part, ok := w.parts[name]; ok || w.sync.Current != nil && *w.sync.Current == name {
+		if result, ok := done[name]; ok {
+			r = ended(result)
+		} else if part, begun := w.parts[name]; begun {
 			r.State, r.Part = "get", part
 		}
 		repos = append(repos, r)
+	}
+	for _, r := range w.sync.Results {
+		if !slices.Contains(w.names, r.Name) {
+			repos = append(repos, ended(r))
+		}
 	}
 	return repos
 }

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +42,7 @@ type wakeRun struct {
 	known       bool               // Incus said what kind of wake it is, which the estimate depends on
 	fellBack    bool               // the restore failed and the VM was booted fresh instead
 	names       []string           // the repositories of its sync, in their order
-	parts       map[string]float64 // how far the fetch of each is
+	parts       map[string]float64 // of each that is begun: how far its fetch is
 }
 
 func (w *wakeRun) finished(id WakePhaseID) bool {
@@ -423,15 +426,16 @@ func (g *Gateway) bringRelease(ctx context.Context, s *settings, note func(strin
 }
 
 // syncOnWake runs `devbox wake` in the VM, which sets the clock and syncs the repositories,
-// and shows its progress. After sync_wait the wake goes on without it; the sync is not
-// interrupted (a sync stopped half-way could leave a repository in the middle of a merge), and
-// the boot screen keeps showing it.
+// and shows its progress. The repositories are synced side by side, so when the others are done and
+// nothing more comes for a while, one is slow: the wake goes on without it, as it does after
+// sync_wait. The sync is not interrupted (a sync stopped half-way could leave a repository in the
+// middle of a merge).
 func (g *Gateway) syncOnWake(w *wakeRun, s *settings, note func(string)) error {
 	g.update(func() {
 		reason := "wake (" + string(w.kind) + ")"
 		w.sync = &SyncState{State: "running", Reason: &reason, Results: []SyncResult{}}
 	})
-	finished := make(chan error, 1)
+	finished, done := make(chan error, 1), make(chan struct{}, 1)
 	g.operations.Add(1)
 	go func() {
 		defer g.operations.Done()
@@ -446,24 +450,60 @@ func (g *Gateway) syncOnWake(w *wakeRun, s *settings, note func(string)) error {
 			if said != "" {
 				note(said)
 			}
+			if line.Type == "repo" {
+				select {
+				case done <- struct{}{}:
+				default:
+				}
+			}
 		})
 	}()
-	select {
-	case err := <-finished:
-		if err != nil {
-			g.update(func() {
-				w.sync.State = "done"
-				now := int(g.now().UnixMilli())
-				w.sync.FinishedAt = &now
-			})
-			note("The sync did not run: " + err.Error())
+	whole := time.After(s.syncWait)
+	var slow <-chan time.Time
+	for {
+		select {
+		case err := <-finished:
+			if err != nil {
+				g.update(func() {
+					w.sync.State = "done"
+					now := int(g.now().UnixMilli())
+					w.sync.FinishedAt = &now
+				})
+				note("The sync did not run: " + err.Error())
+				return errSkipped
+			}
+			return nil
+		case <-done:
+			slow = time.After(g.t.SyncQuiet)
+		case <-slow:
+			g.mu.Lock()
+			under := strings.Join(w.underWay(), ", ")
+			g.mu.Unlock()
+			if under == "" {
+				slow = nil // every repository is done: what is left is the sync's own end
+				continue
+			}
+			note("The sync goes on with " + under + "; the devbox is ready")
+			return errSkipped
+		case <-whole:
+			note(fmt.Sprintf("The sync goes on after %s; the devbox is ready", s.syncWait))
 			return errSkipped
 		}
-		return nil
-	case <-time.After(s.syncWait):
-		note(fmt.Sprintf("The sync goes on after %s; the devbox is ready", s.syncWait))
-		return errSkipped
 	}
+}
+
+// underWay is the repositories whose sync is begun and not done, in their order. The caller holds
+// Gateway.mu.
+func (w *wakeRun) underWay() []string {
+	left := maps.Clone(w.parts)
+	for _, r := range w.sync.Results {
+		delete(left, r.Name)
+	}
+	names := slices.Collect(maps.Keys(left))
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(slices.Index(w.names, a)-slices.Index(w.names, b), strings.Compare(a, b))
+	})
+	return names
 }
 
 // applyWakeLine shows one line of `devbox wake --json`, and returns what to say about it in
@@ -491,14 +531,24 @@ func (g *Gateway) applyWakeLine(w *wakeRun, line *WakeLine) string {
 	case "begin":
 		name := line.Name
 		sync.Current = &name
+		if w.parts == nil {
+			w.parts = map[string]float64{}
+		}
+		w.parts[name] = 0
 	case "repo":
 		sync.Results = append(sync.Results, SyncResult{Name: line.Name, Status: line.Status, Detail: line.Detail, Commits: line.Commits})
 		// Only the repositories count, as `devbox sync` counts them: what GitHub said of its list
 		// is a result too, and counting it says "14 of 14" while the last one is still synced. A
 		// repository's result follows its begin; a sync that was joined gives its results alone.
-		if w.syncJoined || (sync.Current != nil && *sync.Current == line.Name) {
+		if _, begun := w.parts[line.Name]; w.syncJoined || begun {
 			sync.Done++
 			sync.Total = max(sync.Total, sync.Done)
+		}
+		if sync.Current != nil && *sync.Current == line.Name {
+			sync.Current = nil
+			if left := w.underWay(); len(left) > 0 {
+				sync.Current = &left[0]
+			}
 		}
 	case "done":
 		sync.State, sync.Current, sync.FinishedAt = "done", nil, &now

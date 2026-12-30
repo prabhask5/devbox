@@ -64,6 +64,10 @@ impl Drop for TempDir {
 /// `root` is looked for under `root/rootfs`, so `/etc/os-release` or `/proc/meminfo` are what
 /// the test put there and never what the machine running the test has.
 pub struct At {
+    /// How many programs may run at once: one, so that events come in one order.
+    pub at_once: usize,
+    /// The longest any deadline is, so that a test needn't wait for a real one.
+    pub longest: Option<Duration>,
     /// What a command is given on standard input.
     input: Vec<u8>,
     /// The machine.
@@ -85,11 +89,16 @@ impl At {
 }
 
 impl System for At {
+    fn at_once(&self) -> usize {
+        self.at_once
+    }
     fn stdin(&self) -> Vec<u8> {
         self.input.clone()
     }
     fn run(&self, command: &system::Command) -> io::Result<Output> {
-        self.host.run(command)
+        let mut command = command.clone();
+        command.timeout = command.timeout.map(|limit| self.longest.map_or(limit, |l| l.min(limit)));
+        self.host.run(&command)
     }
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.host.read(&self.confined(path))
@@ -243,7 +252,10 @@ impl Sandbox {
         }
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000);
         let confined = root.path().to_owned();
-        Self { root, system: At { input: Vec::new(), host, now, root: confined } }
+        Self {
+            root,
+            system: At { at_once: 1, longest: None, input: Vec::new(), host, now, root: confined },
+        }
     }
 
     /// Sets a variable of the environment the sync and git see.

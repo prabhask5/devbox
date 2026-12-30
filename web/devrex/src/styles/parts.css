@@ -654,6 +654,8 @@ html[data-keys] .ph .slips {
 }
 .app .mz,
 .app .scn {
+  /* A layer of its own: a frame of it is a frame of nothing else. */
+  will-change: transform;
   transition: filter 0.6s;
 }
 .app.off .scn {
@@ -1037,6 +1039,7 @@ html[data-keys] .ph .slips {
   }
 }
 .full p.clock9 {
+  will-change: transform;
   margin-top: 14px;
   font: 500 13px var(--fm);
   color: #8690b3;
@@ -1046,7 +1049,9 @@ html[data-keys] .ph .slips {
   color: #8fe8cf;
   font-weight: 600;
 }
+/* It changes ten times a second: by itself, and not with the page under it. */
 .phs {
+  will-change: transform;
   margin-top: 14px;
   width: min(100%, 420px);
   display: grid;
@@ -1132,14 +1137,18 @@ html[data-keys] .ph .slips {
 .ok .ph9 svg {
   opacity: 1;
 }
+/* a badge for each repository while the last phase syncs them */
 .rps {
-  width: min(100%, 420px);
-  margin-top: 10px;
-  animation: rise 0.5s var(--sp) both;
+  width: min(100%, 680px);
+  margin-top: 16px;
+  /* As high as there is room for: a small phone shows a few rows of it at a time. */
+  flex: 0 1 auto;
+  min-height: 112px;
+  display: flex;
+  flex-direction: column;
 }
 .full .rps > p {
-  text-align: left;
-  margin: 0 14px 6px;
+  margin: 0 0 10px;
   font-size: 13px;
   color: #8690b3;
   max-width: none;
@@ -1149,94 +1158,236 @@ html[data-keys] .ph .slips {
   font-variant-numeric: tabular-nums;
 }
 .rps > div {
-  height: 152px;
+  /* room for what goes out from a badge, and for the bubble on its corner */
+  margin: -14px -20px;
+  padding: 14px 20px;
+  min-height: 0;
+}
+.rps > div.more {
   overflow: hidden;
-  -webkit-mask: linear-gradient(transparent, #000 22px calc(100% - 22px), transparent);
-  mask: linear-gradient(transparent, #000 22px calc(100% - 22px), transparent);
+  -webkit-mask: linear-gradient(transparent, #000 8px calc(100% - 16px), transparent);
+  mask: linear-gradient(transparent, #000 8px calc(100% - 16px), transparent);
 }
 .rps ul {
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 9px 8px;
   transition: transform 0.55s cubic-bezier(0.4, 0.1, 0.2, 1);
 }
 .rps li {
   position: relative;
-  overflow: hidden;
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  height: 32px;
-  margin-bottom: 6px;
-  padding: 0 14px 0 10px;
-  border-radius: 11px;
-  background: rgb(255 255 255 / 0.05);
-  color: #8690b3;
-  text-align: left;
-  transition: color 0.4s;
+  animation: badgeIn 0.5s calc(var(--i) * 28ms) var(--sp) both;
 }
-.rps li::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: rgb(143 232 207 / 0.16);
-  transform: scaleX(var(--f, 0));
-  transform-origin: 0 50%;
-  transition: transform 0.4s linear;
+@keyframes badgeIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.86);
+  }
 }
-.rps li.ok,
-.rps li.get {
-  color: #f1f2fb;
-}
-.rps li.fail {
-  color: #f2b0a9;
-}
-.rps li > * {
+.rps .in {
   position: relative;
+  display: block;
+  overflow: hidden;
+  padding: 1.5px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.07);
 }
-.rps li span {
-  font: 500 13.5px var(--fm);
+.rps .in > b {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 29px;
+  max-width: 190px;
+  padding: 0 13px 0 8px;
+  border-radius: 999px;
+  background: #171d38;
+  color: #7d87ab;
+  font: 550 13px var(--ft);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  transition: color 0.3s;
 }
 .rps li i {
+  flex: none;
+  width: 22px;
+  height: 14px;
   display: grid;
   place-items: center;
 }
+.rps li s {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.22);
+}
+/* under way: DevRex's eyes look for what is new, and a light goes round the edge */
+.rps .get .in > b,
+.rps .ok .in > b {
+  color: #f1f2fb;
+}
+.rps .in > u {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 220px;
+  height: 220px;
+  margin: -110px;
+  background: conic-gradient(transparent 0 58%, #8fe8cf 92%, #e9fff8 98%, transparent);
+  animation: spin 1.1s linear infinite;
+}
 .rps li .eyes {
-  width: 26px;
-  height: 16px;
+  width: 22px;
+  height: 13px;
+}
+/* done: it jumps, a ring goes out from it, light runs through it, and the tick is there */
+.rps .ok .in {
+  background: rgb(143 232 207 / 0.5);
+  animation: badgeHop 0.5s var(--sp);
+}
+.rps .ok .in > b {
+  background: #1d3347;
+}
+.rps .ok .in::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    rgb(233 255 248 / 0.75) 50%,
+    transparent 80%
+  );
+  transform: translateX(-101%);
+  animation: badgeLight 0.65s cubic-bezier(0.3, 0.2, 0.3, 1);
+}
+.rps .ok::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  box-shadow:
+    0 0 0 2px #8fe8cf,
+    0 0 16px 2px rgb(143 232 207 / 0.6);
+  opacity: 0;
+  animation: badgeRing 0.7s cubic-bezier(0.1, 0.7, 0.3, 1);
+}
+@keyframes badgeHop {
+  30% {
+    transform: translateY(-4px) scale(1.09);
+  }
+}
+@keyframes badgeLight {
+  to {
+    transform: translateX(101%);
+  }
+}
+@keyframes badgeRing {
+  from {
+    opacity: 0.95;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.22, 1.75);
+  }
 }
 .rps li .ck,
 .rps li i > svg:not(.eyes) {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   color: #8fe8cf;
-  animation: pop9 0.45s var(--sp);
+  animation: pop9 0.45s 0.08s var(--sp) backwards;
+}
+.rps li em {
+  position: absolute;
+  right: -5px;
+  top: -8px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #8fe8cf;
+  color: #0b1a17;
+  box-shadow: 0 0 0 2.5px #111733;
+  font: 700 11px/18px var(--ft);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  animation: badgeNew 0.55s 0.22s var(--sp) backwards;
+}
+@keyframes badgeNew {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0);
+  }
+}
+.rps .fail .in {
+  background: rgb(242 176 169 / 0.45);
+  animation: no9 0.5s;
+}
+.rps .fail .in > b {
+  color: #f2b0a9;
 }
 .rps li.fail i > svg {
   color: #f2b0a9;
 }
-.rps li u {
-  width: 8px;
-  height: 8px;
-  border-radius: 4px;
-  background: rgb(255 255 255 / 0.2);
+/* the last one is done: a wave goes through all of them */
+.rps .all li {
+  animation: badgeWave 0.5s calc(0.35s + var(--i) * 26ms) var(--e);
 }
-.rps li em {
-  font: 500 12px var(--ft);
-  color: #8fe8cf;
+@keyframes badgeWave {
+  40% {
+    transform: translateY(-5px);
+  }
 }
-.rps li.fail em {
-  color: inherit;
+.ph .rps .in > b {
+  height: 26px;
+  max-width: 160px;
+  gap: 5px;
+  padding: 0 11px 0 6px;
+  font-size: 12.5px;
+}
+.ph .rps ul {
+  gap: 9px 6px;
 }
 .app:not(.ph) .full:has(.phs) .dock {
   zoom: 0.82;
 }
 .ph .full:has(.phs) .dock {
   zoom: 0.84;
+}
+.full:has(.phs) > * {
+  flex-shrink: 0;
+}
+.full:has(.phs) > .rps {
+  flex-shrink: 1;
+}
+/* a low screen: a smaller ring, so that the title stays under it */
+@media (max-height: 780px) {
+  .app:not(.ph) .full:has(.phs) .dock {
+    zoom: 0.66;
+  }
+  .full:has(.rps) {
+    padding-top: 18px;
+    padding-bottom: 14px;
+  }
+  .app:not(.ph) .phs > div {
+    height: 32px;
+  }
+}
+@media (max-height: 720px) {
+  .ph .full:has(.phs) .dock {
+    zoom: 0.58;
+  }
+  .ph .phs > div {
+    height: 32px;
+  }
 }
 .ph .full {
   padding: calc(var(--sat) + 10px) 20px calc(var(--sab) + 14px);
@@ -2188,32 +2339,31 @@ html[data-keys] .ph .term .xt {
 .runc .av {
   position: relative;
 }
-.row.run > .av::after,
-.sc.run .av::after,
-.runc .av::after {
-  content: "";
+.orb9 {
+  display: none;
   position: absolute;
   inset: -4px;
   border-radius: 14px;
   padding: 2px;
-  background: conic-gradient(from var(--turn9, 0deg), var(--acc), transparent 32% 100%);
+  overflow: hidden;
   -webkit-mask:
     linear-gradient(#000 0 0) content-box exclude,
     linear-gradient(#000 0 0);
   mask:
     linear-gradient(#000 0 0) content-box exclude,
     linear-gradient(#000 0 0);
-  animation: turn9 2.4s linear infinite;
 }
-@property --turn9 {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
+.row.run > .av .orb9,
+.sc.run .av .orb9,
+.runc .av .orb9 {
+  display: block;
 }
-@keyframes turn9 {
-  to {
-    --turn9: 360deg;
-  }
+/* larger than its frame at every angle, and turned as it is: nothing is drawn again */
+.orb9 i {
+  position: absolute;
+  inset: -25%;
+  background: conic-gradient(var(--acc), transparent 32% 100%);
+  animation: spin 2.4s linear infinite;
 }
 /* one that waits for its user calls, now and then */
 .row.need > .av,

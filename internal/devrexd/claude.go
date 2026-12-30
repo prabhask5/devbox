@@ -58,9 +58,12 @@ var claudeHooks = []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "P
 func (c *claude) start(_ context.Context, p *plan, first message, resume bool) error {
 	k := c.s.now()
 	hooks := map[string]any{}
+	tell := []any{map[string]any{"type": "command", "command": quote(c.s.d.o.Self) + " hook", "timeout": 5}}
 	for _, name := range claudeHooks {
-		hooks[name] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": quote(c.s.d.o.Self) + " hook", "timeout": 5}}}}
+		hooks[name] = []any{map[string]any{"hooks": tell}}
 	}
+	// A question is written to the transcript once it was answered: what it asks is only said here.
+	hooks["PreToolUse"] = []any{map[string]any{"matcher": "AskUserQuestion", "hooks": tell}}
 	settings, err := json.Marshal(map[string]any{"hooks": hooks, "skipDangerousModePermissionPrompt": true})
 	if err != nil {
 		return err
@@ -387,6 +390,9 @@ func (c *claude) open(path string) {
 	c.s.chat.clear()
 	c.s.chat.mu.Unlock()
 	c.readMore()
+	if k := c.s.now(); k.State == devapi.Asking && k.Asks != nil && c.s.asked() == nil {
+		c.began(claudePart{ID: k.Asks.ID, Name: "AskUserQuestion", Input: k.Asks.Input}, c.s.d.o.Now())
+	}
 	c.quiet = false
 	if k := c.s.now(); k.State != devapi.Working && k.State != devapi.Asking {
 		c.s.chat.halt()
@@ -541,6 +547,7 @@ func (c *claude) user(l claudeLine) {
 					c.s.chat.halt()
 					c.s.chat.put(devapi.Item{ID: l.UUID, K: "note", Icon: "stop", Text: "You stopped it"})
 				} else {
+					c.s.keep(func(k *kept) { k.Asks = nil })
 					c.s.stoppedAt(l.UUID)
 				}
 				clear(c.calls)
@@ -662,6 +669,9 @@ func (c *claude) back() {
 
 // began is a step's beginning.
 func (c *claude) began(p claudePart, at time.Time) {
+	if _, known := c.calls[p.ID]; known && p.Name == "AskUserQuestion" {
+		return // its hook said so before the transcript, or the other way round
+	}
 	c.calls[p.ID] = claudeCall{p.Name, p.Input, at}
 	arg := func(name string) string { v, _ := p.Input[name].(string); return v }
 	switch p.Name {
@@ -803,6 +813,7 @@ func (c *claude) ended(p claudePart, l claudeLine) {
 			c.s.chat.put(devapi.Item{ID: "said-" + p.For, K: "you", Text: strings.Join(own, "\n")})
 		}
 		if !c.quiet {
+			c.s.keep(func(k *kept) { k.Asks = nil })
 			c.s.answered(nil)
 		}
 		return
@@ -954,6 +965,10 @@ func (c *claude) hook(ctx context.Context, data []byte) {
 		Last    string `json:"last_assistant_message"`
 		Kind    string `json:"notification_type"`
 		Tasks   []any  `json:"background_tasks"`
+
+		Tool  string         `json:"tool_name"`
+		Use   string         `json:"tool_use_id"`
+		Input map[string]any `json:"tool_input"`
 	}
 	if json.Unmarshal(data, &h) != nil {
 		return
@@ -985,9 +1000,15 @@ func (c *claude) hook(ctx context.Context, data []byte) {
 	// The transcript first: a hook runs once what it is about was written.
 	c.readMore()
 	switch h.Name {
+	case "PreToolUse":
+		if h.Tool == "AskUserQuestion" && h.Use != "" {
+			c.s.keep(func(k *kept) { k.Asks = &asking{h.Use, h.Input} })
+			c.began(claudePart{ID: h.Use, Name: h.Tool, Input: h.Input}, c.s.d.o.Now())
+		}
 	case "MessageDisplay":
 		c.speaks(h.Message, h.Delta, h.Final)
 	case "UserPromptSubmit":
+		c.s.keep(func(k *kept) { k.Asks = nil })
 		c.spoken = nil
 		c.s.stands(devapi.Working, "Thinking")
 	case "Stop":

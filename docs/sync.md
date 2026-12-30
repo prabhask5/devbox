@@ -23,8 +23,8 @@ After every wake, and every hour the devbox is awake (a timer that does not coun
 
 1. **Finds the repositories**: every directory of `~/code` with a `.git`, and your dotfiles in `~/dotfiles`, which your shell and agents read from there and which a sync keeps exactly the default branch as on GitHub ([dotfiles.md](dotfiles.md#dotfiles-is-a-copy-not-a-place-to-work)). With a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN`, or `gh` signed in, which `devbox up` does in the devbox with the server's token; on a terminal it asks for one when the server has none), it lists the repositories you own and clones the missing ones, over SSH, or over HTTPS with the token when SSH does not work. Your dotfiles repository is cloned there as well, even when `[sync]` leaves it out, so that there is a checkout to change it in. Without a token nothing is cloned, which is not an error. Something already in `~/code` under a repository's name is left alone.
    GitHub allows a token 5000 API requests an hour, and agents that watch CI share them. A sync asks first what is left, which GitHub does not count; with fewer than 200 left it does not ask for the list, and says until when (`not looked at: GitHub's API allows 150 more requests until 21:05 UTC`); with none left it says `couldn't check: GitHub's API limit is used up until 21:05 UTC (0 of 5000 left)`. Either way no repository is called gone for it, and the repositories are still fetched and updated, which is git and not the API. A list that did not change since the last sync costs nothing: it is asked for with the `ETag` GitHub gave last time, and GitHub does not count its "not modified". `devbox status` in the devbox shows what is left while it is under a tenth.
-2. **Fetches** all of them, six at a time, 60 seconds each at most.
-3. **Updates** each one:
+2. **Fetches** them, eight at a time, 60 seconds each at most. One that is too big for that (branches full of pictures or builds) has only the branches fetched that you have here, and its default one; all of it is tried again after a day.
+3. **Updates** each one as soon as it is fetched, so none waits for a slow one:
 
    | Situation | Result |
    |---|---|

@@ -513,7 +513,7 @@ function Frame({
 export function Power({ editor }: { editor?: () => void }): JSX.Element | null {
   const power = usePart((s) => s.power);
   const gate = usePart((s) => s.gate);
-  const { backend, phone } = useUi();
+  const { backend, phone, store } = useUi();
   const known = usePart((s) => s.seen > 0 || s.power.state !== "unknown");
   const [stay, keep] = useState(false);
   const [was, saw] = useState(power.state);
@@ -535,8 +535,15 @@ export function Power({ editor }: { editor?: () => void }): JSX.Element | null {
         : undefined,
     [stay],
   );
+  // How the wake ended: its last word and "awake" may come at once, and only the second is drawn.
   const last = useRef(power.wake);
-  if (power.wake !== undefined) last.current = power.wake;
+  useLayoutEffect(() => {
+    const hear = (): void => {
+      last.current = store.state.power.wake ?? last.current;
+    };
+    hear();
+    return store.on(hear);
+  }, [store]);
   if (gate !== undefined) return <Gate at={gate} />;
   if (!known) return <OnItsWay />;
   if (power.mismatch !== undefined) return <Mismatch {...power.mismatch} />;

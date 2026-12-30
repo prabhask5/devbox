@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
@@ -59,7 +60,7 @@ impl Command {
         self
     }
 
-    /// Kills it when it runs longer than `limit`.
+    /// Kills it, and everything it started, when it runs longer than `limit`.
     #[must_use]
     pub fn timeout(mut self, limit: Duration) -> Self {
         self.timeout = Some(limit);
@@ -155,6 +156,12 @@ pub trait System: Send + Sync {
     ///
     /// When the program cannot be started. A program that ran and failed is an [`Output`].
     fn run(&self, command: &Command) -> io::Result<Output>;
+
+    /// How many programs to run at once where one need not wait for another. A test says one, and
+    /// what it sees comes in one order.
+    fn at_once(&self) -> usize {
+        usize::MAX
+    }
 
     /// Reads a file.
     ///
@@ -354,6 +361,11 @@ impl System for Host {
             .stdin(if command.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if command.timeout.is_some() {
+            // A group of its own, which can be ended whole: `git fetch` starts another git and an
+            // ssh, and killed alone it leaves both at work, holding the pipes that are read here.
+            process.process_group(0);
+        }
         let mut child = process.spawn()?;
         if let (Some(input), Some(mut pipe)) = (&command.stdin, child.stdin.take()) {
             // A program that does not read its input is not an error of ours.
@@ -373,7 +385,15 @@ impl System for Host {
                     matches!(watchdog.recv_timeout(limit), Err(mpsc::RecvTimeoutError::Timeout));
                 if timed_out {
                     // Already gone is as good as killed.
-                    let _ = lock(&child).kill();
+                    let mut child = lock(&child);
+                    let group = format!("-{}", child.id());
+                    let _ = std::process::Command::new("kill")
+                        .args(["-KILL", "--", &group])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                    let _ = child.kill();
                 }
                 timed_out
             })

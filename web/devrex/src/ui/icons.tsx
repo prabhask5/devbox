@@ -170,7 +170,14 @@ export const Avatar = ({
   small?: boolean;
   /** Another sign in the same tile. */
   glyph?: AgentKind | "warn";
-}): JSX.Element => <span class={`av ${kind} ${small === true ? "s" : ""}`}>{GLYPH[glyph]}</span>;
+}): JSX.Element => (
+  <span class={`av ${kind} ${small === true ? "s" : ""}`}>
+    {GLYPH[glyph]}
+    <span class="orb9">
+      <i />
+    </span>
+  </span>
+);
 
 /** The icon, as a page shows it: the drawings of public/icon-day.svg and icon-night.svg, whose
  * colours the page's own night or day gives it (app.css). */

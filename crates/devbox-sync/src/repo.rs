@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use devbox_core::system::System;
+use devbox_core::system::{Output, System};
 
 use crate::git::Git;
 use crate::text::{count, one_line};
@@ -529,15 +529,104 @@ pub(crate) fn shared_repositories(
         .collect()
 }
 
-/// Fetches everything for one repository; `Some` is why it failed.
-pub(crate) fn fetch(system: &dyn System, dir: &Path) -> Option<String> {
-    const LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
-    match (Git { system, dir }).run_within(LIMIT, &["fetch", "--all", "--prune", "--quiet"]) {
+/// How long a fetch may take.
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long a repository that was too big to fetch whole has only its own branches fetched, before
+/// all of it is tried again.
+const TOO_BIG_FOR: i64 = 24 * 60 * 60;
+/// Kept in such a repository's git directory: when that was, in Unix seconds.
+const TOO_BIG: &str = "devbox-too-big";
+
+/// What came of fetching one repository.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fetched {
+    /// Why it failed.
+    pub error: Option<String>,
+    /// Whether only the branches there are here were fetched, because all of them take too long.
+    pub own: bool,
+}
+
+/// Fetches everything for one repository. One whose branches are too much for the limit (pictures,
+/// recordings, builds) has the branches fetched that are here, and the default one: what the user
+/// works on is current all the same, and nothing waits a minute for the rest at every sync.
+pub(crate) fn fetch(system: &dyn System, dir: &Path, now: i64) -> Fetched {
+    let git = Git { system, dir };
+    let kept = git
+        .text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .map(|common| Path::new(&common).join(TOO_BIG));
+    let too_big = kept
+        .as_ref()
+        .and_then(|kept| system.read(kept).ok())
+        .and_then(|at| String::from_utf8_lossy(&at).trim().parse::<i64>().ok())
+        .is_some_and(|at| (0..TOO_BIG_FOR).contains(&(now - at)));
+    if too_big {
+        return Fetched { error: fetch_own(git), own: true };
+    }
+    match git.run_within(LIMIT, &["fetch", "--all", "--prune", "--quiet"]) {
+        Ok(output) if output.success() => {
+            if let Some(kept) = kept.filter(|kept| system.exists(kept)) {
+                let _ = system.remove_file(&kept);
+            }
+            Fetched::default()
+        }
+        Ok(output) if output.timed_out => match fetch_own(git) {
+            None => {
+                if let Some(kept) = kept {
+                    let _ = system.write(&kept, format!("{now}\n").as_bytes(), 0o644);
+                }
+                Fetched { error: None, own: true }
+            }
+            Some(_) => Fetched {
+                error: Some(format!("no answer within {} s", LIMIT.as_secs())),
+                own: false,
+            },
+        },
+        Ok(output) => Fetched { error: Some(one_line(&output.error_text(), 200)), own: false },
+        Err(error) => Fetched { error: Some(format!("couldn't run git: {error}")), own: false },
+    }
+}
+
+/// Fetches the default branch and those the branches here follow; `Some` is why it failed.
+fn fetch_own(git: Git) -> Option<String> {
+    const SHORT: std::time::Duration = std::time::Duration::from_secs(20);
+    let failed = |output: std::io::Result<Output>| match output {
         Ok(output) if output.success() => None,
-        Ok(output) if output.timed_out => Some("no answer within 60 s".to_owned()),
+        Ok(output) if output.timed_out => Some("no answer in time".to_owned()),
         Ok(output) => Some(one_line(&output.error_text(), 200)),
         Err(error) => Some(format!("couldn't run git: {error}")),
+    };
+    let listed = git.run_within(SHORT, &["ls-remote", "--heads", "origin"]);
+    let there = match listed {
+        Ok(output) if output.success() => output.text(),
+        other => return failed(other),
+    };
+    let there: Vec<&str> =
+        there.lines().filter_map(|line| line.split("\trefs/heads/").nth(1)).collect();
+    let followed =
+        git.text(&["for-each-ref", "--format=%(upstream:short)", "refs/heads"]).unwrap_or_default();
+    let mut own: Vec<String> = followed
+        .lines()
+        .filter_map(|upstream| upstream.strip_prefix("origin/"))
+        .map(str::to_owned)
+        .chain(default_branch(git))
+        .collect();
+    own.sort_unstable();
+    own.dedup();
+    let mut wanted = Vec::new();
+    for branch in own {
+        if there.contains(&branch.as_str()) {
+            wanted.push(format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"));
+        } else {
+            // Gone from GitHub, as `--prune` would have it.
+            git.ok(&["update-ref", "-d", &format!("refs/remotes/origin/{branch}")]);
+        }
     }
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut args = vec!["fetch", "--quiet", "--no-tags", "origin"];
+    args.extend(wanted.iter().map(String::as_str));
+    failed(git.run_within(LIMIT, &args))
 }
 
 #[cfg(test)]

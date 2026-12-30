@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
-import { frames, reduced } from "../motion.ts";
+import { frames, hidden, reduced } from "../motion.ts";
 import { CLIPS, alive } from "./clips.ts";
 import type { ClipName, Pose } from "./clips.ts";
 import { Rig } from "./draw.ts";
@@ -120,7 +120,7 @@ export function Mech({
           else s.t = c.loop === true ? s.t % c.d : c.d;
         }
       }
-      draw();
+      if (!hidden()) draw();
     });
   }, []);
 

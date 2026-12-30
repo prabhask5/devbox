@@ -705,3 +705,66 @@ func TestAFullDiskIsAHealthProblemWhileTheVMSleepsToo(t *testing.T) {
 	h.stopRecorded()
 	h.problems("asleep, the disk is as full", disk)
 }
+
+// Repositories are synced side by side: each is counted when it is done, whichever began last, and
+// keeps its place. When all but one are done, the wake goes on without that one.
+func TestAWakeGoesOnWithoutTheRepositoryThatIsSlow(t *testing.T) {
+	h := start(t, stoppedVM(true), withTimings(func(timings *gateway.Timings) { timings.SyncQuiet = 300 * time.Millisecond }))
+	in := h.signedIn()
+	begun, release := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	busy := readContract(t, "busy.idle.json")
+	h.vm.sshd.Program(".local/bin/devbox", func(args []string, _ io.Reader, stdout, _ io.Writer) uint32 {
+		say := func(lines ...string) { _, _ = io.WriteString(stdout, strings.Join(lines, "\n")+"\n") }
+		switch args[0] {
+		case "busy":
+			_, _ = io.WriteString(stdout, busy)
+		case "nudge":
+			return 2
+		case "wake":
+			say(`{"names":["api","pictures","web"],"total":3,"type":"start","v":1}`,
+				`{"name":"api","type":"begin","v":1}`, `{"name":"pictures","type":"begin","v":1}`)
+			<-begun
+			say(`{"commits":2,"detail":"pulled 2 commits","name":"api","status":"updated","type":"repo","v":1}`,
+				`{"name":"web","type":"begin","v":1}`,
+				`{"detail":"up to date","name":"web","status":"current","type":"repo","v":1}`)
+			<-release
+			say(`{"detail":"up to date","name":"pictures","status":"current","type":"repo","v":1}`,
+				`{"type":"done","v":1}`, `{"ok":true,"took_ms":0,"type":"result","v":1}`)
+		default:
+			say(`{"due":false,"last":0,"ran":false,"v":1}`)
+		}
+		return 0
+	})
+	done := h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
+	shown := func(want string) func() bool {
+		return func() bool {
+			p := h.power(in)
+			if p.Wake == nil {
+				return false
+			}
+			var is []string
+			for _, r := range p.Wake.Repos {
+				is = append(is, fmt.Sprintf("%s %s %d", r.Name, r.State, r.Commits))
+			}
+			return strings.Join(is, ", ") == want
+		}
+	}
+	eventually(t, "both that are fetched to be shown at it", shown("api get 0, pictures get 0, web wait 0"))
+	close(begun)
+	eventually(t, "each done in its place", shown("api ok 2, pictures get 0, web ok 0"))
+	<-done
+	wake := h.wakeDone()
+	if !wake.Done || wake.Sync == nil || wake.Sync.State != "running" || wake.Sync.Done != 2 || wake.Sync.Total != 3 || wake.Sync.Current == nil || *wake.Sync.Current != "pictures" {
+		t.Fatalf("the wake did not go on as it should: %+v %+v", wake, wake.Sync)
+	}
+	if log := strings.Join(wake.Log, "\n"); !strings.Contains(log, "The sync goes on with pictures; the devbox is ready") {
+		t.Errorf("log:\n%s", log)
+	}
+	free()
+	eventually(t, "the slow one to be done too", func() bool {
+		sync := h.status().Wake.Sync
+		return sync.State == "done" && sync.Done == 3
+	})
+}

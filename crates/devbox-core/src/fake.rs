@@ -830,6 +830,10 @@ fn missing(what: &dyn std::fmt::Display) -> io::Error {
 }
 
 impl System for FakeSystem {
+    fn at_once(&self) -> usize {
+        1
+    }
+
     fn run(&self, command: &Command) -> io::Result<Output> {
         let mut state = self.state();
         state.ran.push(command.clone());

@@ -18,7 +18,7 @@ A wake runs in phases, shown in DevRex:
 | `start`, `memory` | Incus has started the instance, and restored its memory when it was saved | a failed restore is tried once more as a fresh boot, so damaged saved memory never locks you out; then the wake fails |
 | `rex` | `rex server status` works in the devbox: the program that keeps its terminals is back, with every session | skipped after a minute; the wake goes on |
 | `devrexd`, `code` | devrexd, which runs DevRex's sessions, and code-server answer | the wake fails after 3 minutes |
-| `sync` | `devbox wake` in the devbox has set its clock to the server's (a restored devbox's clock is behind) and synced your repositories ([sync.md](sync.md)) | after `wake.sync_wait` (90 s) the wake goes on without it; the sync is never stopped half-way, and the page keeps showing it. Skipped when the devbox was already running |
+| `sync` | `devbox wake` in the devbox has set its clock to the server's (a restored devbox's clock is behind) and synced your repositories ([sync.md](sync.md)) | when the others are done and one repository still takes its time (6 s with nothing done), or after `wake.sync_wait` (90 s), the wake goes on; the sync is never stopped half-way. Skipped when the devbox was already running |
 
 Sessions open as soon as `devrexd` is done; what is left of the sync goes on behind the page. The estimate for each phase is the median of the last ten wakes of the same kind (restored, or booted fresh), learned from your machine. On a small desktop server a restore takes about 10 s and a fresh boot about 11 s.
 
