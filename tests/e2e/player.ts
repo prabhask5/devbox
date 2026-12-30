@@ -16,8 +16,8 @@ export interface Player {
 }
 
 /** What of the page can be read or touched under the demo's dot, wherever the page is scrolled to.
- * A terminal on a phone is not asked: its lines run nearer to the edge than any page, and the owner
- * chose that they stay so.
+ * A terminal on a phone is not asked: its lines run nearer to the edge than any page, and
+ * a wider margin would cost the live terminal a column.
  * It runs in the page. */
 export function underDot(): string[] {
   const dot = document.querySelector(".demo-dot");
