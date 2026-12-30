@@ -31,8 +31,15 @@ P
 # Docker's own rules drop what a bridge of Incus's forwards.
 sudo iptables -I DOCKER-USER -i incusbr0 -j ACCEPT; sudo iptables -I DOCKER-USER -o incusbr0 -j ACCEPT
 sudo mkdir -p /etc/traefik/dynamic
+# A certificate this machine trusts, as a server has: `devbox up` looks whether the public address answers.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=example.test \
+  -addext 'subjectAltName=DNS:example.test,DNS:*.example.test' -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
+sudo cp "$work/cert.pem" /usr/local/share/ca-certificates/example-test.crt; sudo update-ca-certificates >/dev/null
+sudo cp "$work/cert.pem" "$work/key.pem" /etc/traefik/; sudo chmod 644 /etc/traefik/key.pem
+echo '{"tls":{"stores":{"default":{"defaultCertificate":{"certFile":"/etc/traefik/cert.pem","keyFile":"/etc/traefik/key.pem"}}}}}' |
+  sudo tee /etc/traefik/dynamic/tls.yml >/dev/null
 docker network create proxy >/dev/null
-docker run -d --name traefik --network proxy -p 80:80 -p 443:443 -v /etc/traefik/dynamic:/etc/traefik/dynamic:ro traefik:v3.6 \
+docker run -d --name traefik --network proxy -p 80:80 -p 443:443 -v /etc/traefik:/etc/traefik:ro traefik:v3.6 \
   --providers.file.directory=/etc/traefik/dynamic --providers.file.watch=true --entrypoints.websecure.address=:443 >/dev/null
 echo '127.0.0.1 dev.example.test code.example.test' | sudo tee -a /etc/hosts >/dev/null
 
@@ -45,7 +52,7 @@ is "the server runs it" "$(devbox --version)" "devbox ${from#v}"
 key=''
 # api METHOD path [body]: DevRex's API as a browser at dev.example.test asks it
 api() {
-  curl -sS -k --max-time 60 -X "$1" "https://dev.example.test/api/v1/$2" -H 'Origin: https://dev.example.test' -H 'User-Agent: Mozilla/5.0 (Macintosh) Safari' \
+  curl -sS --max-time 60 -X "$1" "https://dev.example.test/api/v1/$2" -H 'Origin: https://dev.example.test' -H 'User-Agent: Mozilla/5.0 (Macintosh) Safari' \
     ${key:+-H "Cookie: $key"} ${3:+-H 'Content-Type: application/json' -d "$3"} -D "$work/headers"
 }
 cookie() { sed -n 's/^[Ss]et-[Cc]ookie: \(devbox_[a-z]*=[^;]*\).*/\1/p' "$work/headers" | tail -1 | tr -d '\r'; }
@@ -53,11 +60,13 @@ state() { api GET power | jq -r .state; }
 until_is() { for _ in $(seq 1 90); do [ "$(state)" = "$1" ] && return; sleep 2; done; fail "devbox is $(state), want $1"; }
 
 say "its user: a passcode, settings, a schedule, a session's place"
-link=$(sudo devbox passcode 2>&1 | grep -o 'https://[^ ]*/link/[A-Za-z0-9_-]*' | head -1)
-[ -n "$link" ] || link=$(sudo devbox passkey 2>&1 | grep -o 'https://[^ ]*/link/[A-Za-z0-9_-]*' | head -1)
+# The releases before 2.9 have a passkey's link, and a PIN, which is the passcode from then on.
+command=passcode; devbox passcode --help >/dev/null 2>&1 || command=passkey
+link=$(sudo devbox "$command" 2>&1 | grep -o 'https://[^ ]*/link/[A-Za-z0-9_-]*' | head -1) || fail "no link of devbox $command"
 for _ in $(seq 1 20); do api GET "auth/link/${link##*/}" | grep -q new && break; sleep 1; done
 api POST "auth/link/${link##*/}" >/dev/null; key=$(cookie)
-api PUT auth/passcode '{"passcode":"246810"}' >/dev/null; key=$(cookie)
+if [ "$command" = passcode ]; then api PUT auth/passcode '{"passcode":"246810"}' >/dev/null; key=$(cookie)
+else api PUT auth/pin '{"pin":"246810"}' >/dev/null; fi
 is "signed in" "$(api GET me | jq -r '.gate // "in"')" in
 api PATCH settings '{"look":"night","notify":{"needs":"batched","system":"off"}}' >/dev/null || true
 api PATCH settings '{"quiet":{"on":true,"from":"22:00","to":"07:00","zone":"America/New_York"}}' >/dev/null || true
@@ -92,7 +101,7 @@ kept() {
   is "the user's files" "$(sudo incus exec devbox -- cat /home/dev/code/mine)" mine
   sudo incus exec devbox -- sh -c 'kill -0 $(cat /home/dev/sleeper)' || fail "what ran in the devbox does not run any more"
   echo "✓ what ran goes on"
-  has "health" "$(curl -sS -k https://code.example.test/__devbox/health)" ok
+  has "health" "$(curl -sS https://code.example.test/__devbox/health)" ok
 }
 
 say "updated while devbox is awake"

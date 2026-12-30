@@ -469,22 +469,18 @@ test("a phone's keyboard covers nothing that is pressed", async ({ page }) => {
     const seen = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
     Object.defineProperty(window, "visualViewport", { value: seen });
     Object.assign(window, {
-      keyboard: (height: number, offsetTop = 0, told = true) => {
+      keyboard: (height: number, offsetTop = 0) => {
         Object.assign(seen, { height, offsetTop });
-        if (told) seen.dispatchEvent(new Event("resize"));
+        seen.dispatchEvent(new Event("resize"));
       },
     });
   });
-  const seen = async (height: number, above = 0, told = true): Promise<void> => {
+  const seen = async (height: number, above = 0): Promise<void> => {
     await page.evaluate(
-      ([h, a, t]) => {
-        (window as unknown as { keyboard: (h: number, a: number, t: boolean) => void }).keyboard(
-          h,
-          a,
-          t,
-        );
+      ([h, a]) => {
+        (window as unknown as { keyboard: (h?: number, a?: number) => void }).keyboard(h, a);
       },
-      [height, above, told] as const,
+      [height, above],
     );
   };
   const inside = async (name: RegExp | string, height: number, above = 0): Promise<void> => {
@@ -505,16 +501,32 @@ test("a phone's keyboard covers nothing that is pressed", async ({ page }) => {
   // Some browsers move the page up by a part as well.
   await seen(434, 60);
   await inside("Start", 434, 60);
-  // An iPhone lays its bar of arrows over what is left, later, and says nothing of it.
-  await page.waitForTimeout(1500);
-  await seen(384, 60, false);
-  await inside("Start", 384, 60);
+  // An iPhone's bar of arrows lies above its keyboard, and after a moment is said to be seen through.
+  await seen(388, 60);
+  await inside("Start", 388, 60);
+  await seen(456, 60);
+  await page.waitForTimeout(300);
+  await inside("Start", 388, 60);
   await seen(size(page));
   await page.keyboard.press("Escape");
   await start(page, "say Here");
   await page.getByPlaceholder("Message Claude Code").focus();
   await seen(384);
   await inside("Send", 384);
+  await seen(size(page));
+  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await page.locator(".xterm-screen").click();
+  for (const height of [384, 340]) {
+    await seen(height);
+    // Its keys stand on the keyboard, and nothing of the terminal has gone up with what is typed into.
+    await expect
+      .poll(async () => {
+        const box = await page.getByRole("button", { name: "esc" }).boundingBox();
+        return height - (box?.y ?? 0) - (box?.height ?? 0);
+      })
+      .toBe(8);
+    expect(await page.locator(".term").evaluate((e) => e.scrollTop)).toBe(0);
+  }
   expect(said).toEqual([]);
 });
 

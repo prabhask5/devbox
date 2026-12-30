@@ -279,3 +279,36 @@ test("a journey that shows night and day gives the viewer's back, and the app's 
   await expect(night).toHaveAttribute("data-night", "1");
   expect(await page.evaluate(() => localStorage.getItem("devrex-look"))).toBe("day");
 });
+
+test("what sends a message is whole on the narrowest phone, and no word of the bottom bar is over another", async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) > 900, "a computer has room for all of it");
+  for (const width of [320, 375, 402]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(`${DEV}/demo/sessions`);
+    const inside = async (what: string, box: string): Promise<void> => {
+      await expect
+        .poll(async () => {
+          const [a, b] = await Promise.all([
+            page.locator(what).last().boundingBox(),
+            page.locator(box).last().boundingBox(),
+          ]);
+          return (a?.x ?? 0) + (a?.width ?? 9999) - (b?.x ?? 0) - (b?.width ?? 0);
+        })
+        .toBeLessThanOrEqual(0);
+    };
+    const words = await page.locator(".tab").evaluateAll((all) =>
+      all.map((e) => {
+        const r = document.createRange();
+        r.selectNode(e.lastChild ?? e);
+        const { left, right } = r.getBoundingClientRect();
+        return [left, right];
+      }),
+    );
+    for (const [i, [left = 0]] of words.entries())
+      if (i > 0) expect(left).toBeGreaterThanOrEqual(words[i - 1]?.[1] ?? 0);
+    await page.locator(".pg [data-key]").first().click();
+    await inside(".comp .r > .ib", ".comp");
+  }
+});

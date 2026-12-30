@@ -541,8 +541,33 @@ button.srow,
   bottom: 118px;
 }
 /* the message box */
+.comp {
+  grid-template-columns: minmax(0, 1fr);
+}
 .comp .r .chip {
   border: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+/* However long a model is called, what sends stays whole; on a phone the bars alone say the effort. */
+.comp .r > .ib {
+  flex: none;
+}
+.comp .r .menuw {
+  min-width: 0;
+}
+.comp .r .menuw:has(.cells) {
+  flex: none;
+}
+.comp .r .chip svg {
+  flex: none;
+}
+.comp .r .flips {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ph .comp .r .cells + .flips {
+  display: none;
 }
 .comp .field {
   position: relative;

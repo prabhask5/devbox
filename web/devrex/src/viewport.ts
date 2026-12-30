@@ -34,6 +34,8 @@ export function launchImage(base: string): void {
   document.head.append(link);
 }
 
+/** The height of the bar an iPhone lays above its keyboard, with the room around it. */
+const BAR = 68;
 /** Keeps the app in what an on-screen keyboard leaves of the window. A browser on a phone lays its
  * keyboard over the page and moves the page only as far as the field, so what stands under it, the
  * button that saves included, could be neither seen nor reached. */
@@ -41,46 +43,37 @@ export function roomForKeyboard(): void {
   const seen = window.visualViewport;
   if (seen === null) return;
   const root = document.documentElement;
-  let was = "";
+  let least = 0;
+  /** What is left above the keyboard. An iPhone lays a bar with arrows and a tick over the page, above
+   * its keyboard. It first leaves that out of what it says is seen, and a moment later says it is
+   * seen, while the bar still lies there: more by just that bar is therefore not believed. */
+  const left = (): number => {
+    const more = seen.height - least;
+    if (isApple && least > 0 && more >= BAR - 12 && more <= BAR + 12) return least;
+    return (least = seen.height);
+  };
   const fit = (): void => {
     // Zoomed in with two fingers it is smaller as well, and that is no keyboard.
     const up = seen.scale < 1.01 && root.clientHeight - seen.height > 120;
+    const had = root.dataset.keys !== undefined;
     if (!up) {
-      was = "";
-      if (root.dataset.keys !== undefined) delete root.dataset.keys;
+      least = 0;
+      if (had) delete root.dataset.keys;
       return;
     }
-    const height = `${String(Math.round(seen.height))}px`;
-    const above = `${String(Math.max(0, Math.round(seen.offsetTop)))}px`;
-    if (was === height + above) return;
-    const less = was === "" || Number.parseInt(height) < Number.parseInt(was);
-    was = height + above;
-    root.style.setProperty("--seen", height);
-    root.style.setProperty("--above", above);
+    root.style.setProperty("--seen", `${String(Math.round(left()))}px`);
+    root.style.setProperty("--above", `${String(Math.max(0, Math.round(seen.offsetTop)))}px`);
     root.dataset.keys = "";
     // The button that sends what is typed comes along.
     const at = document.activeElement;
-    if (less) (at?.closest("form") ?? at)?.scrollIntoView({ block: "nearest" });
+    if (!had) (at?.closest("form") ?? at)?.scrollIntoView({ block: "nearest" });
   };
-  // Safari may say it before its keyboard is whole, with the bar of arrows above it still to come,
-  // and then no more: as long as something is being typed into, it is looked at.
-  let looks: ReturnType<typeof setInterval> | undefined;
-  const typed = (): boolean =>
-    document.activeElement?.matches("input, textarea, [contenteditable]") === true;
-  const look = (): void => {
-    looks ??= setInterval(() => {
-      fit();
-      if (typed() || root.dataset.keys !== undefined) return;
-      clearInterval(looks);
-      looks = undefined;
-    }, 200);
-  };
-  for (const e of ["resize", "scroll"])
-    seen.addEventListener(e, () => {
-      fit();
-      look();
-    });
-  addEventListener("focusin", look);
+  seen.addEventListener("resize", fit);
+  seen.addEventListener("scroll", fit);
+  // Safari may say it before its keyboard is whole, and then no more.
+  addEventListener("focusin", () => {
+    for (const ms of [250, 600, 1200]) setTimeout(fit, ms);
+  });
 }
 
 /** Which look was chosen, for the first frame of the next start. The demo opens in the one the app
