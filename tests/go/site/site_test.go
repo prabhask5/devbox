@@ -90,12 +90,13 @@ func TestTheAppCanBeInstalled(t *testing.T) {
 		t.Errorf("the page has no manifest: %s", index)
 	}
 	for path, kind := range map[string]string{
-		"/manifest.webmanifest": "application/manifest+json",
-		"/icon.svg":             "image/svg+xml",
-		"/apple-touch-icon.png": "image/png",
-		"/icon-maskable.png":    "image/png",
-		"/sw.js":                "text/javascript",
-		"/files.json":           "application/json",
+		"/manifest.webmanifest":    "application/manifest+json",
+		"/tab-day.png":             "image/png",
+		"/tab-night.png":           "image/png",
+		"/apple-touch-icon.png":    "image/png",
+		"/icon-night-maskable.png": "image/png",
+		"/sw.js":                   "text/javascript",
+		"/files.json":              "application/json",
 	} {
 		w := ask("GET", path)
 		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), kind) || w.Header().Get("Cache-Control") != "no-cache" {
@@ -132,7 +133,7 @@ func TestAllOfTheDemoIsUnderDemo(t *testing.T) {
 			}
 		}
 	}
-	if manifest := ask("GET", "/demo/manifest.webmanifest").Body.String(); strings.Contains(manifest, `: "/"`) || !strings.Contains(manifest, `"start_url": "/demo/"`) || !strings.Contains(manifest, `"/demo/icon-512.png"`) {
+	if manifest := ask("GET", "/demo/manifest.webmanifest").Body.String(); strings.Contains(manifest, `: "/"`) || !strings.Contains(manifest, `"start_url": "/demo/"`) || !strings.Contains(manifest, `"/demo/icon-night-512.png"`) {
 		t.Errorf("%s", manifest)
 	}
 	// On a Home Screen the demo is an app of its own.

@@ -92,17 +92,31 @@
   letter-spacing: -0.01em;
 }
 .mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: #8fe8cf;
   flex: none;
-  display: grid;
-  place-items: center;
-}
-.mark svg {
-  width: 23px;
+  width: 34px;
   height: auto;
+  fill: #14182e;
+}
+.mark .spines {
+  fill: #5fdcbc;
+}
+.mark .head {
+  fill: #8fe8cf;
+}
+.mark .jaw {
+  fill: #5cc9ab;
+}
+.mark .eyes {
+  fill: #b8fff0;
+}
+[data-night="0"] .mark .head {
+  fill: #17a887;
+}
+[data-night="0"] .mark .jaw {
+  fill: #0f8a70;
+}
+[data-night="0"] .mark .eyes {
+  fill: #8fe8cf;
 }
 .kbar {
   margin: 0 0 14px;

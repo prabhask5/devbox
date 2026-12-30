@@ -26,6 +26,7 @@ standards check                       # what CI would run for your change
 | `pnpm -C web e2e` | The browser scenarios; arguments go to Playwright (`--project chromium wake`) |
 | `standards run budgets` | The budgets in `budgets.toml` |
 | `pnpm -C web run build:app` | After changing `web/devrex`: rebuild the committed app |
+| `pnpm -C tests/e2e run icons` | After changing a drawing of the icon (`web/devrex/public/icon-*.svg`): make its pictures again |
 | `standards wait`, `standards why` | After a push: wait for CI and say what failed, with the lines that say why |
 
 ## How a command looks

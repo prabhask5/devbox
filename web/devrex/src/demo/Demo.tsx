@@ -355,7 +355,7 @@ function List({
 /** A notification as an iPhone shows it over whatever is open. */
 const Rings = ({ p, open }: { p: Push; open: () => void }): JSX.Element => (
   <button type="button" class="rings" onClick={open}>
-    <img src="/demo/icon-192.png" alt="" width="40" height="40" />
+    <img src="/demo/icon-night-192.png" alt="" width="40" height="40" />
     <span>
       <b>{p.title}</b>
       <time>now</time>

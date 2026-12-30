@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "icons": "node icons.ts",
     "lengths": "node lengths.ts",
     "typecheck": "tsc --noEmit"
   },
