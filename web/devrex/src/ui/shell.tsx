@@ -44,9 +44,7 @@ export function Sidebar({ path }: { path: string }): JSX.Element {
   return (
     <nav class="side" aria-label="DevRex">
       <div class="logo">
-        <span class="mark">
-          <Mark />
-        </span>
+        <Mark />
         <span class="lb">DevRex</span>
       </div>
       <button type="button" class="kbar" onClick={find}>

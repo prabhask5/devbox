@@ -132,8 +132,9 @@ self.addEventListener("push", (e) => {
     self.registration.showNotification(n.title, {
       body: n.body,
       tag: n.tag,
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      icon: "/icon-night-192.png",
+      // Android keeps only the shape of it.
+      badge: "/tab-night.png",
       data: { path: n.path },
     }),
   );

@@ -172,23 +172,19 @@ export const Avatar = ({
   glyph?: AgentKind | "warn";
 }): JSX.Element => <span class={`av ${kind} ${small === true ? "s" : ""}`}>{GLYPH[glyph]}</span>;
 
-/** DevRex's head, cut from one shape. */
-export const Mark = ({
-  body = "#14182e",
-  eyes = "#8fe8cf",
-}: {
-  body?: string;
-  eyes?: string;
-}): JSX.Element => (
-  <svg viewBox="112 8 216 172" aria-hidden="true">
-    <path d="M150 72L118 60l26-10zM168 48L146 18l36 12zM204 36L200 6l28 24z" fill={body} />
+/** The icon, as a page shows it: the drawings of public/icon-day.svg and icon-night.svg, whose
+ * colours the page's own night or day gives it (app.css). */
+export const Mark = (): JSX.Element => (
+  <svg class="mark" viewBox="116 4 206 176" aria-hidden="true">
+    <path class="spines" d="M150 72L118 60l26-10zM168 48L146 18l36 12zM204 36L200 6l28 24z" />
+    <path class="jaw" d="M160 134h34l10 14 100 2c-6 18-34 28-70 26-40-2-68-16-74-42z" />
     <path
+      class="head"
       d="M146 124C132 82 156 44 206 38c40-4 70 8 92 32 16 17 24 32 22 46l-6 8-11 17-12-15-12 16-12-15-12 15-12-14-12 13-13-12z"
-      fill={body}
     />
-    <path d="M160 134h34l10 14 100 2c-6 18-34 28-70 26-40-2-68-16-74-42z" fill={body} />
-    <path d="M232 78l54 18-6 15-42-3z" fill={eyes} />
-    <circle cx="180" cy="116" r="9" fill={eyes} />
+    <path d="M196 74C226 66 270 76 296 92L289 112C262 116 224 114 200 106C190 98 188 82 196 74Z" />
+    <path class="eyes" d="M212 84L234 89L231 102L214 99ZM250 91L272 91L268 104L249 104Z" />
+    <circle cx="180" cy="116" r="8.5" />
   </svg>
 );
 
