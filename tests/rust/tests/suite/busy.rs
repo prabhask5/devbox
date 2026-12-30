@@ -1895,6 +1895,9 @@ fn a_notice_goes_to_the_shells_at_their_prompt_and_is_written_into_no_terminal()
     for pid in [1000, 1100, 1200, 1300] {
         draws(&system, pid);
     }
+    // A shell empties its file and writes it again when it has drawn: one looked at in between is
+    // that shell's all the same.
+    system.put(&format!("{state}/shells/1300"), "");
     // A shell that is gone, and one whose process id is another program's by now.
     draws(&system, 1500);
     process(&system, 1600, "vim", 1600, pts(8), 1600);
@@ -1928,6 +1931,8 @@ fn a_notice_goes_to_the_shells_at_their_prompt_and_is_written_into_no_terminal()
     for gone in ["1500", "1600"] {
         assert_eq!(system.text(&format!("{state}/shells/{gone}")), None, "shells/{gone}");
     }
+
+    assert!(system.text(&format!("{state}/shells/1300")).is_some(), "it was being written");
 
     // A shell that drew the notice before has not drawn the next one: it is not counted for it.
     system.put(&format!("{state}/shells/1000"), format!("100 {}\n", fields[0]));
