@@ -1281,11 +1281,14 @@ func (s *artifacts) push(ctx context.Context) time.Duration {
 		return 0
 	}
 	_, err := s.git(ctx, "push", "--quiet", "origin", "HEAD:main")
-	if err != nil && (strings.Contains(err.Error(), "fetch first") || strings.Contains(err.Error(), "non-fast-forward") || strings.Contains(err.Error(), "rejected")) {
-		// Another devbox, or the user on GitHub, changed it.
+	if err != nil {
+		// Another devbox, or the user on GitHub, may have changed it. That is looked for there and not
+		// read from what git says, whose last lines are its hints.
 		if _, ferr := s.git(ctx, "fetch", "--quiet", "origin"); ferr == nil {
-			s.pull(ctx)
-			_, err = s.git(ctx, "push", "--quiet", "origin", "HEAD:main")
+			if _, behind := s.git(ctx, "merge-base", "--is-ancestor", "origin/main", "HEAD"); behind != nil {
+				s.pull(ctx)
+				_, err = s.git(ctx, "push", "--quiet", "origin", "HEAD:main")
+			}
 		}
 	}
 	if err != nil {
