@@ -384,6 +384,10 @@ textarea.prompt {
 .term {
   padding: 14px 16px;
 }
+/* The terminal paints its own ground, day and night (THEME in pages/terminal.tsx): what is around it is the same. */
+.term:has(> .xt) {
+  background: #090c1a;
+}
 .term .xt {
   position: absolute;
   inset: 16px 8px 14px 20px;
@@ -1194,4 +1198,15 @@ label.fld {
 .bk:first-child > .tapbar {
   top: auto;
   bottom: -46px;
+}
+
+.hs + .search {
+  margin-top: 12px;
+}
+.hs + .search + .card {
+  margin-top: 12px;
+}
+/* by day, what lies on the page itself is white like the cards, or it could hardly be seen */
+.app[data-night="0"] :is(.sec, .hd .chips, .nb .row1) :is(.btn, .ib):not(.p) {
+  background: var(--cd);
 }
