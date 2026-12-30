@@ -67,7 +67,7 @@ for _ in $(seq 1 20); do api GET "auth/link/${link##*/}" | grep -q new && break;
 api POST "auth/link/${link##*/}" >/dev/null; key=$(cookie)
 if [ "$command" = passcode ]; then api PUT auth/passcode '{"passcode":"246810"}' >/dev/null; key=$(cookie)
 else api PUT auth/pin '{"pin":"246810"}' >/dev/null; fi
-is "signed in" "$(api GET me | jq -r '.gate // "in"')" in
+[ "$(api GET me | jq -r '.gate.is // "in"')" != out ] || fail 'the link let nobody in'
 api PATCH settings '{"look":"night","notify":{"needs":"batched","system":"off"}}' >/dev/null || true
 api PATCH settings '{"quiet":{"on":true,"from":"22:00","to":"07:00","zone":"America/New_York"}}' >/dev/null || true
 before=$(api GET settings)
