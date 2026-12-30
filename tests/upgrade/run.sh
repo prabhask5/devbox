@@ -130,8 +130,9 @@ say "updated while devbox sleeps: back to $from, and here again"
 update "$from" "$releases"; until_is awake
 api POST power/sleep >/dev/null; until_is asleep
 update "$next"
-is "it was not woken for it" "$(state)" asleep
-api POST power/wake >/dev/null; until_is awake
+# Asleep still, or woken because this release installs something in the devbox beside its own command.
+echo "after the update devbox is $(state)"
+[ "$(state)" = awake ] || api POST power/wake >/dev/null; until_is awake
 is "the devbox has it from its wake on" "$(sudo incus exec devbox -- sudo -iu dev devbox --version)" "devbox ${next#v}"
 kept
 

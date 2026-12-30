@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useNow, usePart, useUi } from "../context.ts";
+import { useKept, useNow, usePart, useUi } from "../context.ts";
 import { useFlip, usePresence } from "../motion.ts";
 import type { Presence } from "../motion.ts";
 import { useLive } from "../store.ts";
@@ -177,12 +177,13 @@ export const Card = ({
 function List({ artifacts }: { artifacts: ArtifactList }): JSX.Element {
   const { phone, backend, go, toast, refused } = useUi();
   const now = useNow();
-  const [words, type] = useState("");
-  const [repo, pick] = useState("All");
+  const [words, type] = useKept<string>("words", "");
+  const [chosen, pick] = useKept<string>("repo", "All");
   const [bin, open] = useState(false);
   const [gone, hide] = useState<string[]>([]);
   const box = useRef<HTMLDivElement>(null);
   const repos = ["All", ...new Set(artifacts.list.map((d) => d.repo).filter((r) => r !== ""))];
+  const repo = repos.includes(chosen) ? chosen : "All";
   const q = words.trim().toLowerCase();
   const list = artifacts.list
     .filter((d) => !gone.includes(d.id) && (repo === "All" || d.repo === repo))

@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useNow, usePart, useUi } from "../context.ts";
+import { useKept, useNow, usePart, useUi } from "../context.ts";
 import { useFlip } from "../motion.ts";
 import { day, plural, span, tokens } from "../text.ts";
 import { Empty } from "../ui/empty.tsx";
@@ -60,7 +60,7 @@ function Ended(): JSX.Element {
   const { backend, toast, refused, go } = useUi();
   const list = usePart((s) => s.history) ?? [];
   const now = useNow(60_000);
-  const [words, type] = useState("");
+  const [words, type] = useKept<string>("words", "");
   const [found, find] = useState<string[]>();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => backend.need("history"), []);

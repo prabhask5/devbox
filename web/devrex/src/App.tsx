@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Act, Backend, Problem } from "./backend.ts";
 import { UiContext, usePart, useUi } from "./context.ts";
 import type { Asks, Begin, Ui } from "./context.ts";
@@ -71,9 +71,12 @@ interface Shown {
   path: string;
   id: number;
   as: "" | "leave" | "layer push-in" | "push-out" | "pop-in" | "layer pop-out";
+  /** One goes back to it: it is there whole, under the page that is taken away. */
+  back?: boolean;
 }
 
-const staying = (p: Shown): boolean => p.as !== "push-out" && !p.as.includes("pop-out");
+const staying = (p: Shown): boolean =>
+  p.as !== "leave" && p.as !== "push-out" && !p.as.includes("pop-out");
 
 export interface Props {
   store: Store;
@@ -104,7 +107,14 @@ export function App({ store, backend, base, now = Date.now, onUi }: Props): JSX.
 
   // Which turn of the pages is the last: what one that was overtaken still had to do is not done.
   const turns = useRef(0);
-  const turn = useCallback((path: string, how: How) => {
+  // How far down each page was when it was left: whoever goes back stands where they were.
+  const depths = useRef(new Map<string, number>());
+  const turn = useCallback((path: string, how: How, again = how === "pop") => {
+    if (how !== "still") {
+      const left = document.querySelector(".view:not([inert]) .pg[data-scroll]");
+      if (left !== null) depths.current.set(now_.current, left.scrollTop);
+      if (!again) depths.current.delete(path);
+    }
     now_.current = path;
     if (how === "still") {
       // The same page with another part of it open.
@@ -113,14 +123,17 @@ export function App({ store, backend, base, now = Date.now, onUi }: Props): JSX.
     }
     const id = ++turns.current;
     if (how === "none") {
-      show([{ path, id, as: "" }]);
+      show([{ path, id, as: "", back: again }]);
       return;
     }
     if (phoneNow.current && (how === "push" || how === "pop")) {
       show((l) => {
         // Of two pages in motion, the one that came is where the user is.
         const old = l.find(staying);
-        const next: Shown = { path, id, as: how === "push" ? "layer push-in" : "pop-in" };
+        const next: Shown =
+          how === "push"
+            ? { path, id, as: "layer push-in", back: again }
+            : { path, id, as: "pop-in", back: again };
         if (old === undefined) return [next];
         return how === "push"
           ? [{ ...old, as: "push-out" }, next]
@@ -132,11 +145,43 @@ export function App({ store, backend, base, now = Date.now, onUi }: Props): JSX.
       });
       return;
     }
-    show((l) => l.filter(staying).map((p) => ({ ...p, as: "leave" })));
-    after(300, () => {
-      if (turns.current === id) show([{ path: now_.current, id, as: "" }]);
+    // The next one comes while the one before still goes, so that no frame is empty and the bar's
+    // mark sets off with the tap.
+    show((l) => {
+      const old = l.find(staying);
+      const next: Shown = { path, id, as: "", back: again };
+      return old === undefined ? [next] : [next, { ...old, as: "leave" }];
+    });
+    after(220, () => {
+      if (turns.current === id) show((l) => l.filter((p) => p.id === id));
     });
   }, []);
+
+  const newest = shown.find(staying);
+  useLayoutEffect(() => {
+    const top = newest?.back === true ? (depths.current.get(newest.path) ?? 0) : 0;
+    if (top === 0) return;
+    // What the page shows may come a moment after the page.
+    const until = performance.now() + 1500;
+    let frame = 0;
+    const stand = (): void => {
+      const pg = document.querySelector(".view:not([inert]) .pg[data-scroll]");
+      if (pg !== null) pg.scrollTop = top;
+      if ((pg === null || pg.scrollTop < top - 1) && performance.now() < until)
+        frame = requestAnimationFrame(stand);
+    };
+    stand();
+    const stop = (): void => {
+      cancelAnimationFrame(frame);
+    };
+    addEventListener("pointerdown", stop, { once: true });
+    addEventListener("wheel", stop, { once: true, passive: true });
+    return () => {
+      stop();
+      removeEventListener("pointerdown", stop);
+      removeEventListener("wheel", stop);
+    };
+  }, [newest?.id]);
 
   /** The backend, with the last thing it refused kept, for the message about it. */
   const asks = useMemo<Backend>(() => {
@@ -246,7 +291,7 @@ export function App({ store, backend, base, now = Date.now, onUi }: Props): JSX.
       const to = here();
       const at = now_.current;
       const how: How = depth(to) < depth(at) ? "pop" : depth(to) > depth(at) ? "push" : "swap";
-      turn(to, how);
+      turn(to, how, true);
     };
     const key = (e: KeyboardEvent): void => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -431,7 +476,11 @@ function Frame({
       <main class="main">
         <div class="views">
           {shown.map((p) => (
-            <div class={`view ${p.as}`} key={p.id} inert={p.as === "leave" || p.as.endsWith("out")}>
+            <div
+              class={`view ${p.as} ${p.back === true ? "back" : ""}`}
+              key={p.id}
+              inert={!staying(p)}
+            >
               <Broken at={p.path}>{page(p.path)}</Broken>
             </div>
           ))}

@@ -1,6 +1,6 @@
 import { createContext } from "preact";
 import type { JSX } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useCallback, useContext, useEffect, useState } from "preact/hooks";
 import type { App } from "./backend.ts";
 import { useStore } from "./store.ts";
 import type { State } from "./store.ts";
@@ -74,4 +74,24 @@ export function useNow(every = 10_000): number {
     };
   }, [every, now]);
   return now();
+}
+
+/** What was chosen or typed on a page, kept with its place in the history: whoever goes back to it finds it as it was. */
+export function useKept<T extends string>(name: string, first: T): [T, (v: T) => void] {
+  const [is, set] = useState<T>(() => {
+    const kept = (history.state as Record<string, unknown> | null)?.[name];
+    return typeof kept === "string" ? (kept as T) : first;
+  });
+  const keep = useCallback(
+    (v: T) => {
+      set(v);
+      try {
+        history.replaceState({ ...(history.state as object | null), [name]: v }, "");
+      } catch {
+        // Safari takes a hundred of these in a while: the page works without the rest.
+      }
+    },
+    [name],
+  );
+  return [is, keep];
 }

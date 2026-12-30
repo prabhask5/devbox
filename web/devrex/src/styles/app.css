@@ -1972,6 +1972,10 @@
 .shown .it {
   opacity: 1;
 }
+.view.back .arrive .it {
+  opacity: 1;
+  animation: none;
+}
 @keyframes condense {
   0% {
     opacity: 0;
@@ -1985,7 +1989,7 @@
   }
 }
 .leave {
-  animation: fallBack 0.3s cubic-bezier(0.6, 0, 0.8, 0.4) both;
+  animation: fallBack 0.22s cubic-bezier(0.4, 0, 0.7, 0.6) both;
 }
 @keyframes fallBack {
   to {

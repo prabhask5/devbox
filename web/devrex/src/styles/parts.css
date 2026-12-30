@@ -247,7 +247,7 @@ html[style*="--screen"]:not([data-keys]) .app {
   color: #8fe8cf;
   transform: translateY(-1px);
 }
-.goes .tab[aria-current] .ti > svg {
+.shifts .tab[aria-current] .ti > svg {
   opacity: 0;
 }
 .ti em {
@@ -305,15 +305,15 @@ html[style*="--screen"]:not([data-keys]) .app {
 .visor .vs {
   fill: none;
 }
-.goes .visor::before {
+.shifts .visor::before {
   animation: stretch9 0.5s var(--e);
 }
-.goes .visor .eyes {
+.shifts .visor .eyes {
   opacity: 1;
   animation: gaze9 0.52s;
   --way: 1;
 }
-.goes.l .visor .eyes {
+.shifts.l .visor .eyes {
   --way: -1;
 }
 @keyframes stretch9 {
