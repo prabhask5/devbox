@@ -219,10 +219,26 @@ export class Devbox implements Backend {
     this.store.drop("gate");
     this.line.start();
     this.everything();
+    void this.where().catch(() => undefined);
+  }
+
+  /** The server hears which time zone its user is in, when that is another than it knows. */
+  private async where(): Promise<void> {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const { value } = await this.http.get<{ zone?: string }>("settings");
+    if (value.zone !== zone) await this.http.call("PATCH", "settings", { zone });
   }
 
   /** Nobody is in: what this browser kept of devbox goes. */
-  private async out(gate: Gate): Promise<void> {
+  private async out(to: Gate): Promise<void> {
+    // The last digit sends a passcode: how many it has is known before the server says it again.
+    const { settings, gate: was } = this.store.state;
+    const digits =
+      settings?.digits ?? (was !== undefined && "digits" in was ? was.digits : undefined);
+    const gate: Gate =
+      (to.is === "out" || to.is === "removed") && to.digits === undefined && digits !== undefined
+        ? { ...to, digits }
+        : to;
     this.in = false;
     this.line.stop();
     await forget();
@@ -336,6 +352,8 @@ export class Devbox implements Backend {
     const repos = read("repos") as Pick<Settings, "repos" | "artifactsRepo"> | undefined;
     return {
       ...own,
+      // What is kept may be of a release that did not have this kind yet.
+      notify: { ...{ power: "now" }, ...own.notify },
       agents: agents ?? [],
       connections: connections ?? [],
       devices: devices ?? [],
@@ -758,6 +776,8 @@ export class Devbox implements Backend {
           };
         });
       case "stay":
+        // The server says whether that sleep can still be called off.
+        if (a.sleeps !== undefined) return call("POST", `power/stay?sleeps=${String(a.sleeps)}`);
         return call("POST", "power/stay", undefined, () => {
           const { power } = store.state;
           const { sleeps: _, ...rest } = power;
@@ -886,16 +906,12 @@ export class Devbox implements Backend {
     };
     switch (part) {
       case "notify":
-      case "quiet":
       case "start":
       case "models":
       case "efforts":
         // The page has put the whole of it in the store already.
         await http.call("PATCH", "settings", {
-          [part]:
-            part === "quiet"
-              ? { ...all?.quiet, zone: Intl.DateTimeFormat().resolvedOptions().timeZone }
-              : all?.[part],
+          [part]: all?.[part],
         });
         return {};
       case "keys":

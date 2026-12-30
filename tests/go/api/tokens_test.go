@@ -48,7 +48,7 @@ func TestATokenDoesWhatTheAppDoes(t *testing.T) {
 	a.want(200, "GET", "settings", nil)
 	a.want(200, "PATCH", "settings", map[string]any{"look": "day"})
 	a.want(202, "POST", "power/wake", nil)
-	if got := w.box.done(); got != "wake: You, on iPhone app" {
+	if got := w.box.done(); got != "wake: You, on iPhone app (the API token “iPhone app”)" {
 		t.Fatal(got)
 	}
 	if v := a.want(200, "GET", "me", nil); gate(v) != "" || v["choose"] == true {

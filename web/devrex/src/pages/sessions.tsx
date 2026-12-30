@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { useNow, usePart, useUi } from "../context.ts";
+import { useKept, useNow, usePart, useUi } from "../context.ts";
 import type { SceneName } from "../mech/scenes.ts";
 import { useFlip, usePresence } from "../motion.ts";
 import { clock } from "../text.ts";
@@ -29,11 +29,8 @@ const MATCH: Record<Filter, (s: Session) => boolean> = {
 export function Sessions({ first = "All" }: { first?: Filter }): JSX.Element {
   const { phone, backend } = useUi();
   const all = usePart((s) => s.sessions);
-  const [filter, pick] = useState<Filter>(first);
+  const [filter, pick] = useKept<Filter>("filter", first);
   useEffect(() => backend.need("sessions"), []);
-  useEffect(() => {
-    pick(first);
-  }, [first]);
   return (
     <Page ready={all !== undefined} of={["sessions"]} shape={<Shape phone={phone} />}>
       {all === undefined ? null : <List all={all} filter={filter} pick={pick} />}

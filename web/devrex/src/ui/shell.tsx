@@ -116,7 +116,7 @@ export function Tabs({ path }: { path: string }): JSX.Element {
     <>
       <div class="fade" />
       <nav
-        class={`tabs ${way === "" ? "" : `goes ${way}`}`}
+        class={`tabs ${way === "" ? "" : `shifts ${way}`}`}
         style={css({ "--n": NAV.length, "--at": at })}
         aria-label="DevRex"
       >

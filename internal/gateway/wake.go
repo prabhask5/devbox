@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/incus"
 )
 
@@ -58,12 +59,15 @@ var closedChan = func() chan struct{} {
 // for the stop, then starts. One requested during the maintenance before a sleep calls the
 // sleep off and waits for the maintenance, which is never interrupted.
 //
-// cause says for people what began it ("You, on Mac"): the history, the journal,
-// `devbox status` and DevRex show it.
-func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
+// by says for people what began it ("You, on Mac"): the history, the journal, `devbox status` and
+// DevRex show its cause. By its name the other devices are told of the wake; without one nobody
+// is, for a wake that only follows what the user does.
+func (g *Gateway) RequestWake(reason string, by api.By) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	cause := by.Cause
 	if g.wakeDone != nil {
+		g.wakers = append(g.wakers, by.Device) // several may ask for one wake
 		return g.wakeDone
 	}
 	// Before its save a sleep is called off at once, maintenance included; during the save, the
@@ -79,7 +83,7 @@ func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
 		return closedChan
 	}
 	done := make(chan struct{})
-	g.wakeDone = done
+	g.wakeDone, g.wakers = done, []string{by.Device}
 	stopping, maintaining := g.stopDone, g.maintainDone
 	if maintaining != nil {
 		stopping = nil // the sleep sees this wake and does not stop the VM
@@ -90,7 +94,7 @@ func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
 		if stopping != nil {
 			<-stopping
 		}
-		g.runWake(reason, cause, maintaining) // which lets go of wakeDone as it publishes the wake's end
+		g.runWake(reason, by, maintaining) // which lets go of wakeDone as it publishes the wake's end
 		close(done)
 	}()
 	return done
@@ -99,8 +103,8 @@ func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
 // errSkipped ends a phase the wake goes on without.
 var errSkipped = errors.New("skipped")
 
-func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
-	ctx := context.Background()
+func (g *Gateway) runWake(reason string, by api.By, maintaining <-chan struct{}) {
+	ctx, cause := context.Background(), by.Cause
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
 	w := &wakeRun{id: hex.EncodeToString(id), reason: reason, cause: cause, requestedAt: g.now(), phases: map[WakePhaseID]*PhaseTiming{}, kind: WakeAttach}
@@ -130,7 +134,13 @@ func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
 			g.decide(DecisionWake, "the wake failed: "+err.Error())
 		} else {
 			g.decide(DecisionWake, "awake: "+cause)
-			g.notePower("woke", "Woke in "+strconv.Itoa(max(1, int(g.now().Sub(w.requestedAt).Round(time.Second).Seconds())))+" s", cause)
+			took := g.now().Sub(w.requestedAt)
+			g.notePower("woke", "Woke in "+strconv.Itoa(wholeSecs(took))+" s", cause)
+			if by.Name != "" && w.kind != WakeAttach {
+				g.tellAwake("Woken by "+by.Name+" in "+said(took)+".", g.wakers)
+			} else {
+				g.tellNothing() // it is not asleep, whatever waits to say so
+			}
 		}
 		if err != nil {
 			w.err = err.Error()

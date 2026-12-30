@@ -9,6 +9,7 @@ tests/
   web/              Vitest suites for DevRex
   e2e/              Playwright scenarios, the full-stack harness, the visual baselines
   container/        the gateway in front of the real OpenSSH server and the real Rex, in Docker
+  upgrade/          the update of a server, with a real Incus, a real VM and a real Traefik
   agents/           qa and the skills devbox puts in the VM (Python); live/ runs them with real browsers and the Android emulator
   compat/           a consumer crate outside the workspace: the library crates as an embedder sees them
   perf/             the measurements behind budgets.toml
@@ -45,6 +46,10 @@ A fake is only worth something if it answers like the real thing, so each is hel
 ## Real programs (`container/`)
 
 `standards run container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The gateway sleeps and wakes it, and waits for the real Rex; one test puts the built `devbox` into the VM, and a shell in a Rex terminal draws the gateway's line and its prompt again across a wake. It needs Docker and the network; without the build tag `container` (`go test ./...`) it is not there.
+
+## An update, for real (`upgrade/`)
+
+`tests/upgrade/run.sh [<from>] [<to>]` sets a release up with a real Incus, a real VM and a real Traefik, makes what a user makes there (a passcode, settings, a schedule, files, a program that runs) and updates it to this checkout: awake, asleep, and to a release that does not come up, after which the server is back on the one before. Everything must still be there each time, the sign-in included. CI runs it every night and before a release; by hand it needs a machine that is thrown away, with KVM: `standards machine run -- env DEVBOX_THROWAWAY=1 tests/upgrade/run.sh v2.8.1`.
 
 ## End to end (`e2e/`)
 

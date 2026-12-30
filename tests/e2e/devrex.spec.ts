@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
-import { DEV, devrex, link } from "./stack.ts";
+import type { Locator, Page } from "@playwright/test";
+import { DEV, devrex, link, set } from "./stack.ts";
 
 // The app against the real gateway and the real devrexd, with agents that do what they are told
 // (tests/fakes/model says how a message is a script). How it looks is the demo's to show.
@@ -23,12 +23,12 @@ async function keys(page: Page, code: string): Promise<void> {
   for (const digit of code) await pad.getByRole("button", { name: digit, exact: true }).click();
 }
 
-async function signedIn(page: Page, awake = true): Promise<void> {
+async function signedIn(page: Page, awake = true, warn?: string): Promise<void> {
   // How it opens is seen in the demo.
   await page.addInitScript(() => {
     sessionStorage.setItem("devrex-opened", "1");
   });
-  const value = await devrex(page.request, awake);
+  const value = await devrex(page.request, awake, warn);
   await page
     .context()
     .addCookies([
@@ -69,11 +69,11 @@ test("a message is written, sent and answered, and the terminal is the same sess
   await signedIn(page);
   await page.goto(DEV);
   await start(page, "say First");
-  await expect(page.getByText("First", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "First" })).toBeVisible();
   const box = page.getByPlaceholder("Message Claude Code");
   await box.fill("run echo one-$((1+1))\nsay Second");
   await page.getByRole("button", { name: "Send" }).click();
-  await expect(page.getByText("Second", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "Second" })).toBeVisible();
   await expect(page.getByText("echo one-$((1+1))").first()).toBeVisible();
   await page.getByRole("button", { name: "Terminal", exact: true }).click();
   await expect(page.getByLabel("Terminal", { exact: true }).last()).toBeVisible();
@@ -104,7 +104,7 @@ test("an artifact an agent writes opens beside its session, and what is typed in
   await page.goto(DEV);
   const plan = "printf '# Passkey plan\\n\\nWhy we do it.\\n\\n- [ ] First step\\n'";
   await start(page, `run ${plan} | devbox artifact new "Passkey plan"\nsay Written`);
-  await expect(page.getByText("Written", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "Written" })).toBeVisible();
   await page.goto(`${DEV}/artifacts`);
   await page.getByRole("button", { name: "Passkey plan", exact: true }).click();
   const part = page.locator("[data-artifact] [data-b]", { hasText: "Why we do it." });
@@ -149,7 +149,7 @@ test("devbox is put to sleep and woken, and what was read last stays without it"
   await signedIn(page);
   await page.goto(DEV);
   await start(page, "say Before the night");
-  await expect(page.getByText("Before the night", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "Before the night" })).toBeVisible();
   await page.goto(`${DEV}/devbox`);
   // Nothing is at work, so it is not asked twice.
   await page.getByRole("button", { name: "Put to sleep" }).click();
@@ -157,6 +157,51 @@ test("devbox is put to sleep and woken, and what was read last stays without it"
   await page.goto(`${DEV}/sessions`);
   await expect(page.locator(".sl [data-key]").first()).toContainText("Before the night");
   expect(said).toEqual([]);
+});
+
+test("a phone that never saw devbox awake says that it sleeps, and shows all of it after Power up", async ({
+  page,
+}) => {
+  test.skip(!phone(page), "a computer has the sleeping devbox over the whole page");
+  const said = quiet(page);
+  await signedIn(page, false);
+  for (const at of ["/sessions", "/devbox", "/"]) {
+    await page.goto(DEV + at);
+    await expect(page.getByRole("heading", { name: "devbox is asleep" })).toBeVisible();
+    await expect(page.getByText("This did not arrive")).toHaveCount(0);
+  }
+  await page.locator(".pg").getByRole("button", { name: "Power up" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(said).toEqual([]);
+});
+
+test("coming by the notification of a sleep keeps devbox awake, and nothing else that opens the page does", async ({
+  page,
+  request,
+}) => {
+  await signedIn(page, true, "30s");
+  await set(request, { idle: "31s" });
+  const announced = async (): Promise<number> => {
+    const { sleeps } = (await (await page.request.get(`${DEV}/api/v1/power`)).json()) as {
+      sleeps?: number;
+    };
+    return sleeps ?? 0;
+  };
+  await expect.poll(announced, { timeout: 20_000 }).toBeGreaterThan(0);
+  const sleeps = await announced();
+  const said = page.getByText("Awake for 5 more minutes");
+  await page.goto(`${DEV}/devbox`);
+  await expect(page.locator(".zwarn")).toBeVisible();
+  await page.goto(`${DEV}/devbox?sleeps=${String(sleeps - 60_000)}`);
+  await expect(page.locator(".zwarn")).toBeVisible();
+  await expect(said, "one of another sleep").toHaveCount(0);
+  expect(await announced()).toBe(sleeps);
+  await page.goto(`${DEV}/devbox?sleeps=${String(sleeps)}`);
+  await expect(said).toBeVisible();
+  await expect(page, "a reload is only a look").toHaveURL(`${DEV}/devbox`);
+  await expect(page.locator(".zwarn")).toHaveCount(0);
 });
 
 test("the app opens without a line, once it was open", async ({ page, context, browserName }) => {
@@ -206,8 +251,15 @@ test("the first passcode is chosen through the server's link, a passkey is offer
   await page.goto(at + there);
   await expect(page.getByRole("heading", { name: "Choose a passcode" })).toBeVisible();
   await page.getByRole("button", { name: "Longer" }).click();
+  const key = page.getByRole("button", { name: "5", exact: true });
+  await page
+    .locator(".ask9")
+    .evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+  const first = await key.boundingBox();
   await page.keyboard.type("4829150");
   await expect(page.getByRole("heading", { name: "Once more" })).toBeVisible();
+  // The keys do not move under the finger that goes on.
+  await expect.poll(async () => (await key.boundingBox())?.y).toBeCloseTo(first?.y ?? 0, 0);
   await page.keyboard.type("4829151");
   await expect(page.getByText("Those were two different ones.")).toBeVisible();
   await page.keyboard.type("4829150");
@@ -243,7 +295,7 @@ test("a closed session says what is lost, is found in History, and goes on from 
   await signedIn(page);
   await page.goto(DEV);
   await start(page, "write notes.md quokka\nsay It is written");
-  await expect(page.getByText("It is written", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: /^It is written$/ })).toBeVisible();
   await page.getByRole("button", { name: "Session details" }).click();
   await page
     .getByRole("button", { name: /^Close/ })
@@ -259,7 +311,7 @@ test("a closed session says what is lost, is found in History, and goes on from 
   await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
   await page.getByPlaceholder("Search prompts and transcripts").fill("");
   await page.getByRole("button", { name: "Resume" }).first().click();
-  await expect(page.getByText("It is written", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: /^It is written$/ })).toBeVisible();
   expect(said).toEqual([]);
 });
 
@@ -393,15 +445,13 @@ test("a setting that is changed on one device is on the other at once", async ({
   const other = await context.newPage();
   await other.goto(`${DEV}/settings/notifications`);
   await page.goto(`${DEV}/settings/notifications`);
-  const quietHours = (p: Page): ReturnType<Page["getByRole"]> =>
-    p.getByRole("switch", { name: "Quiet hours" });
-  await expect(quietHours(other)).toBeVisible();
-  const was = (await quietHours(other).getAttribute("aria-checked")) ?? "";
-  await quietHours(page).click();
-  await expect(quietHours(other)).toHaveAttribute(
-    "aria-checked",
-    was === "true" ? "false" : "true",
-  );
+  const system = (p: Page, how: string): Locator =>
+    p.locator(".srow", { hasText: "usage limits" }).getByRole("button", { name: how });
+  await expect(system(other, "At once")).toHaveAttribute("aria-pressed", "true");
+  await system(page, "Batched").click();
+  await expect(system(other, "Batched")).toHaveAttribute("aria-pressed", "true");
+  await system(page, "At once").click();
+  await expect(system(other, "At once")).toHaveAttribute("aria-pressed", "true");
 });
 
 test("an address that leads nowhere says so, and to where there is something", async ({ page }) => {
@@ -452,14 +502,34 @@ test("a phone's keyboard covers nothing that is pressed", async ({ page }) => {
   await page.goto(`${DEV}/sessions`);
   await page.getByRole("button", { name: "New session" }).last().click();
   // Some browsers move the page up by a part as well.
-  await seen(384, 60);
-  await inside("Start", 384, 60);
+  await seen(434, 60);
+  await inside("Start", 434, 60);
+  // An iPhone's bar of arrows lies above its keyboard, and after a moment is said to be seen through.
+  await seen(388, 60);
+  await inside("Start", 388, 60);
+  await seen(456, 60);
+  await page.waitForTimeout(300);
+  await inside("Start", 388, 60);
   await seen(size(page));
   await page.keyboard.press("Escape");
   await start(page, "say Here");
   await page.getByPlaceholder("Message Claude Code").focus();
   await seen(384);
   await inside("Send", 384);
+  await seen(size(page));
+  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await page.locator(".xterm-screen").click();
+  for (const height of [384, 340]) {
+    await seen(height);
+    // Its keys stand on the keyboard, and nothing of the terminal has gone up with what is typed into.
+    await expect
+      .poll(async () => {
+        const box = await page.getByRole("button", { name: "esc" }).boundingBox();
+        return height - (box?.y ?? 0) - (box?.height ?? 0);
+      })
+      .toBe(8);
+    expect(await page.locator(".term").evaluate((e) => e.scrollTop)).toBe(0);
+  }
   expect(said).toEqual([]);
 });
 
@@ -475,7 +545,7 @@ test("the pictures an agent took are looked at, commented on and sent back", asy
   const took = (grey: string): string =>
     `run python3 -c "${shot(grey)}" && devbox show --sweep /tmp/shots.json`;
   await start(page, `${took("40")}\n${took("200")}\nsay Look`);
-  await expect(page.getByText("Look", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "Look" })).toBeVisible();
   await page.goto(`${page.url()}/screens`);
   const picture = page.getByRole("button", { name: /library, phone/i });
   await expect(picture).toBeVisible(); // of a page by night, which is what it opens on

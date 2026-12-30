@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
@@ -87,7 +88,7 @@ func measure(out, binary string, idleFor time.Duration) error {
 	for range runs {
 		<-env.gateway.Sleep("perf", false)
 		began := time.Now()
-		<-env.gateway.RequestWake("perf", "the benchmark")
+		<-env.gateway.RequestWake("perf", api.By{Cause: "the benchmark", Name: "a test"})
 		wake = append(wake, ms(time.Since(began)))
 	}
 	results["wake_overhead_ms"] = median(wake)

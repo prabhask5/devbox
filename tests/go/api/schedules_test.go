@@ -134,7 +134,9 @@ func TestAScheduleWakesDevboxAndBeginsItsSession(t *testing.T) {
 		t.Fatalf("it ran before its time: %s", w.box.done())
 	}
 	w.clock.Advance(3 * time.Minute)
-	eventually(t, "devbox to be woken", func() bool { return w.box.done() == "wake: The schedule “Look at the nightly run”" })
+	eventually(t, "devbox to be woken", func() bool {
+		return w.box.done() == "wake: The schedule “Look at the nightly run” (the schedule “Look at the nightly run”)"
+	})
 	// The wake takes a while, and is asked for once.
 	w.box.set("waking")
 	w.clock.Advance(time.Minute)
@@ -148,7 +150,7 @@ func TestAScheduleWakesDevboxAndBeginsItsSession(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	list := b.want(200, "GET", "schedules", nil)["list"].([]any)[0].(map[string]any)
 	next := time.UnixMilli(int64(list["next"].(float64)))
-	if len(d.all()) != 1 || w.box.done() != "wake: The schedule “Look at the nightly run”" || next.Sub(w.clock.Now()) < 23*time.Hour || list["last"] == nil {
+	if len(d.all()) != 1 || w.box.done() != "wake: The schedule “Look at the nightly run” (the schedule “Look at the nightly run”)" || next.Sub(w.clock.Now()) < 23*time.Hour || list["last"] == nil {
 		t.Errorf("after it: %v, %v, %s", list, d.all(), w.box.done())
 	}
 
@@ -215,5 +217,46 @@ func TestAnAgentSchedulesFromItsSession(t *testing.T) {
 	}
 	if got := ask("machine", "{}"); !strings.Contains(got, "may need an update") {
 		t.Errorf("what it does not know: %q", got)
+	}
+}
+
+// An agent's schedule is in the user's time zone: the one a page said last, and on a server from
+// before that was a setting of its own, the one that is kept there, before any page is opened.
+func TestAnAgentsScheduleKeepsTheUsersZone(t *testing.T) {
+	w := start(t)
+	w.sql(`INSERT INTO settings (key, v) VALUES ('quiet', '{"on":true,"from":"22:00","to":"07:00","zone":"America/New_York"}')`)
+	d := w.devrexd()
+	b := w.browser(mac)
+	b.arrive("KEY")
+	w.box.set("awake")
+	w.api.PowerChanged()
+	add := func() string {
+		t.Helper()
+		d.said <- `{"k":"ask-gateway","v":{"id":"q1","what":"schedule-add","v":{"text":"x","at":"08:30","repeat":"daily","agent":"cc"}}}`
+		select {
+		case got := <-d.answers:
+			return got
+		case <-time.After(5 * time.Second):
+			t.Fatal("no answer")
+		}
+		return ""
+	}
+	zoneIn := func(name string) string {
+		where, err := time.LoadLocation(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return time.Date(2027, 1, 4, 8, 30, 0, 0, where).Format("15:04 MST")
+	}
+	w.clock.Advance(time.Until(time.Date(2027, 1, 4, 12, 0, 0, 0, time.UTC)))
+	if got := add(); !strings.Contains(got, zoneIn("America/New_York")) {
+		t.Errorf("on the server as it was: %s", got)
+	}
+	if v := b.want(200, "GET", "settings", nil); v["zone"] != "America/New_York" || v["quiet"] != nil {
+		t.Errorf("what a page is told: %v", v)
+	}
+	b.want(200, "PATCH", "settings", map[string]any{"zone": "Asia/Tokyo"})
+	if got := add(); !strings.Contains(got, zoneIn("Asia/Tokyo")) {
+		t.Errorf("after a page in another zone: %s", got)
 	}
 }

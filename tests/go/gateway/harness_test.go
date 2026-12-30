@@ -579,18 +579,17 @@ func (h *harness) onPhone() []string { return h.phone.Got(phoneAt) }
 
 const phoneAt = "https://web.push.apple.com/QPhone"
 
-// takesPushes has the phone take notifications, quiet hours or not.
-func (h *harness) takesPushes() {
+// takesPushes has the phone take notifications.
+func (h *harness) takesPushes() { h.t.Helper(); h.subscribe(phoneAt, h.signIn().dev) }
+
+// subscribe has a device take notifications at an address.
+func (h *harness) subscribe(at string, in requestOption) {
 	h.t.Helper()
-	in := h.signIn().dev
 	var server struct{ Key string }
 	h.get(devHost, "/api/v1/push", in).json(h.t, &server)
-	device, _ := json.Marshal(h.phone.Device(phoneAt, server.Key))
+	device, _ := json.Marshal(h.phone.Device(at, server.Key))
 	if resp := h.do("PUT", devHost, "/api/v1/push", string(device), in, jsonBody); resp.code != 200 {
 		h.t.Fatalf("notifications: %d %s", resp.code, resp.body)
-	}
-	if resp := h.do("PATCH", devHost, "/api/v1/settings", `{"quiet":{"on":false,"from":"22:00","to":"07:00","zone":"UTC"}}`, in, jsonBody); resp.code != 200 {
-		h.t.Fatalf("quiet hours: %d %s", resp.code, resp.body)
 	}
 }
 

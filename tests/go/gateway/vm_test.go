@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
@@ -351,7 +352,7 @@ func TestMaintenanceRunsBeforeAnIdleSleepAndNotBeforeOneAskedFor(t *testing.T) {
 	h.vm.mu.Lock()
 	h.vm.commands = nil
 	h.vm.mu.Unlock()
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	<-h.gw.Sleep("requested", false)
 	if slices.Contains(h.vm.Commands(), "devbox maintain --json") {
 		t.Errorf("maintenance before a sleep asked for: %v", h.vm.Commands())
@@ -398,7 +399,7 @@ func TestTheUserArrivingDuringMaintenanceCallsTheSleepOffAtOnceAndNeverInterrupt
 
 	// At once: the wake has nothing to wait for, and the state is awake while the maintenance runs.
 	select {
-	case <-h.gw.RequestWake("page load", "a test"):
+	case <-h.gw.RequestWake("page load", api.By{Cause: "a test", Name: "a test"}):
 	case <-time.After(2 * time.Second):
 		t.Fatal("the wake waited for the maintenance")
 	}
@@ -437,7 +438,7 @@ func TestAWakeGoesOnWithoutASyncThatTakesLongerThanSyncWaitButNeverStopsIt(t *te
 		<-release
 		return readContract(h.t, "wake.joined.jsonl"), 0
 	})
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	wake := h.wakeDone()
 	if !wake.Done || wake.Phases.Sync == nil || wake.Phases.Sync.Skipped == nil || wake.Sync == nil || wake.Sync.State != "running" {
 		t.Fatalf("wake: done %v, sync phase %+v, sync %+v", wake.Done, wake.Phases.Sync, wake.Sync)
@@ -452,7 +453,7 @@ func TestAWakeGoesOnWithoutASyncThatTakesLongerThanSyncWaitButNeverStopsIt(t *te
 func TestAWakeGoesOnWhenRexDoesNotAnswer(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	h.program("rex", func([]string) (string, uint32) { return "", 1 })
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	wake := h.wakeDone()
 	if !wake.Done || wake.Phases.Rex == nil || wake.Phases.Rex.Skipped == nil || !*wake.Phases.Rex.Skipped {
 		t.Errorf("wake: %+v", wake)
@@ -477,7 +478,7 @@ func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
 		h.takesPushes()
 		eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 		h.incus.Fail(incusfake.FailStart, "Failed to start device \"eth0\"")
-		<-h.gw.RequestWake("test", "a test")
+		<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 		if wake := h.wakeDone(); wake.Error == nil {
 			t.Fatalf("wake: %+v", wake)
 		}
@@ -678,7 +679,7 @@ func TestASyncCountsItsRepositoriesAndNothingElse(t *testing.T) {
 		`{"ok":true,"took_ms":0,"type":"result","v":1}`,
 	}
 	h.devbox("wake", func() (string, uint32) { return strings.Join(lines, "\n") + "\n", 0 })
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	sync := h.wakeDone().Sync
 	if sync == nil || sync.State != "done" {
 		t.Fatalf("the sync did not end with the wake: %+v", sync)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
@@ -187,7 +188,7 @@ func TestEverySleepAndWakeDecisionIsInTheJournalAndTheHistory(t *testing.T) {
 	h.awake()
 	h.clock.Advance(15 * time.Minute)
 	h.stopRecorded()
-	<-h.gw.RequestWake("ssh", "an SSH login (laptop)")
+	<-h.gw.RequestWake("ssh", api.By{Cause: "an SSH login (laptop)", Name: "a test"})
 	h.wakeDone()
 
 	want := []struct{ kind, text string }{
@@ -355,7 +356,7 @@ func TestAnOlderDevboxInTheVMIsAskedAsBefore(t *testing.T) {
 
 func TestWhoWokeTheVMAndWhatRunsIsTheUsersAlone(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	<-h.gw.RequestWake("ssh", "an SSH login (laptop)")
+	<-h.gw.RequestWake("ssh", api.By{Cause: "an SSH login (laptop)", Name: "a test"})
 	h.wakeDone()
 	body := h.get(codeHost, "/__devbox/status", header("X-Forwarded-For", "198.51.100.7")).body
 	if strings.Contains(body, "laptop") || strings.Contains(body, "lastActivity") || strings.Contains(body, `"cause"`) {

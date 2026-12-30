@@ -367,6 +367,12 @@
   font-weight: 550;
   color: var(--qt);
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.lbl2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .d {
   width: 8px;
@@ -1966,6 +1972,10 @@
 .shown .it {
   opacity: 1;
 }
+.view.back .arrive .it {
+  opacity: 1;
+  animation: none;
+}
 @keyframes condense {
   0% {
     opacity: 0;
@@ -1979,7 +1989,7 @@
   }
 }
 .leave {
-  animation: fallBack 0.3s cubic-bezier(0.6, 0, 0.8, 0.4) both;
+  animation: fallBack 0.22s cubic-bezier(0.4, 0, 0.7, 0.6) both;
 }
 @keyframes fallBack {
   to {
@@ -2540,12 +2550,19 @@
 .bk.tk .r > .box8 {
   width: 19px;
   height: 19px;
+  position: relative;
   border-radius: 7px;
   box-shadow: inset 0 0 0 1.7px var(--c3);
   margin-top: 2px;
   display: grid;
   place-items: center;
   color: #0b1a17;
+}
+/* A finger needs more than the box. */
+.bk.tk .r > .box8::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
 }
 .bk.tk .r > .box8 svg {
   width: 13px;
@@ -4581,6 +4598,7 @@ ins .w {
 }
 .sec {
   align-items: center;
+  flex-wrap: wrap;
 }
 .app.off .zwarn {
   display: none;

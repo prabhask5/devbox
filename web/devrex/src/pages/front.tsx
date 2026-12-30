@@ -1,6 +1,7 @@
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import { App } from "../App.tsx";
+import { arrive } from "../arrival.ts";
 import type { Ui } from "../context.ts";
 import { Devbox } from "../net/devbox.ts";
 import { Http } from "../net/http.ts";
@@ -34,17 +35,23 @@ export function Front({ api, beside }: { api: string; beside: boolean }): JSX.El
     });
   }, [backend]);
   useEffect(() => {
-    if (!beside)
-      startWorker(
-        (path) => {
-          ui.current?.go(path);
-        },
-        () => {
-          newVersion(() => {
-            location.reload();
-          });
-        },
+    if (beside) return;
+    if (location.search.includes("sleeps="))
+      history.replaceState(
+        history.state,
+        "",
+        arrive(backend, backend.store, location.pathname + location.search),
       );
+    startWorker(
+      (path) => {
+        ui.current?.go(arrive(backend, backend.store, path));
+      },
+      () => {
+        newVersion(() => {
+          location.reload();
+        });
+      },
+    );
   }, [beside]);
   if (beside) return <Editor backend={backend} />;
   return (

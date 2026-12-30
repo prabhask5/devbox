@@ -44,13 +44,23 @@ type Devbox interface {
 	Power() devapi.Power
 	Log() []devapi.PowerNote
 	// Wake, Sleep and Stay are a person's own presses, cause what the history says of them.
-	Wake(cause string)
-	Sleep(cause string) error
+	Wake(by By)
+	Sleep(by By) error
 	Stay(cause string)
+	// StayFrom is a tap on the notification of a sleep, the one announced for sleeps (Unix ms): it
+	// calls that one off, and says whether it did. Unlike Stay it never leads to a wake.
+	StayFrom(cause string, sleeps int64) bool
 	// Active is a person typing in DevRex, which keeps devbox awake.
 	Active(detail string)
 	// Dial reaches devrexd. It fails while devbox sleeps, and never wakes it.
 	Dial(ctx context.Context) (net.Conn, error)
+}
+
+// By is who or what asks for a wake or a sleep.
+type By struct {
+	Cause  string // what the history says: "You, on Mac"
+	Name   string // what a notification says it was by: "Mac", "the schedule “Morning check”"
+	Device string // whose own press it is, and who is told nothing of it; "" for none
 }
 
 // Options are what an [API] is made of.
@@ -115,10 +125,14 @@ type API struct {
 	mu         sync.Mutex
 	challenges map[string]time.Time
 	// What is open for each device, ended when it is removed.
-	open     map[string]map[*context.CancelCauseFunc]struct{}
-	power    string // the last power event, so that nothing is said twice
-	closing  context.Context
-	endLines context.CancelFunc
+	open  map[string]map[*context.CancelCauseFunc]struct{}
+	power string // the last power event, so that nothing is said twice
+	// Sleep and wake are told one after another; the number goes up with each, and one that is not
+	// the last any more is not sent.
+	powerSends sync.Mutex
+	powerSaid  atomic.Int64
+	closing    context.Context
+	endLines   context.CancelFunc
 
 	// One look at what is due at a time; when devbox was woken for a schedule, and when devrexd was
 	// last asked to start it.

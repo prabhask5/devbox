@@ -230,6 +230,24 @@ const Back = ({
 
 export const Section = ({ children }: Kids): JSX.Element => <h2 class="sec it">{children}</h2>;
 
+/** In place of what only an awake devbox can show. */
+export function Sleeping({ about }: { about: string }): JSX.Element {
+  const { backend } = useUi();
+  return (
+    <Empty scene="moon" title="devbox is asleep" about={about}>
+      <button
+        type="button"
+        class="btn p"
+        onClick={() => {
+          void backend.act({ do: "wake" });
+        }}
+      >
+        {ICON.power}Power up
+      </button>
+    </Empty>
+  );
+}
+
 /** The page: its own shape while it is read, then its parts, one after another. */
 export function Page({
   ready,
@@ -285,8 +303,9 @@ export function Page({
     });
   }, [ready, first]);
 
-  const { backend } = useUi();
+  const { backend, phone } = useUi();
   const line = usePart((s) => s.line);
+  const asleep = usePart((s) => s.power.state === "asleep" || s.power.state === "stopped");
   const why = usePart((s) => of?.map((p) => s.failed?.[p]).find((p) => p !== undefined));
   const [long, is] = useState(false);
   useEffect(() => {
@@ -298,7 +317,9 @@ export function Page({
         });
   }, [ready]);
   const cut = line === "offline" || line === "trying";
-  const lost = !ready && long && (cut || why !== undefined);
+  // A computer has the sleeping devbox over the whole page.
+  const slept = phone && asleep && !cut && why !== undefined;
+  const lost = !ready && (slept || (long && (cut || why !== undefined)));
   return (
     <>
       <i
@@ -317,6 +338,8 @@ export function Page({
       >
         {ready ? (
           children
+        ) : slept ? (
+          <Sleeping about="Its memory is saved. Everything goes on where it was." />
         ) : lost ? (
           <Empty
             scene={cut ? "signal" : "belt"}
@@ -434,7 +457,7 @@ export function Menu({
   style = {},
 }: Kids & { close: () => void; class?: string; style?: Css }): JSX.Element {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const away = (e: PointerEvent): void => {
       if (e.target instanceof Node && box.current?.contains(e.target) !== true) close();
     };

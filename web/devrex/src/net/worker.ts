@@ -72,5 +72,5 @@ export async function seen(path: string): Promise<void> {
   if (!("serviceWorker" in navigator)) return;
   const worker = await navigator.serviceWorker.getRegistration();
   for (const n of (await worker?.getNotifications()) ?? [])
-    if ((n.data as { path?: string } | null)?.path === path) n.close();
+    if ((n.data as { path?: string } | null)?.path?.split("?")[0] === path) n.close();
 }

@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useNow, usePart, useUi } from "../context.ts";
+import { useKept, useNow, usePart, useUi } from "../context.ts";
 import { useFlip, usePresence } from "../motion.ts";
 import type { Presence } from "../motion.ts";
 import { useLive } from "../store.ts";
@@ -8,7 +8,17 @@ import { ago, plural, when } from "../text.ts";
 import type { Artifact, ArtifactInfo, ArtifactList } from "../types.ts";
 import { Empty } from "../ui/empty.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
-import { Block, Choice, Head, Page, Section, ShapeCard, ShapeHead, ShapeRows } from "../ui/kit.tsx";
+import {
+  Block,
+  Choice,
+  Head,
+  Page,
+  Section,
+  ShapeCard,
+  ShapeHead,
+  ShapeRows,
+  Sleeping,
+} from "../ui/kit.tsx";
 import { Send, Shown, Turned, Versions, byline, useTools } from "./artifact.tsx";
 
 /** The plans and other artifacts of the agents and the user, kept on devbox. */
@@ -30,25 +40,12 @@ export function Artifacts(): JSX.Element {
   );
 }
 
-const Asleep = (): JSX.Element => {
-  const { backend } = useUi();
-  return (
-    <Page ready shape={null}>
-      <Head title="Artifacts" right={<AsleepPill short />} />
-      <Empty scene="moon" title="devbox is asleep" about="Your artifacts live on it.">
-        <button
-          type="button"
-          class="btn p"
-          onClick={() => {
-            void backend.act({ do: "wake" });
-          }}
-        >
-          {ICON.power}Power up
-        </button>
-      </Empty>
-    </Page>
-  );
-};
+const Asleep = (): JSX.Element => (
+  <Page ready shape={null}>
+    <Head title="Artifacts" right={<AsleepPill short />} />
+    <Sleeping about="Your artifacts live on it." />
+  </Page>
+);
 
 /** On the phone: that devbox sleeps, beside a page's title. */
 export function AsleepPill({ short = false }: { short?: boolean }): JSX.Element | null {
@@ -180,8 +177,8 @@ export const Card = ({
 function List({ artifacts }: { artifacts: ArtifactList }): JSX.Element {
   const { phone, backend, go, toast, refused } = useUi();
   const now = useNow();
-  const [words, type] = useState("");
-  const [repo, pick] = useState("All");
+  const [words, type] = useKept<string>("words", "");
+  const [repo, pick] = useKept<string>("repo", "All");
   const [bin, open] = useState(false);
   const [gone, hide] = useState<string[]>([]);
   const box = useRef<HTMLDivElement>(null);

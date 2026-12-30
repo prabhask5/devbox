@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
 )
@@ -21,14 +22,14 @@ func TestADayOfManySleepsMakesTheIdleTimeLongerUntilMidnight(t *testing.T) {
 	eventually(t, "the pool to be looked at", func() bool { p := h.status().Pool; return p != nil && p.SleepBytes == 8<<30 })
 	for range 12 {
 		<-h.gw.Sleep("test", false)
-		<-h.gw.RequestWake("test", "a test")
+		<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 		h.wakeDone()
 	}
 	if w := h.status().Writes; w == nil || w.Sleeps != 12 || w.Bytes != 96<<30 || w.LongerIdleMs != 0 {
 		t.Fatalf("after 12 sleeps: %+v", w)
 	}
 	<-h.gw.Sleep("test", false)
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	h.wakeDone()
 	h.awake()
 	longer := func() bool { idle := h.status().Idle; return idle != nil && idle.LimitMs == 30*60000 }
@@ -49,7 +50,7 @@ func TestADayOfManySleepsMakesTheIdleTimeLongerUntilMidnight(t *testing.T) {
 
 	// The next day.
 	h.clock.Advance(24 * time.Hour)
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	h.wakeDone()
 	h.awake()
 	eventually(t, "the usual idle time", func() bool { idle := h.status().Idle; return idle != nil && idle.LimitMs == 15*60000 })
@@ -82,7 +83,7 @@ func TestASaveCountsForWhatItTookInThePool(t *testing.T) {
 		t.Errorf("the last stop: %+v", stop)
 	}
 	// The next save counts for as much until it is measured itself.
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	h.wakeDone()
 	<-h.gw.Sleep("test", false)
 	eventually(t, "the second save", func() bool { w := h.status().Writes; return w != nil && w.Sleeps == 2 })

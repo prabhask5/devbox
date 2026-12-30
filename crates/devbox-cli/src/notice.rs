@@ -166,7 +166,8 @@ fn shells(system: &dyn System, state_dir: &Path, proc: &Path) -> Vec<u32> {
             .next()
             .and_then(|start| start.parse::<u64>().ok());
         match busy::shell(system, proc, pid) {
-            Some(shell) if Some(shell.start) == started => {
+            // A shell writes its file anew when it has drawn: one that is empty is being written.
+            Some(shell) if started.is_none_or(|start| start == shell.start) => {
                 if shell.front && !shell.editor {
                     found.push(pid);
                 }

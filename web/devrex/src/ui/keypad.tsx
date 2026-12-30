@@ -123,7 +123,8 @@ export function Keypad({
     put(key === "back" ? s.code.slice(0, -1) : s.code + key, key);
     if (key !== "back" && s.code.length === s.digits) s.send(s.code);
   };
-  useEffect(() => {
+  // With the page itself: a key that comes with its first frame counts.
+  useLayoutEffect(() => {
     const on = (e: KeyboardEvent): void => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.target instanceof HTMLInputElement) return;
       const key = e.key === "Backspace" ? "back" : /^\d$/.test(e.key) ? e.key : "";

@@ -22,7 +22,7 @@ A wake runs in phases, shown in DevRex:
 
 Sessions open as soon as `devrexd` is done; what is left of the sync goes on behind the page. The estimate for each phase is the median of the last ten wakes of the same kind (restored, or booted fresh), learned from your machine. On a small desktop server a restore takes about 10 s and a fresh boot about 11 s.
 
-Several devices that wake it at once start it once. A wake asked for while the devbox is going to sleep waits and then starts it.
+Several devices that wake it at once start it once. Your other devices get a notification that says what woke it. A wake asked for while the devbox is going to sleep waits and then starts it.
 
 ## Sleeping
 

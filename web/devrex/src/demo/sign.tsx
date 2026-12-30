@@ -57,7 +57,8 @@ export function useSign(): [boolean, (is: boolean) => void] {
       watching.disconnect();
     };
   }, []);
-  useEffect(() => {
+  // Before it is painted: a key pressed at the sight of it is heard.
+  useLayoutEffect(() => {
     if (!open) return;
     const away = (e: Event): void => {
       if (!e.isTrusted || (e.target instanceof Element && e.target.closest(".demo-layer") !== null))

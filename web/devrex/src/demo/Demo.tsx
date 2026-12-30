@@ -5,6 +5,7 @@ import type { JSX } from "preact";
 import { createPortal } from "preact/compat";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { App } from "../App.tsx";
+import { arrive } from "../arrival.ts";
 import type { Ui } from "../context.ts";
 import { dropLock } from "../lock.ts";
 import { ICON } from "../ui/icons.tsx";
@@ -172,7 +173,7 @@ function Demo(): JSX.Element {
               p={rung}
               open={() => {
                 ring(undefined);
-                ui.current?.go(rung.path);
+                ui.current?.go(arrive(w, w.store, rung.path));
               }}
             />
           )}

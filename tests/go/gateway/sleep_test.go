@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
@@ -135,7 +136,7 @@ func TestASleepRequestFromBeforeTheLastSleepIsDropped(t *testing.T) {
 	h.awake()
 	before := time.Now().UnixMilli()
 	<-h.gw.Sleep("test", false)
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	h.wakeDone()
 	var report map[string]any
 	_ = json.Unmarshal([]byte(readContract(t, "busy.idle.json")), &report)

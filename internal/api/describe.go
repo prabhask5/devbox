@@ -137,13 +137,8 @@ type (
 		Notify struct {
 			Needs  string `json:"needs" one:"now batched off"`
 			System string `json:"system" one:"now batched off"`
+			Power  string `json:"power" one:"now batched off"`
 		} `json:"notify"`
-		Quiet struct {
-			On   bool   `json:"on"`
-			From string `json:"from"`
-			To   string `json:"to"`
-			Zone string `json:"zone"`
-		} `json:"quiet"`
 		Start struct {
 			Agent string `json:"agent" one:"last cc cx oc"`
 		} `json:"start"`
@@ -159,6 +154,7 @@ type (
 		} `json:"efforts"`
 		Keys     []string `json:"keys"`
 		Look     string   `json:"look" one:"system night day"`
+		Zone     string   `json:"zone"`
 		Passcode bool     `json:"passcode"`
 		Digits   int      `json:"digits"`
 		Version  string   `json:"version"`
@@ -266,7 +262,7 @@ var described = map[string]operation{
 	"GET power/log":    {about: "Every sleep and wake kept, the newest first.", out: []devapi.PowerNote{}},
 	"POST power/wake":  {about: "Wakes devbox. Only for a person's own press.", out: nothing{}},
 	"POST power/sleep": {about: "Puts devbox to sleep.", out: nothing{}},
-	"POST power/stay":  {about: "Calls off a sleep that was announced.", out: nothing{}},
+	"POST power/stay":  {about: "Calls off a sleep that was announced, and says whether it did.", out: stayed{}, query: "sleeps: only the sleep announced for this moment (`sleeps` of `GET power`); a later one is left as it is, and nothing is ever woken for it"},
 
 	"GET live": {
 		about: "Server-sent events. `ready` at once (Ready), then a `change` (Change) for whatever changes, whose `names` are the paths to read again, and a comment every 20 seconds. After 45 seconds of silence, connect again, with the last `n` as `after`.",
@@ -275,7 +271,7 @@ var described = map[string]operation{
 	"PUT live/{line}": {about: "What is on the client's screen (`/sessions/{id}`, `/`, or nothing): no notification is sent about that. `line` is what `ready` said.", in: lookOf{}, out: nothing{}},
 
 	"GET settings":   {about: "The settings the gateway keeps.", out: settingsAll{}},
-	"PATCH settings": {about: "Changes some of `notify`, `quiet`, `start`, `models`, `efforts`, `keys` and `look`, each as a whole.", in: map[string]any{}, out: nothing{}},
+	"PATCH settings": {about: "Changes some of `notify`, `start`, `models`, `efforts`, `keys`, `look` and `zone`, each as a whole.", in: map[string]any{}, out: nothing{}},
 
 	"GET push":    {about: "The key a browser subscribes to notifications with.", out: map[string]string{}},
 	"PUT push":    {about: "Sends notifications to this browser.", in: map[string]any{}, out: nothing{}},

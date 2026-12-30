@@ -33,6 +33,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
@@ -249,7 +250,7 @@ host = "code.example.com"
 // wake wakes the sleeping devbox, as a press on the page does.
 func (e *env) wake() {
 	e.t.Helper()
-	<-e.gw.RequestWake("test", "a test")
+	<-e.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	waitFor(e.t, "the wake to finish", 60*time.Second, func() bool { return e.status().Phase != gateway.PhaseWaking })
 }
 
@@ -381,7 +382,7 @@ func TestARexShellShowsItsPromptAgainUnderTheAwakeLine(t *testing.T) {
 	waitFor(t, "the typed line", 10*time.Second, func() bool { return last() == "dev$ echo hel" })
 
 	e.sleep()
-	<-e.gw.RequestWake("test", "a test")
+	<-e.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	// DevRex is back the moment the devbox is, and sizes its terminal as it attaches.
 	size()
 	waitFor(t, "the awake line", 30*time.Second, func() bool {

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
@@ -39,7 +40,7 @@ func TestTheNextSleepGivesTheDevboxItsNewSize(t *testing.T) {
 		!hasDecision(h.decisions(), gateway.DecisionSlept, "asleep (shut down for its new size): test") {
 		t.Errorf("decisions: %+v", h.decisions())
 	}
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	if wake := h.wakeDone(); wake.Kind != gateway.WakeCold {
 		t.Errorf("the wake after it: %s", wake.Kind)
 	}
@@ -48,7 +49,7 @@ func TestTheNextSleepGivesTheDevboxItsNewSize(t *testing.T) {
 		t.Errorf("the sleep after that: %v", got)
 	}
 	// Asked again, for another size, it is done again.
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	h.wakeDone()
 	h.askSize(2, "6GiB")
 	<-h.gw.Sleep("test", false)
@@ -70,7 +71,7 @@ func TestASizeIncusRefusesIsSaidAndNotTriedAgain(t *testing.T) {
 		t.Errorf("health: %+v", health)
 	}
 	h.incus.Fail(incusfake.FailResize, "")
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	h.wakeDone()
 	<-h.gw.Sleep("test", false)
 	if got := kinds(h.incus.StateChanges()); got[len(got)-1] != "stop stateful=true" {

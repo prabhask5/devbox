@@ -156,7 +156,7 @@ func (g *Gateway) readLinks() {
 // The gateway as the API sees it.
 type devbox Gateway
 
-func (d *devbox) Wake(cause string) { (*Gateway)(d).RequestWake("app", cause) }
+func (d *devbox) Wake(by api.By) { (*Gateway)(d).RequestWake("app", by) }
 
 func (d *devbox) Active(detail string) { (*Gateway)(d).markActivity(ActivityDevRex, detail) }
 
@@ -167,8 +167,22 @@ func (d *devbox) Stay(cause string) {
 	}
 }
 
+// StayFrom is a tap on the notification of the idle sleep that was announced for sleeps: it calls
+// that sleep off while it still can be. All of it is one step, so that a tap that comes as the
+// save begins is not the activity that wakes devbox after it.
+func (d *devbox) StayFrom(cause string, sleeps int64) bool {
+	g := (*Gateway)(d)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if w := g.warning.Load(); w != nil && w.SleepsAt == sleeps {
+		g.keepAwake(cause)
+		return true
+	}
+	return g.sleeping != nil && g.sleepsFor == sleeps && g.callOff(cause)
+}
+
 // Sleep is Put to sleep on the page, which named what runs and asked.
-func (d *devbox) Sleep(string) error {
+func (d *devbox) Sleep(by api.By) error {
 	g := (*Gateway)(d)
 	if v := g.view.Load(); !v.running || v.phase != PhaseIdle {
 		return errors.New("devbox is not awake, or is on its way already")
@@ -179,7 +193,7 @@ func (d *devbox) Sleep(string) error {
 	if blocked {
 		return errors.New("There is no room on the server's disk for its memory: " + why)
 	}
-	g.sleep("put to sleep by you", "you", true, true)
+	g.sleep("put to sleep by you", &by, true, true)
 	return nil
 }
 

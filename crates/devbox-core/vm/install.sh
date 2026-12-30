@@ -253,10 +253,21 @@ chmod 755 "${DEVBOX_ROOT:-}$set_clock"
 install -m 755 "$bundle/root/devbox-root" "${DEVBOX_ROOT:-}/usr/local/sbin/devbox-root"
 sudoers=${DEVBOX_ROOT:-}/etc/sudoers.d/devbox
 rm -f "$sudoers"
+# Ubuntu's sudo is sudo-rs, which knows some of the settings only. One that it does not know makes
+# it ignore the whole line and complain at every sudo of anybody: each is tried first.
+gives=
+for setting in '!use_pty' '!pam_session' '!pam_setcred'; do
+  # (A name with a dot is read by visudo when it is told to, and never by sudo.)
+  echo "Defaults!/usr/local/sbin/devbox-root $setting" >"$sudoers.try"
+  if ! command -v visudo >/dev/null 2>&1 || visudo -cqf "$sudoers.try" >/dev/null 2>&1; then
+    gives=${gives:+$gives, }$setting
+  fi
+done
+rm -f "$sudoers.try"
 cat >"$sudoers" <<SUDO
 # A session's programs are entered through it: sudo gives way to them, with no terminal and no
 # login of its own in between.
-Defaults!/usr/local/sbin/devbox-root !use_pty, !pam_session, !pam_setcred
+Defaults!/usr/local/sbin/devbox-root ${gives:-!use_pty}
 $DEVBOX_USER ALL=(root) NOPASSWD: $set_clock, /usr/local/sbin/devbox-root
 SUDO
 chmod 440 "$sudoers"

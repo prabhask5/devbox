@@ -17,6 +17,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,6 +51,7 @@ type device struct {
 	secret []byte
 	server string // the key the gateway gave the browser
 	got    []api.Notice
+	how    []string
 }
 
 // Device is a browser's subscription at an address, made with the key the gateway gave it.
@@ -82,6 +84,16 @@ func (p *Services) Got(url string) []string {
 	return all
 }
 
+// How is what a push service was told of each message at an address: "3600 high <topic>".
+func (p *Services) How(url string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if d := p.devices[url]; d != nil {
+		return slices.Clone(d.how)
+	}
+	return nil
+}
+
 // RoundTrip is the internet as the gateway reaches it.
 func (p *Services) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch {
@@ -110,7 +122,11 @@ func (p *Services) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := json.Unmarshal(d.open(p.T, body), &n); err != nil {
 		p.T.Error(err)
 	}
+	if len(n.Knows) > 0 || n.Later != nil {
+		p.T.Errorf("a device is told of the others: %+v", n)
+	}
 	d.got = append(d.got, n)
+	d.how = append(d.how, r.Header.Get("TTL")+" "+r.Header.Get("Urgency")+" "+r.Header.Get("Topic"))
 	return answer(201)
 }
 

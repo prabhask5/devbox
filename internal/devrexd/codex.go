@@ -32,6 +32,7 @@ type codex struct {
 	calls  map[int]chan codexAnswer
 	thread string
 	turn   string                     // the turn it is in
+	began  string                     // the last turn that had anything in it
 	asked  map[string]json.RawMessage // the server's own question for an ask, by the ask's id
 	fields map[string][]string        // the questions' ids of an ask
 	diff   map[string]bool
@@ -371,7 +372,7 @@ func (c *codex) whole(t codexThread) {
 		for _, it := range turn.Items {
 			r.item(it, true)
 		}
-		if turn.Status == "interrupted" {
+		if turn.Status == "interrupted" && len(turn.Items) > 0 {
 			quiet.chat.halt()
 			quiet.chat.put(devapi.Item{ID: "stop-" + turn.ID, K: "note", Icon: "stop", Text: "You stopped it"})
 		}
@@ -689,6 +690,9 @@ func (c *codex) said(ctx context.Context, method string, params json.RawMessage)
 		c.mu.Unlock()
 		c.s.stands(devapi.Working, "Thinking")
 	case "item/started", "item/completed":
+		c.mu.Lock()
+		c.began = p.Turn
+		c.mu.Unlock()
 		c.item(p.Item, method == "item/completed")
 		if p.Item.Type != "userMessage" {
 			c.s.works()
@@ -735,8 +739,19 @@ func (c *codex) said(ctx context.Context, method string, params json.RawMessage)
 		}
 	case "turn/completed":
 		c.mu.Lock()
-		c.turn = ""
+		if c.turn == p.Whole.ID {
+			c.turn = ""
+		}
+		// Codex may give up a turn as it opens and begin it anew: nobody stopped the one, which has not
+		// even the message, and the other goes on.
+		empty, other := p.Whole.Status == "interrupted" && c.began != p.Whole.ID, c.turn != ""
 		c.mu.Unlock()
+		if empty {
+			if !other {
+				c.s.stands(devapi.Idle, "Finished")
+			}
+			return
+		}
 		switch p.Whole.Status {
 		case "interrupted":
 			c.s.stoppedAt("stop-" + p.Whole.ID)

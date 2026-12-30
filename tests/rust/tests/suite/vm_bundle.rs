@@ -56,6 +56,7 @@ impl Vm {
             "echo \"code-server $*\" >> \"$CALLS\"\n[ \"$2\" != not.on-open-vsx ]",
         );
         vm.stub("claude", "true");
+        vm.stub("visudo", "true");
         // codex and opencode are what npm installed in the home, never this machine's own.
         for agent in ["codex", "opencode"] {
             vm.stub(agent, &format!("[ -x \"$FAKE_HOME/.local/bin/{agent}\" ] || exit 127\nexec \"$FAKE_HOME/.local/bin/{agent}\" \"$@\""));
@@ -539,6 +540,22 @@ fn the_users_commands_are_found_from_a_shell_that_is_not_a_login_shell() {
         );
         assert!(!vm.path("root/usr/local/bin/opencode").exists(), "only what is installed");
     }
+}
+
+#[test]
+fn a_sudo_gets_only_the_settings_it_knows() {
+    // sudo-rs, Ubuntu's own, 0.2.13.
+    let vm = provisioned();
+    vm.stub("visudo", "shift\n! grep -q pam_ \"$1\"");
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    let sudoers = std::fs::read_to_string(vm.path("root/etc/sudoers.d/devbox")).unwrap();
+    assert!(
+        sudoers.contains("\nDefaults!/usr/local/sbin/devbox-root !use_pty\ndev ALL"),
+        "{sudoers}"
+    );
+    let left = std::fs::read_dir(vm.path("root/etc/sudoers.d")).unwrap().count();
+    assert_eq!(left, 1, "what was tried is taken away");
 }
 
 #[test]

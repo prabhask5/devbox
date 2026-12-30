@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
@@ -202,7 +203,7 @@ func TestDuringAWakePagesWaitButAssetsFlow(t *testing.T) {
 
 func TestBeforeCodeServerIsUpDuringAWakeRequestsGet503(t *testing.T) {
 	h := start(t, stoppedVM(false), withCodeDown(), withTimings(func(t *gatewayTimings) { t.CodeTimeout = 3 * time.Second }))
-	h.gw.RequestWake("test", "a test")
+	h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	eventually(t, "the code phase", func() bool {
 		w := h.status().Wake
 		return w != nil && w.Current != nil && *w.Current == gateway.StepCode

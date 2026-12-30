@@ -364,9 +364,11 @@ func (r *lifeRun) click() string {
 	return h.press("wake").body
 }
 
-func (r *lifeRun) sleepOnHost(ifIdle bool) {
+func (r *lifeRun) sleepOnHost(ifIdle bool) { r.requestSleep(ifIdle, "devbox (devbox-core 2.10.0)") }
+
+func (r *lifeRun) requestSleep(ifIdle bool, by string) {
 	at := r.h.now().UnixMilli()
-	request := fmt.Sprintf(`{"v":1,"at":%d,"force":%t,"if_idle":%t,"by":"devbox sleep (a test)"}`, at, !ifIdle, ifIdle)
+	request := fmt.Sprintf(`{"v":1,"at":%d,"force":%t,"if_idle":%t,"by":%q}`, at, !ifIdle, ifIdle, by)
 	r.h.writeFile(filepath.Join(r.h.configDir, "sleep-request.json"), request+"\n", 0o644)
 	eventually(r.t, "the gateway to take the request", func() bool {
 		asked := r.h.status().SleepAsked

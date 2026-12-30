@@ -252,8 +252,9 @@ interface Token {
 export type When = "now" | "batched" | "off";
 
 export interface Settings {
-  notify: { needs: When; system: When };
-  quiet: { on: boolean; from: string; to: string; zone?: string };
+  notify: { needs: When; system: When; power: When };
+  /** The time zone a page said last, which an agent's schedules are in. */
+  zone?: string;
   agents: { kind: Bot; signedIn: boolean; plan?: string; models: Model[] }[];
   /** What new sessions start with. */
   start: { agent: Bot | "last" };

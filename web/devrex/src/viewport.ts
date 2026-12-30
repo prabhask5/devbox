@@ -34,6 +34,8 @@ export function launchImage(base: string): void {
   document.head.append(link);
 }
 
+/** The height of the bar an iPhone lays above its keyboard, with the room around it. */
+const BAR = 68;
 /** Keeps the app in what an on-screen keyboard leaves of the window. A browser on a phone lays its
  * keyboard over the page and moves the page only as far as the field, so what stands under it, the
  * button that saves included, could be neither seen nor reached. */
@@ -41,15 +43,25 @@ export function roomForKeyboard(): void {
   const seen = window.visualViewport;
   if (seen === null) return;
   const root = document.documentElement;
+  let least = 0;
+  /** What is left above the keyboard. An iPhone lays a bar with arrows and a tick over the page, above
+   * its keyboard. It first leaves that out of what it says is seen, and a moment later says it is
+   * seen, while the bar still lies there: more by just that bar is therefore not believed. */
+  const left = (): number => {
+    const more = seen.height - least;
+    if (isApple && least > 0 && more >= BAR - 12 && more <= BAR + 12) return least;
+    return (least = seen.height);
+  };
   const fit = (): void => {
     // Zoomed in with two fingers it is smaller as well, and that is no keyboard.
     const up = seen.scale < 1.01 && root.clientHeight - seen.height > 120;
     const had = root.dataset.keys !== undefined;
     if (!up) {
+      least = 0;
       if (had) delete root.dataset.keys;
       return;
     }
-    root.style.setProperty("--seen", `${String(Math.round(seen.height))}px`);
+    root.style.setProperty("--seen", `${String(Math.round(left()))}px`);
     root.style.setProperty("--above", `${String(Math.max(0, Math.round(seen.offsetTop)))}px`);
     root.dataset.keys = "";
     // The button that sends what is typed comes along.

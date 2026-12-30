@@ -28,11 +28,22 @@ html[data-night="0"] body {
   height: 100%;
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
   --bar: 0px;
 }
 .app {
   position: fixed;
-  inset: var(--bar) 0 0;
+  inset: var(--bar) var(--sar) 0 var(--sal);
+}
+/* a phone on its side: nothing lies under its camera, but what dims the app dims those strips too */
+.app.over {
+  left: 0;
+  right: 0;
+}
+.app.over.ph :is(.sheet, .slips) {
+  margin-left: var(--sal);
+  margin-right: var(--sar);
 }
 /* a phone's keyboard is up: the app has what is left (viewport.ts) */
 html[data-keys] #app {
@@ -384,6 +395,10 @@ textarea.prompt {
 .term {
   padding: 14px 16px;
 }
+/* The terminal paints its own ground, day and night (THEME in pages/terminal.tsx): what is around it is the same. */
+.term:has(> .xt) {
+  background: #090c1a;
+}
 .term .xt {
   position: absolute;
   inset: 16px 8px 14px 20px;
@@ -541,8 +556,33 @@ button.srow,
   bottom: 118px;
 }
 /* the message box */
+.comp {
+  grid-template-columns: minmax(0, 1fr);
+}
 .comp .r .chip {
   border: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+/* However long a model is called, what sends stays whole; on a phone the bars alone say the effort. */
+.comp .r > .ib {
+  flex: none;
+}
+.comp .r .menuw {
+  min-width: 0;
+}
+.comp .r .menuw:has(.cells) {
+  flex: none;
+}
+.comp .r .chip svg {
+  flex: none;
+}
+.comp .r .flips {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ph .comp .r .cells + .flips {
+  display: none;
 }
 .comp .field {
   position: relative;
@@ -1069,15 +1109,6 @@ label.fld {
 .ph .srow .val svg {
   width: 16px;
 }
-.time8 {
-  position: relative;
-}
-.time8 input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  width: 100%;
-}
 .kcap {
   touch-action: none;
 }
@@ -1178,4 +1209,15 @@ label.fld {
 .bk:first-child > .tapbar {
   top: auto;
   bottom: -46px;
+}
+
+.hs + .search {
+  margin-top: 12px;
+}
+.hs + .search + .card {
+  margin-top: 12px;
+}
+/* by day, what lies on the page itself is white like the cards, or it could hardly be seen */
+.app[data-night="0"] :is(.sec, .hd .chips, .nb .row1) :is(.btn, .ib):not(.p) {
+  background: var(--cd);
 }

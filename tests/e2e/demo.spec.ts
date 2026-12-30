@@ -294,3 +294,23 @@ test("a message is sent with Enter and shows at once", async ({ page }) => {
   await expect(page.locator(".msg").last()).toHaveText("Now do History too");
   await expect(page.getByLabel("Message Claude Code")).toHaveValue("");
 });
+
+test("the opening is the whole window, from its middle, over all of the page", async ({ page }) => {
+  await page.addInitScript(() => {
+    sessionStorage.removeItem("devrex-opened");
+  });
+  await page.goto(`${DEV}/demo`);
+  const opening = page.locator("canvas.opening9");
+  await expect(opening).toBeVisible();
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  expect(await opening.boundingBox()).toEqual({ x: 0, y: 0, width, height });
+  const covered = await page.evaluate(() =>
+    [0.02, 0.5, 0.98].flatMap((x) =>
+      [0.02, 0.5, 0.98].map((y) =>
+        document.elementFromPoint(innerWidth * x, innerHeight * y)?.classList.contains("opening9"),
+      ),
+    ),
+  );
+  expect(covered).toEqual(Array(9).fill(true));
+  await expect(opening).toHaveCount(0, { timeout: 8000 });
+});

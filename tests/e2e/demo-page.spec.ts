@@ -279,3 +279,119 @@ test("a journey that shows night and day gives the viewer's back, and the app's 
   await expect(night).toHaveAttribute("data-night", "1");
   expect(await page.evaluate(() => localStorage.getItem("devrex-look"))).toBe("day");
 });
+
+test("what sends a message is whole on the narrowest phone, and no word of the bottom bar is over another", async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) > 900, "a computer has room for all of it");
+  for (const width of [320, 375, 402]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(`${DEV}/demo/sessions`);
+    const inside = async (what: string, box: string): Promise<void> => {
+      await expect
+        .poll(async () => {
+          const [a, b] = await Promise.all([
+            page.locator(what).last().boundingBox(),
+            page.locator(box).last().boundingBox(),
+          ]);
+          return (a?.x ?? 0) + (a?.width ?? 9999) - (b?.x ?? 0) - (b?.width ?? 0);
+        })
+        .toBeLessThanOrEqual(0);
+    };
+    const words = await page.locator(".tab").evaluateAll((all) =>
+      all.map((e) => {
+        const r = document.createRange();
+        r.selectNode(e.lastChild ?? e);
+        const { left, right } = r.getBoundingClientRect();
+        return [left, right];
+      }),
+    );
+    for (const [i, [left = 0]] of words.entries())
+      if (i > 0) expect(left).toBeGreaterThanOrEqual(words[i - 1]?.[1] ?? 0);
+    await page.locator(".pg [data-key]").first().click();
+    await inside(".comp .r > .ib", ".comp");
+  }
+});
+
+test("the bottom bar stands still while its mark goes to another page", async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) > 900, "a computer has a sidebar");
+  await page.goto(`${DEV}/demo`);
+  await expect(page.locator(".tab").first()).toBeVisible();
+  // On every frame of the way: where each word and each icon is, and how large.
+  const seen = await page.evaluate(async () => {
+    const bar = (): string =>
+      [...document.querySelectorAll<HTMLElement>(".tab")]
+        .map((e) => {
+          const { x, y, width } = e.getBoundingClientRect();
+          return [x, y, width, getComputedStyle(e).fontSize, e.querySelector("svg")?.clientWidth];
+        })
+        .join();
+    const all = new Set([bar()]);
+    for (const to of [1, 4, 2, 0]) {
+      document.querySelectorAll<HTMLElement>(".tab")[to]?.click();
+      const end = performance.now() + 900;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        all.add(bar());
+      }
+    }
+    return [...all];
+  });
+  expect(seen).toHaveLength(1);
+});
+
+test("whoever goes back to a page finds it as it was: where they stood, and what they had chosen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 402, height: 480 });
+  await page.goto(`${DEV}/demo/artifacts`);
+  const pg = page.locator(".view:not([inert]) .pg[data-scroll]");
+  const search = page.getByLabel("Search artifacts");
+  await expect(search).toBeVisible();
+  await expect(page.locator('[data-key="btrfs"]')).toHaveCount(1);
+  const stood = await pg.evaluate((e) => {
+    e.scrollTop = 90;
+    return e.scrollTop;
+  });
+  expect(stood).toBeGreaterThan(20);
+  const open = async (): Promise<void> => {
+    await page.locator('[data-key="btrfs"]').evaluate((e) => {
+      (e.matches("button, a") ? e : e.querySelector("button, a"))?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    await expect(page).toHaveURL(/artifacts\/btrfs/);
+    await page.goBack();
+    await expect(page).toHaveURL(/artifacts$/);
+  };
+  await open();
+  await expect.poll(() => pg.evaluate((e) => e.scrollTop)).toBe(stood);
+
+  await search.fill("btrfs");
+  await open();
+  await expect(search).toHaveValue("btrfs");
+});
+
+test("a phone on its side keeps everything clear of its camera, and dims all of its screen under a sheet", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 874, height: 402 });
+  await page.goto(`${DEV}/demo/sessions`);
+  // What Safari says of an iPhone on its side; no browser here has a camera in its screen.
+  await page.addStyleTag({ content: "#app { --sal: 62px !important; --sar: 62px !important }" });
+  await expect(page.locator(".tab").first()).toBeVisible();
+  const between = (of: string): Promise<boolean> =>
+    page.locator(of).evaluateAll((l) =>
+      l.every((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width === 0 || (r.left >= 62 && r.right <= innerWidth - 62);
+      }),
+    );
+  expect(await between(".tab, .fab, .view:not([inert]) :is(h1, .row)")).toBe(true);
+  await page.locator(".fab").click();
+  const sheet = page.locator(".ov.on .sheet");
+  await expect(sheet).toBeVisible();
+  expect(await between(".ov.on .sheet")).toBe(true);
+  const dim = await page.locator(".ov.on").boundingBox();
+  expect([dim?.x, dim?.width]).toEqual([0, 874]);
+});

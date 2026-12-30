@@ -217,7 +217,7 @@ html[style*="--screen"]:not([data-keys]) .app {
   min-width: 0;
 }
 .app .tab {
-  font-size: 10.5px;
+  font-size: min(10.5px, 2.8vw);
   font-weight: 600;
   letter-spacing: -0.005em;
   color: var(--fa);
@@ -247,7 +247,7 @@ html[style*="--screen"]:not([data-keys]) .app {
   color: #8fe8cf;
   transform: translateY(-1px);
 }
-.goes .tab[aria-current] .ti > svg {
+.shifts .tab[aria-current] .ti > svg {
   opacity: 0;
 }
 .ti em {
@@ -305,15 +305,15 @@ html[style*="--screen"]:not([data-keys]) .app {
 .visor .vs {
   fill: none;
 }
-.goes .visor::before {
+.shifts .visor::before {
   animation: stretch9 0.5s var(--e);
 }
-.goes .visor .eyes {
+.shifts .visor .eyes {
   opacity: 1;
   animation: gaze9 0.52s;
   --way: 1;
 }
-.goes.l .visor .eyes {
+.shifts.l .visor .eyes {
   --way: -1;
 }
 @keyframes stretch9 {
@@ -966,6 +966,10 @@ html[data-keys] .ph .slips {
 .full .ask9 > p {
   max-width: 34ch;
 }
+/* The keys stay where they are from one question to the next, however long each is. */
+:is(.ask9, .pad9) > p:has(+ .keypad) {
+  min-height: 2lh;
+}
 .asks .dock {
   zoom: 0.62;
 }
@@ -1407,7 +1411,7 @@ html[data-keys] .ph .slips {
 }
 .two9 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   gap: 8px;
   margin-top: 14px;
 }
@@ -2069,6 +2073,9 @@ html[data-opening] body {
   border-radius: 24px 24px 0 0;
   padding: 0;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  /* The field xterm takes its keys from lies in it: what is hidden can still be scrolled to it, and
+     the keys would go up with it. */
+  overflow: clip;
 }
 .ph .term .xt {
   inset: 14px 8px calc(62px + max(10px, var(--sab))) 14px;
@@ -2241,6 +2248,12 @@ html[data-keys] .ph .term .xt {
 .nd > .perch9 {
   bottom: auto;
   top: -58px;
+}
+/* The narrowest phones have no room for it beside the title. */
+@media (max-width: 359px) {
+  .nd > .perch9 {
+    display: none;
+  }
 }
 .perch9 .mz {
   position: absolute;

@@ -22,8 +22,8 @@ export const asking = (): Session => ({
     id: "q4",
     questions: [
       {
-        text: "Should quiet hours be on by default?",
-        options: [{ label: "On" }, { label: "Off" }],
+        text: "Should every kind of notification ring at once?",
+        options: [{ label: "At once" }, { label: "Batched" }],
       },
     ],
     at: now(),
