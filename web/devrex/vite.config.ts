@@ -28,6 +28,14 @@ const others: Plugin = {
   enforce: "post",
   /** What the service worker keeps: the app's files, and apart from them what only the demo has. */
   generateBundle(_, bundle) {
+    // Nothing is painted before the app has said whether it is night: a first frame in the system's
+    // mode would be a flash for who chose the other.
+    const page = bundle["index.html"];
+    if (page?.type !== "asset") throw new Error("the app has no page");
+    page.source = String(page.source).replace(
+      '<script type="module" ',
+      '<script type="module" blocking="render" ',
+    );
     const all = Object.keys(bundle)
       .filter((f) => f.startsWith("assets/"))
       .map((f) => `/${f}`)

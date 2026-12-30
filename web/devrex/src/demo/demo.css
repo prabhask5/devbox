@@ -3,17 +3,26 @@
   --slip: #c0b2f4;
   --on-slip: #14182e;
   --far: #14182e;
+  /* the app's own colours, by night and by day (app.css) */
   --ground: #0e1225;
   --cd: #161b34;
+  --c2: #1d2445;
   --rule: #232a4c;
   --soft: #aab1d0;
   --ink: #f1f2fb;
+  --btn: #8fe8cf;
+  --bti: #0b1a17;
+  /* The page's margin at the right, and the dot in it, clear of both its edges by 2px. */
+  --margin: 18px;
+  --dot: 14px;
+  /* where the first of the demo's own may stand: under the clock, and under what iOS blurs */
+  --head: calc(8px + env(safe-area-inset-top, 0px));
   --fh: "Space Grotesk Variable", "Space Grotesk", Inter, sans-serif;
   z-index: 100;
   position: fixed;
   inset: 0;
   width: 100%;
-  height: 100%;
+  height: var(--screen, 100%);
   max-width: none;
   max-height: none;
   margin: 0;
@@ -33,58 +42,129 @@
 .demo-layer * {
   box-sizing: border-box;
 }
-.demo-layer :is(button, .face, .demo-list, .demo-slip) {
+.demo-layer :is(button, .face, .demo-list, .demo-sign) {
   pointer-events: auto;
 }
 .demo-layer button {
   font-family: inherit;
   cursor: pointer;
 }
-/* What says that this is the demo, and leads out of it. */
-.demo-slip {
+html[data-night="0"] .demo-layer {
+  --ground: #eceef6;
+  --cd: #fafbfe;
+  --c2: #dde1ef;
+  --rule: #dfe3f0;
+  --soft: #545c80;
+  --ink: #1b2140;
+  --btn: #1b2140;
+  --bti: #f4f6ff;
+}
+@media (display-mode: standalone) {
+  .demo-layer {
+    --head: max(40px, calc(8px + env(safe-area-inset-top, 0px)));
+  }
+}
+@media (min-width: 900px) {
+  .demo-layer {
+    --margin: 24px;
+    --dot: 20px;
+  }
+}
+/* All there is of the demo while nothing of it is open. */
+.demo-dot {
   position: absolute;
-  top: calc(0.75rem + env(safe-area-inset-top));
-  left: 50%;
+  top: calc(42% - 36px);
+  right: 0;
+  z-index: 22;
+  width: var(--margin);
+  height: 72px;
+  padding: 0;
+  border: 0;
+  background: none;
+  opacity: 0;
+}
+.demo-dot[data-there] {
+  opacity: 1;
+}
+.demo-layer .demo-dot:not([data-there]) {
+  pointer-events: none;
+}
+.demo-dot span {
+  position: absolute;
+  top: calc(50% - var(--dot) / 2);
+  right: 2px;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: var(--slip);
+}
+/* (what a journey has of it is drawn by its bar) */
+.demo-layer:has(.demo-bar) .demo-dot span {
+  background: none;
+}
+/* What says that this is the demo, and leads through it and out of it. */
+.demo-sign {
+  position: absolute;
+  top: calc(42% - 22px);
+  right: 8px;
   z-index: 8;
   display: flex;
   align-items: center;
-  gap: 4px;
   height: 44px;
-  padding: 0 6px 0 16px;
+  padding: 0 4px 0 16px;
   border-radius: 22px;
   background: var(--slip);
   color: var(--on-slip);
   font-size: 15px;
   font-weight: 600;
   white-space: nowrap;
-  translate: -50% 0;
-  animation: slips-in 0.34s cubic-bezier(0.2, 0.7, 0.2, 1);
+  visibility: hidden;
 }
-@keyframes slips-in {
-  from {
-    transform: translateY(-70px);
-  }
+.demo-sign[data-open] {
+  visibility: visible;
 }
-.demo-slip button {
+/* Where a passcode is asked for, clear of the keys. */
+.demo-sign.asks {
+  top: var(--head);
+  padding-right: 8px;
+}
+.demo-layer .demo-sign:not([data-open]),
+.demo-layer .demo-sign:not([data-open]) button {
+  pointer-events: none;
+}
+.demo-sign button {
   height: 44px;
-  padding: 0 12px;
+  padding: 0 11px;
   border: 0;
   background: none;
   color: inherit;
   font-size: inherit;
   font-weight: inherit;
+}
+.demo-sign .show {
   text-decoration: underline 1.5px;
   text-underline-offset: 4px;
 }
-.demo-slip .show {
-  width: 88px;
-}
-.demo-slip .out {
+.demo-sign .exit {
   height: 32px;
   border-radius: 16px;
   background: var(--on-slip);
   color: var(--slip);
-  text-decoration: none;
+}
+.demo-sign .fold {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  padding: 0;
+}
+.demo-sign svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.3;
 }
 /* The bar of a journey. Its box and the line are drawn (bar.tsx), and its keys stand on them. */
 .demo-bar {
@@ -110,13 +190,9 @@
 .demo-bar .line .done {
   stroke: var(--far);
 }
-.demo-bar .stands {
-  fill: var(--on-slip);
-  opacity: 0;
-}
 .demo-bar .face {
   position: absolute;
-  top: calc(0.5rem + env(safe-area-inset-top));
+  top: var(--head);
   right: 8px;
   left: 8px;
   max-width: 386px;
@@ -124,16 +200,6 @@
   margin-inline: auto;
   padding: 0 6px;
   transform-origin: 50% 0;
-}
-.demo-bar .ring {
-  position: absolute;
-  top: calc(0.5rem + env(safe-area-inset-top));
-  right: 12px;
-  width: 48px;
-  height: 48px;
-  border: 0;
-  border-radius: 50%;
-  background: none;
 }
 .demo-layer .demo-bar [inert] {
   pointer-events: none;
@@ -288,7 +354,8 @@
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.33);
   opacity: 0;
 }
-/* (further down than the screen: what is under Safari's bar on an iPhone is page) */
+/* A page like the app's own, in the place of one. (Further down than the screen: what is under
+   Safari's bar on an iPhone is page.) */
 .demo-list {
   position: absolute;
   inset: 0 0 -7rem;
@@ -297,8 +364,7 @@
   display: grid;
   align-content: start;
   gap: 8px;
-  padding: calc(76px + env(safe-area-inset-top)) 16px
-    calc(24px + 7rem + env(safe-area-inset-bottom));
+  padding: var(--head) 18px calc(24px + 7rem + env(safe-area-inset-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--ground);
@@ -308,13 +374,29 @@
 @keyframes list-comes {
   from {
     opacity: 0;
-    transform: translateY(-26px);
+    transform: translateY(26px);
   }
+}
+.demo-list header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
 }
 .demo-list h1 {
   margin: 0;
-  font: 700 30px/36px var(--fh);
+  font: 700 32px/1.12 var(--fh);
   letter-spacing: -0.022em;
+}
+.demo-list .shut {
+  height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--c2);
+  color: inherit;
+  font-size: 15px;
+  font-weight: 600;
 }
 .demo-list > p {
   margin: 0 0 6px;
@@ -331,14 +413,14 @@
   min-height: 54px;
   border: 0;
   border-radius: 18px;
-  background: #1d2445;
+  background: var(--c2);
   color: inherit;
   font-size: 16px;
   font-weight: 650;
 }
 .demo-list .btn9.p {
-  background: #8fe8cf;
-  color: #0b1a17;
+  background: var(--btn);
+  color: var(--bti);
 }
 .demo-list .btn9 svg {
   width: 18px;
@@ -381,15 +463,8 @@
   line-height: 19px;
 }
 @media (min-width: 900px) {
-  .demo-slip,
-  .demo-bar :is(.face, .ring) {
-    top: 12px;
-  }
   .demo-bar .face {
     max-width: 420px;
-  }
-  .demo-bar .ring {
-    top: 5px;
   }
   .demo-card > div {
     width: 640px;
@@ -399,25 +474,31 @@
     font: 700 62px/66px var(--fh);
   }
   .demo-list {
-    inset: 64px auto auto calc(50% - 230px);
-    width: 460px;
-    max-height: calc(100dvh - 90px);
-    padding: 16px 16px 18px;
-    border-radius: 10px;
-    box-shadow:
-      0 16px 50px rgb(0 0 0 / 0.27),
-      0 0 0 1px var(--rule);
+    padding: 24px max(28px, calc(50% - 330px)) 40px max(22px, calc(50% - 330px));
+    bottom: 0;
+  }
+  .demo-list h1 {
+    font-size: 28px;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .demo-list {
+    animation: none;
+  }
+}
+/* A journey that shows the opening goes on saying what it is. */
+body:has(.demo-bar) .opening9 {
+  z-index: 60;
+}
 
-/* A notification over the page, as an iPhone draws it: here under what the demo has at the top. */
+/* A notification over the page, as an iPhone draws it: under the bar while that is open. */
 body:has(.demo-bar .face:not([inert])) .rings {
-  top: calc(124px + env(safe-area-inset-top));
+  top: calc(var(--head) + 116px);
 }
 .rings {
   position: absolute;
   z-index: 9;
-  inset: calc(64px + env(safe-area-inset-top)) 0 auto;
+  inset: var(--head) 0 auto;
   display: flex;
   align-items: center;
   gap: 0.75rem;

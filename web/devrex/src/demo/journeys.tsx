@@ -1496,7 +1496,7 @@ export const journeys = (): Journey[] => {
       steps: [
         {
           part: "Night and day",
-          says: "By day it has another skin. It follows your phone unless you change it.",
+          says: "By night and by day it has a skin of its own. It follows your phone.",
           do: [tap("Night"), { wait: 1800 }, tap("Night")],
         },
         {

@@ -64,7 +64,30 @@ export function roomForKeyboard(): void {
   });
 }
 
+/** Which look was chosen, for the first frame of the next start. The demo opens in the one the app
+ * has, and what is chosen in it is its tab's own: `/demo` has another place to keep it. */
 const LOOK = "devrex-look";
+const DEMO_LOOK = "devrex-look-demo";
+const inDemo = /^\/demo(\/|$)/.test(location.pathname);
+type Look = "night" | "day" | "system";
+const isLook = (v: string | null): v is Look => v === "night" || v === "day" || v === "system";
+export function keptLook(): Look {
+  try {
+    const own = inDemo ? sessionStorage.getItem(DEMO_LOOK) : null;
+    const kept = isLook(own) ? own : localStorage.getItem(LOOK);
+    return isLook(kept) ? kept : "system";
+  } catch {
+    return "system";
+  }
+}
+export function keepLook(look: Look): void {
+  try {
+    if (inDemo) sessionStorage.setItem(DEMO_LOOK, look);
+    else localStorage.setItem(LOOK, look);
+  } catch {
+    // Without storage it is the system's for the first frame.
+  }
+}
 /** Night or day, on the page itself: what a browser paints beyond the app, and above and below an
  * iPhone's screen, is taken from there. Kept, so that the next start has it with its first frame. */
 export function paint(night: boolean): void {
@@ -73,20 +96,7 @@ export function paint(night: boolean): void {
   for (const m of document.querySelectorAll('meta[name="theme-color"]'))
     m.setAttribute("content", night ? "#0e1225" : "#eceef6");
 }
-export function keepLook(look: string | undefined): void {
-  try {
-    if (look === "night" || look === "day") localStorage.setItem(LOOK, look);
-    else localStorage.removeItem(LOOK);
-  } catch {
-    // Without storage it is the system's for the first frame.
-  }
-}
 export function paintFirst(): void {
-  let look: string | null = null;
-  try {
-    look = localStorage.getItem(LOOK);
-  } catch {
-    // As above.
-  }
-  paint(look === null ? mm("(prefers-color-scheme: dark)") : look === "night");
+  const look = keptLook();
+  paint(look === "system" ? mm("(prefers-color-scheme: dark)") : look === "night");
 }

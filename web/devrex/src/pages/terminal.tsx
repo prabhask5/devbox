@@ -167,7 +167,10 @@ export function Terminal({
       o.disconnect();
       touch?.();
       l.close();
-      t.dispose();
+      // What was still being written looks for what draws it, so that goes last.
+      t.write("", () => {
+        t.dispose();
+      });
     };
   }, [seen, session]);
 

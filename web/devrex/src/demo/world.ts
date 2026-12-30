@@ -31,6 +31,7 @@ import {
   saved,
 } from "./chats.ts";
 import type { Ui } from "../context.ts";
+import { keepLook, keptLook } from "../viewport.ts";
 import { artifacts, info, markdown, version } from "./artifacts.ts";
 import { shots } from "./shots.ts";
 
@@ -576,8 +577,14 @@ interface Hears {
 const query = (path: string): URLSearchParams => new URLSearchParams(path.split("?")[1] ?? "");
 
 export class World implements Backend {
-  readonly demo = true;
+  readonly description = "https://github.com/prabhask5/devbox/blob/main/docs/iphone-app.md";
   readonly store = new Store();
+  /** Night or day, as its viewer has it: a journey that shows the other one gives it back. */
+  viewers = keptLook();
+  /** A journey is on, and what it chooses is not its viewer's. */
+  plays = false;
+  /** Shows what leads through the demo. */
+  showDemo: () => void = () => undefined;
   /** What the next acts are refused with, to show a refusal; "" when they never got there. */
   refuse: string | undefined;
   /** What is under way does not come to its end yet: a picture sent up, a sleep. */
@@ -618,7 +625,12 @@ export class World implements Backend {
     this.closing = { commits: 2, files: 3 };
     this.passcode = "246810";
     this.signing = undefined;
-    this.store.reset({ ...awake(), artifacts: this.artifactList(), ...change });
+    this.store.reset({
+      ...awake(),
+      settings: { ...settings(), look: this.viewers },
+      artifacts: this.artifactList(),
+      ...change,
+    });
     this.tell("");
   }
 
@@ -635,6 +647,7 @@ export class World implements Backend {
       artifacts: this.artifactList(),
       settings: {
         ...settings(),
+        look: this.viewers,
         agents: (["cc", "cx", "oc"] as const).map((kind) => ({
           kind,
           signedIn: false,
@@ -1193,6 +1206,10 @@ export class World implements Backend {
         break;
       }
       case "set":
+        if (a.key === "look" && !this.plays) {
+          this.viewers = a.value as Settings["look"];
+          keepLook(this.viewers);
+        }
         if (a.key === "connection.remove")
           this.settings({
             connections: (this.store.state.settings?.connections ?? []).filter(

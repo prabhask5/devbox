@@ -1,4 +1,4 @@
-import type { ComponentChildren, JSX } from "preact";
+import type { JSX } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Act, Backend, Problem } from "./backend.ts";
 import { UiContext, usePart, useUi } from "./context.ts";
@@ -22,7 +22,7 @@ import { GoingDown, Mismatch, PowerUp, Stage, Standby } from "./pages/stages.tsx
 import { useStore } from "./store.ts";
 import type { Store } from "./store.ts";
 import { NewSession } from "./ui/begin.tsx";
-import { keepLook, paint } from "./viewport.ts";
+import { keptLook, paint } from "./viewport.ts";
 import { Eyes } from "./ui/eyes.tsx";
 import { Overlay } from "./ui/kit.tsx";
 import { Away, Palette, Sidebar, Tabs, Warning, depth, detail } from "./ui/shell.tsx";
@@ -81,24 +81,15 @@ export interface Props {
   /** What stands before every path ("/demo"), or nothing. */
   base: string;
   now?: () => number;
-  /** The demo's way to choose night or day. */
-  look?: "night" | "day" | undefined;
   onUi?: (ui: Ui) => void;
-  /** Stands over the page: the demo's Lock Screen, say. */
-  over?: ComponentChildren;
 }
 
-export function App({
-  store,
-  backend,
-  base,
-  now = Date.now,
-  look,
-  onUi,
-  over,
-}: Props): JSX.Element {
+export function App({ store, backend, base, now = Date.now, onUi }: Props): JSX.Element {
   const phone = useMedia(narrow);
-  const night = useMedia(dark);
+  const system = useMedia(dark);
+  // Until the settings are here it is what was chosen the last time.
+  const chosen = useStore(store, (s) => s.settings?.look) ?? keptLook();
+  const isNight = chosen === "system" ? system : chosen === "night";
   const here = (): string => location.pathname.slice(base.length) || "/";
   const count = useRef(0);
   const last = useRef<{ act: Act; why: Problem }>(undefined);
@@ -292,8 +283,8 @@ export function App({
     );
   return (
     <UiContext.Provider value={ui}>
-      <Frame phone={phone} night={night} look={look} path={path} shown={shown} />
-      <div class={`app over ${phone ? "ph" : ""}`} data-night={nightOf(look, night)}>
+      <Frame phone={phone} night={isNight} path={path} shown={shown} />
+      <div class={`app over ${phone ? "ph" : ""}`} data-night={isNight ? "1" : "0"}>
         <NewSession
           first={first}
           close={() => {
@@ -314,7 +305,6 @@ export function App({
             }}
           />
         )}
-        {over}
         <Slips />
       </div>
     </UiContext.Provider>
@@ -391,23 +381,17 @@ function Sheet({ of, close }: { of: SheetOf | undefined; close: () => void }): J
   );
 }
 
-const nightOf = (look: "night" | "day" | "system" | undefined, night: boolean): string =>
-  look === "day" || (look !== "night" && !night) ? "0" : "1";
-
 function Frame({
   phone,
   night,
-  look,
   path,
   shown,
 }: {
   phone: boolean;
   night: boolean;
-  look: "night" | "day" | undefined;
   path: string;
   shown: Shown[];
 }): JSX.Element {
-  const chosen = usePart((s) => s.settings?.look);
   const line = usePart((s) => s.line);
   const seen = usePart((s) => s.seen);
   const asleep = usePart((s) => s.power.state === "asleep" || s.power.state === "stopped");
@@ -426,13 +410,9 @@ function Frame({
     ) ?? [])
       e.inert = shut;
   }, [shut]);
-  const is = nightOf(look ?? chosen, night);
   useEffect(() => {
-    paint(is === "1");
-  }, [is]);
-  useEffect(() => {
-    if (chosen !== undefined && look === undefined) keepLook(chosen);
-  }, [chosen]);
+    paint(night);
+  }, [night]);
   return (
     <div
       class={[
@@ -444,7 +424,7 @@ function Frame({
         warned ? "warned" : "",
         rail ? "rail" : "",
       ].join(" ")}
-      data-night={is}
+      data-night={night ? "1" : "0"}
       ref={box}
     >
       {phone ? null : <Sidebar path={path} />}

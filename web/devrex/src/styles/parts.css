@@ -2043,7 +2043,6 @@ html[data-opening],
 html[data-opening] body {
   background: #8fe8cf;
 }
-/* over the demo's own things too; only a journey that shows it keeps its bar */
 .opening9 {
   position: fixed;
   z-index: 101;
@@ -2051,10 +2050,6 @@ html[data-opening] body {
   width: 100%;
   height: var(--screen, 100%);
   cursor: pointer;
-}
-
-body:has(.demo-bar) .opening9 {
-  z-index: 60;
 }
 
 /* ---- an artifact on a phone: it goes on to the bottom of the screen, under what floats there */

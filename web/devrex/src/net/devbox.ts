@@ -13,6 +13,7 @@ import { makePasskey, usePasskey } from "./passkey.ts";
 import { glow } from "./glow.ts";
 import { subscribe } from "./push.ts";
 import { lookForNew, seen } from "./worker.ts";
+import { keepLook } from "../viewport.ts";
 import { Wire } from "./wire.ts";
 
 interface Me {
@@ -91,7 +92,7 @@ const problem = (e: unknown): Problem =>
 
 /** devbox, over its API. */
 export class Devbox implements Backend {
-  readonly demo = false;
+  readonly description = "/api/v1/openapi.json";
   readonly store = new Store();
   private readonly line: Line;
   private readonly readers = new Set<Reader>();
@@ -260,7 +261,10 @@ export class Devbox implements Backend {
       seen = Math.max(seen, k.at);
     }
     const all = this.settingsOf((p) => this.kept.get(p)?.value);
-    if (all !== undefined) change.settings = all;
+    if (all !== undefined) {
+      change.settings = all;
+      keepLook(all.look);
+    }
     const power = this.kept.get("power");
     if (power !== undefined) change.power = power.value as Power;
     this.store.set({ ...change, seen });
@@ -305,7 +309,10 @@ export class Devbox implements Backend {
     if (path === "power") this.store.set({ power: value as Power });
     if (SETTINGS.some((p) => p === path)) {
       const settings = this.settingsOf((p) => this.kept.get(p)?.value);
-      if (settings !== undefined) this.store.set({ settings });
+      if (settings !== undefined) {
+        this.store.set({ settings });
+        keepLook(settings.look);
+      }
     }
   }
 
@@ -861,6 +868,10 @@ export class Devbox implements Backend {
     const v = await done;
     void this.fetch("load");
     return v;
+  }
+
+  showDemo(): void {
+    location.assign("/demo");
   }
 
   /** One setting, by the name its page gives it. What a page opens with it comes back as `id`. */

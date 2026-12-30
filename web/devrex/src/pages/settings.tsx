@@ -180,8 +180,7 @@ function List({ all }: { all: All }): JSX.Element {
           type="button"
           class="btn"
           onClick={() => {
-            if (backend.demo) go("/");
-            else location.assign("/demo");
+            backend.showDemo();
           }}
         >
           Open
@@ -653,11 +652,7 @@ function About({ version }: { version: string }): JSX.Element {
           icon={ICON.raw}
           title="The API's description"
           about="Every address an app or a script can use"
-          press={to(
-            backend.demo
-              ? "https://github.com/prabhask5/devbox/blob/main/docs/iphone-app.md"
-              : "/api/v1/openapi.json",
-          )}
+          press={to(backend.description)}
         />
         <Row
           icon={ICON.branch}

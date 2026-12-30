@@ -105,7 +105,10 @@ export interface Problem {
 
 /** Where the app's data comes from: devbox, or the demo. */
 export interface Backend {
-  readonly demo: boolean;
+  /** Shows the demo: opens it, or, where one is in it already, what leads through it. */
+  showDemo(): void;
+  /** Where the description of the API is. */
+  readonly description: string;
   /** Reads parts of the store, and keeps them read until the returned function is called. */
   need(...parts: Part[]): () => void;
   act(a: Act): Promise<Done>;
