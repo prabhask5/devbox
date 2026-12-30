@@ -73,6 +73,7 @@ nightly = "only"
 # A server with a real Incus and the latest release, updated to this one: awake, asleep, and back from one that fails.
 [suite.upgrade]
 run = "tests/upgrade/run.sh"
+machines = true
 nightly = "only"
 
 # DevRex's sessions with the real Rex and the newest of each agent.

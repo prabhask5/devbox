@@ -20,6 +20,19 @@ has() { case $2 in *"$3"*) echo "✓ $1" ;; *) fail "$1: '$2' does not say '$3'"
 # The page of the latest release leads to its tag, and asks for no token.
 [ -n "$from" ] || { from=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$releases/latest"); from=${from##*/}; }
 
+# What this checkout builds, as a release has it, made while the server is set up.
+next=v99.0.0 base=http://127.0.0.1:8799 built=
+build() {
+  local out="$work/releases/download/$next"
+  mkdir -p "$out"
+  (cd "$repo" && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${next#v}" -o "$out/devbox-gateway-linux-$arch" ./cmd/devbox-gateway)
+  (cd "$repo" && sed -i "s/^version = \"[0-9.]*\"/version = \"${next#v}\"/" Cargo.toml && cargo build --release -q -p devbox-cli)
+  cp "$repo/target/release/devbox" "$out/devbox-linux-$arch"
+  tar -C "$repo/target/release" -czf "$out/devbox-vm-linux-$arch.tar.gz" devbox
+  (cd "$out" && sha256sum ./* | sed 's# \./# #' > SHA256SUMS)
+}
+if [ -z "$to" ]; then build >"$work/build" 2>&1 & built=$!; fi
+
 say "a server: Incus, and Traefik on its network"
 wait="-o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=20 -o Acquire::Retries=5"
 sudo apt-get $wait update -qq
@@ -46,7 +59,7 @@ echo '127.0.0.1 dev.example.test code.example.test' | sudo tee -a /etc/hosts >/d
 
 say "devbox $from, set up"
 curl -fsSL "$releases/download/$from/install.sh" | sudo sh
-up=(--yes --domain example.test --user dev --cpu 2 --memory 3GiB --disk 15GiB --no-agents "claude,codex,opencode" --traefik-file /etc/traefik/dynamic/devbox.yml --firewall none)
+up=(--yes --domain example.test --user dev --cpu 4 --memory 3GiB --disk 15GiB --no-agents "claude,codex,opencode" --traefik-file /etc/traefik/dynamic/devbox.yml --firewall none)
 sudo devbox up "${up[@]}"
 is "the server runs it" "$(devbox --version)" "devbox ${from#v}"
 
@@ -88,14 +101,7 @@ if [ -n "$to" ]; then
   next=$to base=$releases
 else
   say "to this checkout"
-  next=v99.0.0 base=http://127.0.0.1:8799
-  mkdir -p "$work/releases/download/$next"
-  out="$work/releases/download/$next"
-  (cd "$repo" && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${next#v}" -o "$out/devbox-gateway-linux-$arch" ./cmd/devbox-gateway)
-  (cd "$repo" && sed -i "s/^version = \"[0-9.]*\"/version = \"${next#v}\"/" Cargo.toml && cargo build --release -q -p devbox-cli)
-  cp "$repo/target/release/devbox" "$out/devbox-linux-$arch"
-  tar -C "$repo/target/release" -czf "$out/devbox-vm-linux-$arch.tar.gz" devbox
-  (cd "$out" && sha256sum ./* | sed 's# \./# #' > SHA256SUMS)
+  wait "$built" || { cat "$work/build"; fail "this checkout does not build"; }
   (cd "$work/releases" && exec python3 -m http.server 8799 --bind 127.0.0.1 >/dev/null 2>&1) &
   for _ in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:8799/ && break; sleep 0.2; done
 fi
