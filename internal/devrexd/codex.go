@@ -856,7 +856,7 @@ func (c *codex) opens(it codexItem) {
 	c.s.chat.put(devapi.Item{ID: "ask-" + ask.ID, K: "ask", Ask: ask})
 }
 
-// closes puts such a question away: the user said something, or it was stopped.
+// closes puts such a question away: another message came, or a stop.
 func (c *codex) closes() {
 	c.mu.Lock()
 	ask := c.open

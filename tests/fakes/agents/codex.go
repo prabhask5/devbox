@@ -84,7 +84,7 @@ func (c *codexServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer ws.CloseNow() //nolint:errcheck // over either way
+	defer ws.CloseNow()
 	c.mu.Lock()
 	c.conns = append(c.conns, ws)
 	c.mu.Unlock()
@@ -137,7 +137,7 @@ func codexSession(args []string) int {
 	if i := slices.Index(args, "--listen"); i >= 0 && i+1 < len(args) {
 		at := strings.TrimPrefix(args[i+1], "unix://")
 		_ = os.Remove(at)
-		l, err := net.Listen("unix", at) //nolint:noctx // for as long as it runs
+		l, err := net.Listen("unix", at)
 		if err != nil {
 			return 1
 		}
