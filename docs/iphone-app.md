@@ -14,7 +14,7 @@ devbox sleeps while nothing runs, and what is on it sleeps with it. `GET /power`
 
 - While it sleeps, the lists (`/sessions`, `/artifacts`, `/history`, `/load`, `/agents`, `/repos`) answer what they said last, with the time that was true in `X-Devbox-As-Of`, in milliseconds. Show it as old. What was never asked for is `503` with the code `asleep`.
 - `POST /power/wake` wakes it. **Only for a person's own press**: an app that wakes it by itself keeps it awake for nobody. Watch `/power` for the phases.
-- `sleeps` in `/power` is the moment it goes to sleep, a minute before it does. `POST /power/stay` calls that off.
+- `sleeps` in `/power` is the moment it goes to sleep, a minute before it does. `POST /power/stay` calls that off, and says in `kept` whether it did; with `?sleeps=` it means only the sleep announced for that moment, and is safe to send late.
 
 ## Hear of changes in real time
 

@@ -224,6 +224,7 @@ func (g *Gateway) warnOrSleep(now time.Time, idle, limit time.Duration, due bool
 		// VM answered.
 		g.decide(DecisionWarned, "warned the page, and telling the terminals: "+w.Text)
 		g.warnTerminals(w, g.decisions[len(g.decisions)-1].At, left)
+		g.tellIdle(limit, w.SleepsAt)
 		return false
 	}
 	return due && w != nil && now.UnixMilli() >= w.SleepsAt
@@ -236,6 +237,7 @@ func (g *Gateway) keepAwake(why string) {
 		return
 	}
 	g.keptAwake = &KeptAwake{At: g.now().UnixMilli(), Why: why, Text: keptText(why)}
+	g.tellNothing()
 	g.restartCountdown(why)
 	g.decide(DecisionKeptAwake, "kept awake: "+why)
 	g.notePower("off", "Sleep called off", why)
@@ -277,6 +279,7 @@ func (g *Gateway) callOff(why string) bool {
 	g.notePower("off", "Sleep called off", why)
 	g.answerAsk("called-off", why)
 	g.offCalled = true
+	g.tellNothing()
 	g.restartCountdown(why)
 	g.wantedBack.Store(nil)
 	if g.phase == PhaseStopping || g.phase == PhaseMaintaining {

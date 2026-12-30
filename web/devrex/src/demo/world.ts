@@ -315,8 +315,7 @@ export const history = (): Ended[] => [
 ];
 
 export const settings = (): Settings => ({
-  notify: { needs: "now", system: "now" },
-  quiet: { on: true, from: "22:00", to: "07:00" },
+  notify: { needs: "now", system: "now", power: "now" },
   agents: [
     { kind: "cc", signedIn: true, plan: "Max plan", models: MODELS },
     {
@@ -1201,9 +1200,9 @@ export class World implements Backend {
         break;
       }
       case "stay": {
-        const { sleeps: _, ...power } = this.store.state.power;
+        const { sleeps, ...power } = this.store.state.power;
         this.set({ power });
-        break;
+        return Promise.resolve({ kept: sleeps !== undefined });
       }
       case "set":
         if (a.key === "look" && !this.plays) {

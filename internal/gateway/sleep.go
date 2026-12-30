@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/config"
 )
 
@@ -24,18 +25,21 @@ import (
 // interrupts it, and calls the sleep off. Then the VM is asked once more whether anything runs:
 // what began since, or no answer, calls the sleep off too.
 func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
-	return g.sleep(reason, "", maintain, false)
+	return g.sleep(reason, nil, maintain, false)
 }
 
-// sleep is Sleep, with who asked for it ("you" for `devbox sleep`, "" for the gateway itself),
-// and force to sleep whatever runs in the VM: the user was told what, and confirmed.
+// sleep is Sleep, with who asked for it (nil for the gateway itself), and force to sleep whatever runs in the VM: the user was told what, and confirmed.
 //
 // The last look at the VM is right before its memory is saved, never before the maintenance
 // only: a look before the maintenance can be minutes old by then. An idle sleep the user turns
 // out to want back while its memory is saved (they type, use the editor, an agent or a program
 // begins) cannot be cancelled in Incus, so the VM is woken again the moment the save ends, and
 // the history says why.
-func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{} {
+func (g *Gateway) sleep(reason string, asked *api.By, maintain, force bool) <-chan struct{} {
+	by := "" // as the status says it
+	if asked != nil {
+		by = "you"
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.stopDone != nil {
@@ -69,9 +73,16 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 	g.idleBefore, g.idle = g.idle, nil
 	g.wantedBack.Store(nil)
 	g.offCalled, g.keptAwake = false, nil
-	g.warning.Store(nil) // its minute has passed: the sleep is what every surface shows now
+	warned := g.warning.Swap(nil) // its minute has passed: the sleep is what every surface shows now
 	g.sleepByOwner.Store(by != "")
 	g.sleepBegan.Store(began.UnixMilli())
+	g.sleepsFor = 0
+	switch {
+	case asked != nil:
+		g.tellGoing("Put to sleep by "+asked.Name+".", asked.Device)
+	case warned != nil:
+		g.sleepsFor = warned.SleepsAt // which its notification still calls off, until the save
+	}
 	g.carriedBytes.Add(g.minuteBytes.Swap(0))
 	g.transitions++
 	g.publishLocked()
@@ -159,6 +170,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 				g.idle = g.idleBefore
 			}
 			g.log.Warn("sleep: stop failed", "error", err)
+			g.tellNothing()
 			g.decide(DecisionRefused, "the sleep failed: "+err.Error())
 			g.answerAsk("refused", "Incus could not stop the devbox's VM: "+err.Error())
 		} else {
@@ -191,7 +203,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		g.mu.Unlock()
 		close(done)
 		if err == nil && back != nil {
-			g.RequestWake("activity during the sleep", "you started working while it went to sleep")
+			g.RequestWake("activity during the sleep", api.By{Cause: "you started working while it went to sleep"})
 		}
 	}()
 	return done
@@ -414,6 +426,7 @@ func (g *Gateway) poll(ctx context.Context) {
 				g.markActivity(ActivityWake, "the devbox was started outside the gateway")
 				g.decide(DecisionStarted, "the devbox was started outside the gateway (found running at "+at+"): it gets a whole idle period")
 				g.wokeBy = "started outside the gateway at " + at
+				g.tellAwake("Started on the server itself: by a command there, or a backup.", nil)
 				g.operations.Go(g.catchUp)
 			case g.vm != VMRunning:
 				// The gateway's first look since it started.

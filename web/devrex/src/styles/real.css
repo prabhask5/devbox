@@ -1069,15 +1069,6 @@ label.fld {
 .ph .srow .val svg {
   width: 16px;
 }
-.time8 {
-  position: relative;
-}
-.time8 input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  width: 100%;
-}
 .kcap {
   touch-action: none;
 }

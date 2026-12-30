@@ -66,7 +66,7 @@ const PHONE = [
   "Copied as markdown",
   "Your artifacts live on it.",
   "Let it knock",
-  "DevRex sends a notification when an agent needs you, and stays quiet otherwise.",
+  "DevRex sends a notification when an agent needs you, and when devbox sleeps or wakes.",
   "devbox is asleep. It powers up first",
   "How long it thinks before it acts.",
   "As it stood",

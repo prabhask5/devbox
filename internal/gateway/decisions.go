@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/prabhask5/devbox/internal/api"
 )
 
 // What the gateway decides about sleep and waking, and why, so that the user can see it
@@ -331,7 +333,15 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 		g.answerVM(request.At, "The gateway began the sleep at "+clock(began)+": its maintenance first when it is due, then its memory is saved, and this terminal closes.", true, &SleepProgress{Began: began.UnixMilli(), Step: "maintenance", StepBegan: began.UnixMilli()})
 	}
 	// Without --if-idle, `devbox sleep` has listed what runs and the user confirmed: force.
-	g.sleep("put to sleep by you", "you", true, request.Force || !request.IfIdle)
+	// (An embedder of devbox's commands says its name: "moi (devbox-core 1.0.0)".)
+	name := "“devbox sleep” on the server"
+	switch {
+	case fromVM:
+		name = "“devbox sleep” in a terminal of devbox"
+	case strings.HasPrefix(request.By, "moi "):
+		name = "“moi devbox sleep” on the server"
+	}
+	g.sleep("put to sleep by you", &api.By{Name: name}, true, request.Force || !request.IfIdle)
 }
 
 // says is a sleep's step in words, at now: "saving its memory, 40s of about 1m 30s".

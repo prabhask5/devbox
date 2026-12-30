@@ -219,7 +219,7 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
 function Notifications({ all }: { all: All }): JSX.Element {
   const { phone } = useUi();
   const set = useSet(all);
-  const when = (key: "needs" | "system", title: string, about: string): JSX.Element => {
+  const when = (key: keyof All["notify"], title: string, about: string): JSX.Element => {
     const choose = (v: When): void => {
       set(
         `notify.${key}`,
@@ -245,47 +245,11 @@ function Notifications({ all }: { all: All }): JSX.Element {
       </Row>
     );
   };
-  const { quiet } = all;
   return (
     <Card>
       {when("needs", "Needs you", "An agent asks, or stops for you")}
+      {when("power", "Sleep and wake", "It is about to sleep, or something else woke it")}
       {when("system", "System", "devbox full, usage limits, new sign-ins")}
-      <Row
-        title="Quiet hours"
-        about={
-          <>
-            <Time
-              value={quiet.from}
-              name="From"
-              set={(from) => {
-                set("quiet.from", from, { quiet: { ...quiet, from } }, "Saved");
-              }}
-            />{" "}
-            to{" "}
-            <Time
-              value={quiet.to}
-              name="To"
-              set={(to) => {
-                set("quiet.to", to, { quiet: { ...quiet, to } }, "Saved");
-              }}
-            />
-            . Needs you still rings
-          </>
-        }
-      >
-        <Switch
-          label="Quiet hours"
-          on={quiet.on}
-          set={(on) => {
-            set(
-              "quiet.on",
-              on,
-              { quiet: { ...quiet, on } },
-              `Saved. Quiet hours are ${on ? "on" : "off"}`,
-            );
-          }}
-        />
-      </Row>
     </Card>
   );
 }
@@ -676,28 +640,6 @@ function KeysPart({ all }: { all: All }): JSX.Element {
     />
   );
 }
-
-const Time = ({
-  value,
-  set,
-  name,
-}: {
-  value: string;
-  set: (v: string) => void;
-  name: string;
-}): JSX.Element => (
-  <label class="time8">
-    {value}
-    <input
-      type="time"
-      value={value}
-      aria-label={name}
-      onChange={(e) => {
-        if (e.currentTarget.value !== "") set(e.currentTarget.value);
-      }}
-    />
-  </label>
-);
 
 function AddConnection({ close }: { close: () => void }): JSX.Element {
   const { backend, toast, refused } = useUi();

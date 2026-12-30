@@ -160,6 +160,10 @@ type Gateway struct {
 	phase     Phase
 	wake      *wakeRun
 	wakeDone  chan struct{} // closed when the wake in progress, or waiting for a stop, ends
+	wakers    []string      // the devices that asked for it, "" for what is none
+	sleepsFor int64         // the moment the idle sleep under way was announced for (Unix ms), 0 for none
+	toTell    []func()      // about sleep and wake, one after another (notice.go)
+	telling   bool          // toTell is being worked off
 	stopDone  chan struct{} // closed when the stop in progress ends
 	// closed when the maintenance before a sleep ends; set while it runs
 	maintainDone chan struct{}

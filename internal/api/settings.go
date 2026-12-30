@@ -14,24 +14,50 @@ import (
 // The settings the gateway keeps, with what they are until somebody changes them. Those of the
 // agents and their connections are devrexd's.
 var defaults = map[string]string{
-	"notify": `{"needs":"now","system":"now"}`,
-	"quiet":  `{"on":true,"from":"22:00","to":"07:00","zone":"UTC"}`,
+	"notify": `{"needs":"now","system":"now","power":"now"}`,
 	"start":  `{"agent":"last"}`,
 	// What a new session of each agent starts with; "" is what the agent takes by itself.
 	"models":  `{"cc":"","cx":"","oc":""}`,
 	"efforts": `{"cc":"","cx":"","oc":""}`,
 	"keys":    `["esc","tab","ctrl","←","↑","↓","→","/"]`,
 	"look":    `"system"`,
+	// The user's time zone, as the last page said it: an agent's schedules are in it.
+	"zone": `""`,
+}
+
+// zoneWas is where the zone was kept with a setting that is gone. It counts until a page says one.
+const zoneWas = `SELECT json_quote(json_extract(v, '$.zone')) FROM settings WHERE key = 'quiet' AND json_extract(v, '$.zone') <> ''`
+
+// filled is a setting as it was kept, with the fields it did not have yet as they are until
+// somebody changes them.
+func filled(key, text string) string {
+	var is, kept map[string]json.RawMessage
+	if json.Unmarshal([]byte(defaults[key]), &is) != nil || json.Unmarshal([]byte(text), &kept) != nil {
+		return text // not one with fields
+	}
+	for name, v := range is {
+		if _, ok := kept[name]; !ok {
+			kept[name] = v
+		}
+	}
+	all, err := json.Marshal(kept)
+	if err != nil {
+		return text
+	}
+	return string(all)
 }
 
 // setting reads one of the settings into v.
 func (a *API) setting(ctx context.Context, key string, v any) error {
 	text := defaults[key]
 	err := a.db.QueryRowContext(ctx, `SELECT v FROM settings WHERE key = ?`, key).Scan(&text)
+	if key == "zone" && errors.Is(err, sql.ErrNoRows) {
+		err = a.db.QueryRowContext(ctx, zoneWas).Scan(&text)
+	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	return json.Unmarshal([]byte(text), v)
+	return json.Unmarshal([]byte(filled(key, text)), v)
 }
 
 func (a *API) getSettings(w http.ResponseWriter, r *http.Request, _ *visitor) {
@@ -52,13 +78,19 @@ func (a *API) getSettings(w http.ResponseWriter, r *http.Request, _ *visitor) {
 			return
 		}
 		if _, ok := defaults[key]; ok {
-			all[key] = json.RawMessage(text)
+			all[key] = json.RawMessage(filled(key, text))
 		}
 	}
 	if err := rows.Err(); err != nil {
 		a.failed(w, r, err)
 		return
 	}
+	var zone string
+	if err := a.setting(r.Context(), "zone", &zone); err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	all["zone"], _ = json.Marshal(zone)
 	code, err := a.passcode(r.Context())
 	if err != nil {
 		a.failed(w, r, err)
@@ -142,6 +174,9 @@ func fits(key string, value json.RawMessage) bool {
 }
 
 func known(key, word string) bool {
+	if key == "zone" {
+		return zoneOf(word) != nil
+	}
 	re := words[key]
 	return re == nil || re.MatchString(word)
 }

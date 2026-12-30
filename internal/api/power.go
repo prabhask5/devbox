@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/prabhask5/devbox/internal/devapi"
@@ -67,20 +68,43 @@ func (a *API) name(r *http.Request, v *visitor) string {
 	return name
 }
 
+// by is the press of whoever sent a request.
+func (a *API) by(r *http.Request, v *visitor) By {
+	name := a.name(r, v)
+	by := By{Cause: "You, on " + name, Name: name, Device: v.device}
+	if v.isProgram() {
+		by.Name, by.Device = "the API token “"+name+"”", ""
+	}
+	return by
+}
+
 func (a *API) wake(w http.ResponseWriter, r *http.Request, v *visitor) {
-	a.o.Devbox.Wake("You, on " + a.name(r, v))
+	a.o.Devbox.Wake(a.by(r, v))
 	devapi.Write(w, http.StatusAccepted, struct{}{})
 }
 
 func (a *API) sleep(w http.ResponseWriter, r *http.Request, v *visitor) {
-	if err := a.o.Devbox.Sleep("You, on " + a.name(r, v)); err != nil {
+	if err := a.o.Devbox.Sleep(a.by(r, v)); err != nil {
 		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, err.Error())
 		return
 	}
 	devapi.Write(w, http.StatusAccepted, struct{}{})
 }
 
+// stayed answers `power/stay`.
+type stayed struct {
+	Kept bool `json:"kept"` // false when the sleep that was named is over, or has begun its save
+}
+
 func (a *API) stay(w http.ResponseWriter, r *http.Request, v *visitor) {
-	a.o.Devbox.Stay("You, on " + a.name(r, v))
-	devapi.Write(w, http.StatusAccepted, struct{}{})
+	// Who comes by the notification of a sleep names that sleep: one that is over is not called off
+	// any more, and nothing is woken for it.
+	cause := "You, on " + a.name(r, v)
+	kept := true
+	if from, _ := strconv.ParseInt(r.URL.Query().Get("sleeps"), 10, 64); from != 0 {
+		kept = a.o.Devbox.StayFrom(cause, from)
+	} else {
+		a.o.Devbox.Stay(cause)
+	}
+	devapi.Write(w, http.StatusAccepted, stayed{Kept: kept})
 }

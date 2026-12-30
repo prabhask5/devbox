@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -66,12 +67,22 @@ func (b *box) note(s string) {
 	defer b.mu.Unlock()
 	b.did = append(b.did, s)
 }
-func (b *box) Wake(cause string) { b.note("wake: " + cause) }
-func (b *box) Sleep(cause string) error {
-	b.note("sleep: " + cause)
+func said(by api.By) string {
+	if by.Device == "" {
+		return by.Cause + " (" + by.Name + ")"
+	}
+	return by.Cause
+}
+func (b *box) Wake(by api.By) { b.note("wake: " + said(by)) }
+func (b *box) Sleep(by api.By) error {
+	b.note("sleep: " + said(by))
 	return nil
 }
-func (b *box) Stay(cause string)    { b.note("stay: " + cause) }
+func (b *box) Stay(cause string) { b.note("stay: " + cause) }
+func (b *box) StayFrom(cause string, sleeps int64) bool {
+	b.note(fmt.Sprintf("stay from %d: %s", sleeps, cause))
+	return sleeps == 7
+}
 func (b *box) Active(detail string) { b.note("active: " + detail) }
 func (b *box) Dial(ctx context.Context) (net.Conn, error) {
 	b.mu.Lock()
@@ -797,11 +808,11 @@ func TestSettingsAreKeptAndOnlyWhatTheyAre(t *testing.T) {
 	if v["passcode"] != true || v["digits"] != 6.0 || v["version"] != "2.0.0" || v["look"] != "system" {
 		t.Fatalf("%v", v)
 	}
-	b.want(200, "PATCH", "settings", map[string]any{"look": "day", "quiet": map[string]any{"on": false, "from": "23:00", "to": "06:00", "zone": "Europe/Vienna"}})
-	if v := b.want(200, "GET", "settings", nil); v["look"] != "day" || v["quiet"].(map[string]any)["on"] != false {
+	b.want(200, "PATCH", "settings", map[string]any{"look": "day", "zone": "Europe/Vienna"})
+	if v := b.want(200, "GET", "settings", nil); v["look"] != "day" || v["zone"] != "Europe/Vienna" {
 		t.Fatalf("%v", v)
 	}
-	for _, bad := range []map[string]any{{"other": 1}, {"look": 3}, {"notify": map[string]any{"needs": "now"}}, {"keys": "esc"}} {
+	for _, bad := range []map[string]any{{"other": 1}, {"look": 3}, {"notify": map[string]any{"needs": "now"}}, {"keys": "esc"}, {"zone": "Nowhere/Here"}, {"zone": ""}} {
 		b.want(400, "PATCH", "settings", bad)
 	}
 }

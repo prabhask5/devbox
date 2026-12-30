@@ -17,7 +17,6 @@ const (
 func TestNotificationsReachTheDevicesThatTakeThem(t *testing.T) {
 	w := start(t)
 	d := w.devrexd()
-	w.clock.Advance(time.Until(time.Date(2027, 1, 4, 12, 0, 0, 0, time.UTC))) // noon, so not in quiet hours
 	b := w.browser(mac)
 	passkey := b.arrive("KEY")
 	server := b.want(200, "GET", "push", nil)["key"].(string)
@@ -79,47 +78,166 @@ func TestNotificationsReachTheDevicesThatTakeThem(t *testing.T) {
 	}
 }
 
-// In the quiet hours only what needs the user rings; the rest is one summary after them. A kind
-// that comes together does so every 30 minutes.
-func TestQuietHoursAndTogether(t *testing.T) {
+// Every kind follows its own setting at every hour: at once, together every 30 minutes, or not at
+// all. What the release before held back for the morning is sent with the first look.
+func TestEachKindFollowsItsSettingAtEveryHour(t *testing.T) {
 	w := start(t)
 	w.clock.Advance(time.Until(time.Date(2027, 1, 4, 23, 0, 0, 0, time.UTC)))
 	b := w.browser(ios)
 	b.arrive("KEY")
-	server := b.want(200, "GET", "push", nil)["key"].(string)
-	b.want(200, "PUT", "push", w.services.Device(onPhone, server))
-	time.Sleep(30 * time.Millisecond)
+	b.takes(onPhone)
 	tell := func(kind, title, path string) {
 		w.api.Notify(api.Notice{Kind: kind, Title: title, Body: "x", Path: path, Tag: path})
 	}
+	got := func() []string { return w.services.Got(onPhone) }
 	tell(api.NoticeNeeds, "asks", "/sessions/1")
-	tell(api.NoticeSystem, "devbox is filling up", "/devbox")
+	eventually(t, "the question", func() bool { return len(got()) == 1 })
 	tell(api.NoticeSystem, "devbox is full", "/devbox")
-	tell(api.NoticeSystem, "the update failed", "/settings")
-	eventually(t, "the question", func() bool { return len(w.services.Got(onPhone)) == 1 })
-	time.Sleep(50 * time.Millisecond)
-	if got := w.services.Got(onPhone); len(got) != 1 {
-		t.Fatalf("in the quiet hours: %v", got)
+	eventually(t, "the full disk, at night", func() bool { return len(got()) == 2 })
+
+	for _, title := range []string{"the update failed", "a limit"} {
+		w.sql(`INSERT INTO notices (at, kind, body) VALUES (?, 'system', ?)`, w.clock.Now().UnixMilli(), `{"kind":"system","title":"`+title+`","body":"x","path":"/`+title+`","tag":"`+title+`"}`)
 	}
-	w.clock.Advance(9 * time.Hour)
-	eventually(t, "the summary", func() bool { return len(w.services.Got(onPhone)) == 2 })
-	// The first sign-in was in the quiet hours too, and of one thing only the last word counts.
-	if got := w.services.Got(onPhone)[1]; got != "3 notices from devbox | New sign-in\ndevbox is full\nthe update failed | /devbox" {
-		t.Errorf("after them: %s", got)
+	eventually(t, "what waited for the morning", func() bool { return len(got()) >= 3 })
+	if all := strings.Join(got()[2:], "\n"); !strings.Contains(all, "the update failed") {
+		t.Errorf("what waited: %s", all)
 	}
-	b.want(400, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "sometimes", "system": "off"}})
-	b.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "batched", "system": "off"}})
+	eventually(t, "all of it", func() bool { return strings.Contains(strings.Join(got(), "\n"), "a limit") })
+	was := len(got())
+
+	b.want(400, "PATCH", "settings", map[string]any{"quiet": map[string]any{"on": true, "from": "22:00", "to": "07:00", "zone": "UTC"}})
+	b.want(400, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "sometimes", "system": "off", "power": "now"}})
+	b.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "batched", "system": "off", "power": "now"}})
 	tell(api.NoticeSystem, "nothing", "/devbox")
 	tell(api.NoticeNeeds, "one", "/sessions/1")
 	w.clock.Advance(20 * time.Minute)
 	tell(api.NoticeNeeds, "two", "/sessions/2")
+	tell(api.NoticeNeeds, "two, again", "/sessions/2")
 	time.Sleep(50 * time.Millisecond)
-	if n := len(w.services.Got(onPhone)); n != 2 {
-		t.Errorf("before the half hour: %d", n)
+	if n := len(got()); n != was {
+		t.Errorf("before the half hour: %d, had %d", n, was)
 	}
 	w.clock.Advance(11 * time.Minute)
-	eventually(t, "them together", func() bool { return len(w.services.Got(onPhone)) == 3 })
-	if got := w.services.Got(onPhone)[2]; got != "2 sessions need you | one\ntwo | /" {
-		t.Errorf("together: %s", got)
+	eventually(t, "them together", func() bool { return len(got()) == was+1 })
+	if last := got()[was]; last != "2 sessions need you | one\ntwo, again | /" {
+		t.Errorf("together: %s", last)
+	}
+}
+
+// takes has a device take notifications at an address.
+func (b *browser) takes(url string) {
+	b.w.t.Helper()
+	server := b.want(200, "GET", "push", nil)["key"].(string)
+	b.want(200, "PUT", "push", b.w.services.Device(url, server))
+}
+
+// going and awake are what the gateway says of a sleep and of a wake.
+func going(body string) api.Notice {
+	return api.Notice{Kind: api.NoticePower, Title: "going", Body: body, Path: "/devbox?sleeps=5", Tag: "power",
+		Later: &api.Notice{Kind: api.NoticePower, Title: "asleep", Body: body, Path: "/devbox", Tag: "power"}}
+}
+
+func awake(body string, knows ...string) api.Notice {
+	return api.Notice{Kind: api.NoticePower, Title: "awake", Body: body, Path: "/devbox", Tag: "power", Knows: knows}
+}
+
+// A sleep or a wake goes to every device but the one it is about and those that show the page of
+// devbox, takes the place of the one before, and is given up after an hour.
+func TestSleepAndWakeReachTheOtherDevices(t *testing.T) {
+	w := start(t)
+	b := w.browser(mac)
+	passkey := b.arrive("KEY")
+	b.takes(onMac)
+	p := w.browser(ios)
+	p.use(passkey)
+	p.takes(onPhone)
+	eventually(t, "the news of the sign-in", func() bool { return len(w.services.Got(onMac)) == 1 })
+	onlyPhone := func(what string, n api.Notice) {
+		t.Helper()
+		phone, mac := len(w.services.Got(onPhone)), len(w.services.Got(onMac))
+		w.api.Notify(n)
+		eventually(t, what, func() bool { return len(w.services.Got(onPhone)) == phone+1 })
+		time.Sleep(20 * time.Millisecond)
+		if len(w.services.Got(onMac)) != mac {
+			t.Errorf("%s: the Mac got %v", what, w.services.Got(onMac)[mac:])
+		}
+	}
+	var macID string
+	if err := w.db.QueryRowContext(t.Context(), `SELECT id FROM devices WHERE kind <> 'phone'`).Scan(&macID); err != nil {
+		t.Fatal(err)
+	}
+	onlyPhone("a wake by the Mac", awake("by the Mac", macID))
+
+	// The page of devbox is open on the Mac: only the Mac is left out, and only with this kind.
+	line := b.live("")
+	line.next()
+	b.want(200, "PUT", "live/"+line.line, map[string]string{"look": "/devbox"})
+	onlyPhone("a sleep, with the page open on the Mac", going("idle"))
+	b.want(200, "PUT", "live/"+line.line, map[string]string{"look": "/"})
+	was := len(w.services.Got(onMac))
+	w.api.Notify(awake("by a schedule"))
+	eventually(t, "it, on both", func() bool { return len(w.services.Got(onMac)) == was+1 && len(w.services.Got(onPhone)) == 3 })
+
+	how := w.services.How(onPhone)
+	for _, h := range how {
+		if h != how[0] || !strings.HasPrefix(h, "3600 high ") {
+			t.Errorf("told the push service %q", how)
+		}
+	}
+
+	// The push service stumbles over a sleep, and devbox is awake again before the next try: the
+	// sleep never takes the wake's place.
+	b.want(200, "DELETE", "push", nil)
+	w.services.Answer(503)
+	w.api.Notify(going("stale"))
+	w.api.Notify(awake("the last word"))
+	eventually(t, "the wake", func() bool { return slices.Contains(w.services.Got(onPhone), "awake | the last word | /devbox") })
+	time.Sleep(40 * time.Millisecond)
+	if got := w.services.Got(onPhone); !strings.HasPrefix(got[len(got)-1], "awake") {
+		t.Errorf("after the wake: %v", got)
+	}
+}
+
+func TestSleepAndWakeTogetherAndOff(t *testing.T) {
+	w := start(t)
+	// A server from before this kind has two fields, and the kind comes at once.
+	w.sql(`INSERT INTO settings (key, v) VALUES ('notify', '{"needs":"now","system":"off"}')`)
+	b := w.browser(ios)
+	b.arrive("KEY")
+	b.takes(onPhone)
+	got := func() []string { return w.services.Got(onPhone) }
+	had := b.want(200, "GET", "settings", nil)["notify"].(map[string]any)
+	if had["power"] != "now" || had["system"] != "off" || len(had) != 3 {
+		t.Fatalf("the settings of an older server: %v", had)
+	}
+	w.api.Notify(awake("at once"))
+	eventually(t, "it, at once", func() bool { return len(got()) == 1 })
+
+	had["power"] = "batched"
+	b.want(200, "PATCH", "settings", map[string]any{"notify": had})
+	w.api.Notify(awake("first"))
+	w.api.Notify(going("then"))
+	w.clock.Advance(31 * time.Minute)
+	eventually(t, "the last state", func() bool { return len(got()) == 2 })
+	if got()[1] != "asleep | then | /devbox" {
+		t.Errorf("together: %s", got()[1])
+	}
+	// One that was called off is as if it had not been.
+	w.api.Notify(awake("first"))
+	w.api.Notify(going("called off"))
+	w.api.Withdraw()
+	w.clock.Advance(31 * time.Minute)
+	eventually(t, "the state before", func() bool { return len(got()) == 3 })
+	if got()[2] != "awake | first | /devbox" {
+		t.Errorf("after one that was called off: %s", got()[2])
+	}
+
+	had["power"] = "off"
+	b.want(200, "PATCH", "settings", map[string]any{"notify": had})
+	w.api.Notify(awake("nothing"))
+	w.clock.Advance(31 * time.Minute)
+	time.Sleep(50 * time.Millisecond)
+	if len(got()) != 3 {
+		t.Errorf("while it is off: %v", got()[3:])
 	}
 }

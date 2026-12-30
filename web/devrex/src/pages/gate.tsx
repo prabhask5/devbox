@@ -186,7 +186,7 @@ function First({ later = false }: { later?: boolean }): JSX.Element {
     return (
       <Side done={done} clip="alert">
         <h2>Let it knock</h2>
-        <p>DevRex sends a notification when an agent needs you, and stays quiet otherwise.</p>
+        <p>DevRex sends a notification when an agent needs you, and when devbox sleeps or wakes.</p>
         <div class="pk">
           <button
             type="button"

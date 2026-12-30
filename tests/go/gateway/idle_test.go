@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
@@ -133,7 +134,7 @@ func TestAFailedStatefulStopFallsBackToACleanShutdown(t *testing.T) {
 		t.Errorf("health: %+v", health)
 	}
 	// The next wake is a cold boot: there is no saved state.
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	if wake := h.wakeDone(); wake.Kind != gateway.WakeCold {
 		t.Errorf("wake after a clean shutdown: %s", wake.Kind)
 	}

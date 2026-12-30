@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/go/repo"
@@ -65,7 +66,7 @@ func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 		t.Errorf("status asleep: %s", status.body)
 	}
 
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	h.wakeDone()
 	h.awake()
 	status = h.get(codeHost, "/__devbox/status")
@@ -111,7 +112,7 @@ func TestHealthAnswersHeadAsItAnswersGetWithoutABody(t *testing.T) {
 
 	// With a problem, the HEAD says so by its code, as the GET does.
 	h.incus.Fail(incusfake.FailStart, "Failed to start device")
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	eventually(t, "the failed wake", func() bool { return h.health().Status != gateway.HealthOK })
 	if get, head := h.get(codeHost, "/__devbox/health"), h.do(http.MethodHead, codeHost, "/__devbox/health", ""); get.code != 503 || head.code != 503 || head.body != "" {
 		t.Errorf("with a problem: GET %d, HEAD %d %q", get.code, head.code, head.body)
@@ -187,7 +188,7 @@ func TestHealthReportsEveryProblem(t *testing.T) {
 
 func TestStateSurvivesARestart(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	h.wakeDone()
 	<-h.gw.Sleep("before the restart", false)
 	before := h.status()

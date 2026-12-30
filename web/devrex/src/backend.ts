@@ -23,7 +23,8 @@ export type Act =
   | { do: "keep"; keeper: string }
   | { do: "sleep" }
   | { do: "wake" }
-  | { do: "stay" }
+  /** With `sleeps`, by the notification of the sleep that was announced for then. */
+  | { do: "stay"; sleeps?: number }
   | { do: "sign-in"; how: "passkey" | "passcode"; passcode?: string }
   /** The sign-in was shown to have worked, and the app may come. */
   | { do: "in" }
@@ -92,6 +93,8 @@ export interface TerminalSink {
 export interface Done {
   id?: string;
   url?: string;
+  /** A sleep was called off. */
+  kept?: boolean;
 }
 
 /** Why something could not be read or done. */

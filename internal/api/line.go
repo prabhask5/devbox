@@ -144,6 +144,19 @@ func (a *API) look(w http.ResponseWriter, r *http.Request, v *visitor) {
 	devapi.Write(w, http.StatusOK, struct{}{})
 }
 
+// showing are the devices that have path in front of somebody.
+func (a *API) showing(path string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var all []string
+	for _, line := range a.lines {
+		if line.look == path {
+			all = append(all, line.device)
+		}
+	}
+	return all
+}
+
 // shown says whether a page that shows path is in front of somebody. Home shows every question.
 func (a *API) shown(n Notice) bool {
 	a.mu.Lock()

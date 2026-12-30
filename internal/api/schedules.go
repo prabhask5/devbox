@@ -132,16 +132,37 @@ func wrongSchedule(s devapi.Schedule) string {
 // zone is the user's time zone: what a page says, or what the last page said.
 func (a *API) zone(ctx context.Context, name string) (string, *time.Location) {
 	if name == "" {
-		var quiet struct {
-			Zone string `json:"zone"`
-		}
-		_ = a.setting(ctx, "quiet", &quiet)
-		name = quiet.Zone
+		_ = a.setting(ctx, "zone", &name)
 	}
-	if where, err := time.LoadLocation(name); err == nil && name != "" && name != "Local" {
+	if where := zoneOf(name); where != nil {
 		return name, where
 	}
 	return "UTC", time.UTC
+}
+
+// zoneOf is the time zone of that name, or nil.
+func zoneOf(name string) *time.Location {
+	if name == "" || name == "Local" {
+		return nil
+	}
+	where, err := time.LoadLocation(name)
+	if err != nil {
+		return nil
+	}
+	return where
+}
+
+// Clock is a moment as the user's own clock has it, "22:41": in the zone of the last page, or the
+// server's own while none was open yet.
+func (a *API) Clock(at time.Time) string {
+	ctx, done := context.WithTimeout(context.Background(), 5*time.Second)
+	defer done()
+	var name string
+	_ = a.setting(ctx, "zone", &name)
+	if where := zoneOf(name); where != nil {
+		return at.In(where).Format("15:04")
+	}
+	return at.Local().Format("15:04")
 }
 
 // keepSchedule writes a new one or changes one.
@@ -293,7 +314,7 @@ func (a *API) start(ctx context.Context, s scheduled) {
 	case "asleep", "stopped":
 		if now.Sub(a.wokeFor[s.ID]) >= scheduleWakes {
 			a.wokeFor[s.ID] = now
-			a.o.Devbox.Wake("The schedule “" + s.Title + "”")
+			a.o.Devbox.Wake(By{Cause: "The schedule “" + s.Title + "”", Name: "the schedule “" + s.Title + "”"})
 		}
 		return
 	case "awake":

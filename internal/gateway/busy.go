@@ -315,6 +315,7 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 	g.decide(DecisionCalledOff, "sleep called off: "+why)
 	g.answerAsk("called-off", why)
 	g.phase, g.stopDone, g.sleeping = PhaseIdle, nil, nil
+	g.tellNothing()
 	g.transitions++
 	g.publishLocked()
 	close(done)

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
-import { DEV, devrex, link } from "./stack.ts";
+import type { Locator, Page } from "@playwright/test";
+import { DEV, devrex, link, set } from "./stack.ts";
 
 // The app against the real gateway and the real devrexd, with agents that do what they are told
 // (tests/fakes/model says how a message is a script). How it looks is the demo's to show.
@@ -23,12 +23,12 @@ async function keys(page: Page, code: string): Promise<void> {
   for (const digit of code) await pad.getByRole("button", { name: digit, exact: true }).click();
 }
 
-async function signedIn(page: Page, awake = true): Promise<void> {
+async function signedIn(page: Page, awake = true, warn?: string): Promise<void> {
   // How it opens is seen in the demo.
   await page.addInitScript(() => {
     sessionStorage.setItem("devrex-opened", "1");
   });
-  const value = await devrex(page.request, awake);
+  const value = await devrex(page.request, awake, warn);
   await page
     .context()
     .addCookies([
@@ -159,6 +159,33 @@ test("devbox is put to sleep and woken, and what was read last stays without it"
   expect(said).toEqual([]);
 });
 
+test("coming by the notification of a sleep keeps devbox awake, and nothing else that opens the page does", async ({
+  page,
+  request,
+}) => {
+  await signedIn(page, true, "30s");
+  await set(request, { idle: "31s" });
+  const announced = async (): Promise<number> => {
+    const { sleeps } = (await (await page.request.get(`${DEV}/api/v1/power`)).json()) as {
+      sleeps?: number;
+    };
+    return sleeps ?? 0;
+  };
+  await expect.poll(announced, { timeout: 20_000 }).toBeGreaterThan(0);
+  const sleeps = await announced();
+  const said = page.getByText("Awake for 5 more minutes");
+  await page.goto(`${DEV}/devbox`);
+  await expect(page.locator(".zwarn")).toBeVisible();
+  await page.goto(`${DEV}/devbox?sleeps=${String(sleeps - 60_000)}`);
+  await expect(page.locator(".zwarn")).toBeVisible();
+  await expect(said, "one of another sleep").toHaveCount(0);
+  expect(await announced()).toBe(sleeps);
+  await page.goto(`${DEV}/devbox?sleeps=${String(sleeps)}`);
+  await expect(said).toBeVisible();
+  await expect(page, "a reload is only a look").toHaveURL(`${DEV}/devbox`);
+  await expect(page.locator(".zwarn")).toHaveCount(0);
+});
+
 test("the app opens without a line, once it was open", async ({ page, context, browserName }) => {
   test.skip(browserName !== "chromium", "Playwright's WebKit takes no line away from a worker");
   await signedIn(page);
@@ -243,7 +270,7 @@ test("a closed session says what is lost, is found in History, and goes on from 
   await signedIn(page);
   await page.goto(DEV);
   await start(page, "write notes.md quokka\nsay It is written");
-  await expect(page.getByText("It is written", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: /^It is written$/ })).toBeVisible();
   await page.getByRole("button", { name: "Session details" }).click();
   await page
     .getByRole("button", { name: /^Close/ })
@@ -259,7 +286,7 @@ test("a closed session says what is lost, is found in History, and goes on from 
   await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
   await page.getByPlaceholder("Search prompts and transcripts").fill("");
   await page.getByRole("button", { name: "Resume" }).first().click();
-  await expect(page.getByText("It is written", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: /^It is written$/ })).toBeVisible();
   expect(said).toEqual([]);
 });
 
@@ -393,15 +420,13 @@ test("a setting that is changed on one device is on the other at once", async ({
   const other = await context.newPage();
   await other.goto(`${DEV}/settings/notifications`);
   await page.goto(`${DEV}/settings/notifications`);
-  const quietHours = (p: Page): ReturnType<Page["getByRole"]> =>
-    p.getByRole("switch", { name: "Quiet hours" });
-  await expect(quietHours(other)).toBeVisible();
-  const was = (await quietHours(other).getAttribute("aria-checked")) ?? "";
-  await quietHours(page).click();
-  await expect(quietHours(other)).toHaveAttribute(
-    "aria-checked",
-    was === "true" ? "false" : "true",
-  );
+  const system = (p: Page, how: string): Locator =>
+    p.locator(".srow", { hasText: "usage limits" }).getByRole("button", { name: how });
+  await expect(system(other, "At once")).toHaveAttribute("aria-pressed", "true");
+  await system(page, "Batched").click();
+  await expect(system(other, "Batched")).toHaveAttribute("aria-pressed", "true");
+  await system(page, "At once").click();
+  await expect(system(other, "At once")).toHaveAttribute("aria-pressed", "true");
 });
 
 test("an address that leads nowhere says so, and to where there is something", async ({ page }) => {

@@ -35,6 +35,7 @@ import (
 const (
 	NoticeNeeds  = "needs"  // an agent asks, finished or stopped
 	NoticeSystem = "system" // devbox itself
+	NoticePower  = "power"  // devbox goes to sleep, or was woken
 )
 
 // Notice is one notification.
@@ -44,13 +45,18 @@ type Notice struct {
 	Body  string `json:"body"`
 	Path  string `json:"path"` // what a tap opens
 	Tag   string `json:"tag"`  // a later one with the same takes its place
-	knows string // the device it is about, whose user need not be told
+	// Knows are the devices it is about, whose user need not be told. No device is sent them.
+	Knows []string `json:"knows,omitempty"`
+	// Later is what is sent in its place once it waited for others of its kind: what was about to
+	// happen has happened by then.
+	Later *Notice `json:"later,omitempty"`
 }
 
 const (
 	noticeEvery = 30 * time.Minute // for the kinds that are sent together
 	pushTries   = 3
 	pushLasts   = 12 * time.Hour // how long a push service keeps it for a device that is off
+	powerLasts  = time.Hour      // and one about a sleep or a wake, which is worth nothing once it is old
 )
 
 // pushServices are where a browser's address may be: the gateway calls no other.
@@ -257,7 +263,9 @@ func (a *API) Notify(n Notice) {
 		a.log.Warn("a notification without a title or a text was not sent", "path", n.Path)
 		return
 	}
-	if a.shown(n) {
+	if n.Kind == NoticePower {
+		a.powerSaid.Add(1) // what is still on its way is older than this one
+	} else if a.shown(n) {
 		return
 	}
 	var kinds map[string]string
@@ -268,37 +276,44 @@ func (a *API) Notify(n Notice) {
 	if how == "off" {
 		return
 	}
-	if how == "batched" || n.Kind != NoticeNeeds && a.quiet(ctx) {
+	if how == "batched" {
 		data, _ := json.Marshal(n)
 		if _, err := a.db.ExecContext(ctx, `INSERT INTO notices (at, kind, body) VALUES (?, ?, ?)`, a.now().UnixMilli(), n.Kind, string(data)); err != nil {
 			a.log.Warn("a notification was not kept for later", "error", err)
 		}
 		return
 	}
-	a.pushes.Go(func() { a.push(n) })
+	a.send(n)
 }
 
-// quiet says whether it is in the user's quiet hours now.
-func (a *API) quiet(ctx context.Context) bool {
-	var q struct {
-		On   bool   `json:"on"`
-		From string `json:"from"`
-		To   string `json:"to"`
-		Zone string `json:"zone"`
+// Withdraw takes back what waits to be sent about a sleep that was called off.
+func (a *API) Withdraw() {
+	ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
+	defer done()
+	a.powerSaid.Add(1)
+	if _, err := a.db.ExecContext(ctx, `DELETE FROM notices WHERE kind = ? AND json_extract(body, '$.later') IS NOT NULL`, NoticePower); err != nil {
+		a.log.Warn("a notification that waited was not taken back", "error", err)
 	}
-	if a.setting(ctx, "quiet", &q) != nil || !q.On || q.From == q.To {
-		return false
-	}
-	_, where := a.zone(ctx, q.Zone)
-	now := a.now().In(where).Format("15:04")
-	if q.From < q.To {
-		return now >= q.From && now < q.To
-	}
-	return now >= q.From || now < q.To
 }
 
-// flush sends what waited: a kind that comes together every 30 minutes, and after the quiet hours
-// one summary of each.
+// send sends n in the background. Those about sleep and wake go one after another, and one that
+// is not the last word any more is given up: a sleep that is tried once more after a push
+// service stumbled would otherwise take the place of the wake after it.
+func (a *API) send(n Notice) {
+	if n.Kind != NoticePower {
+		a.pushes.Go(func() { a.push(n, func() bool { return true }) })
+		return
+	}
+	is := a.powerSaid.Load()
+	a.pushes.Go(func() {
+		a.powerSends.Lock()
+		defer a.powerSends.Unlock()
+		a.push(n, func() bool { return a.powerSaid.Load() == is })
+	})
+}
+
+// flush sends what waited: a kind that comes together every 30 minutes, and what waited for
+// another reason (its kind comes at once by now) with the next look.
 func (a *API) flush(ctx context.Context) {
 	rows, err := a.db.QueryContext(ctx, `SELECT at, kind, body FROM notices ORDER BY at`)
 	if err != nil {
@@ -322,24 +337,30 @@ func (a *API) flush(ctx context.Context) {
 	if rows.Err() != nil || len(all) == 0 {
 		return
 	}
-	quiet := a.quiet(ctx)
 	var kinds map[string]string
 	_ = a.setting(ctx, "notify", &kinds)
 	for kind, list := range all {
-		if quiet && kind != NoticeNeeds || kinds[kind] == "batched" && a.now().UnixMilli()-first[kind] < noticeEvery.Milliseconds() {
+		if kinds[kind] == "batched" && a.now().UnixMilli()-first[kind] < noticeEvery.Milliseconds() {
 			continue
 		}
 		if _, err := a.db.ExecContext(ctx, `DELETE FROM notices WHERE kind = ?`, kind); err != nil {
 			a.log.Warn("the notifications that waited were not cleared", "error", err)
 			continue
 		}
-		n := summary(kind, list)
-		a.pushes.Go(func() { a.push(n) })
+		a.send(summary(kind, list))
 	}
 }
 
-// summary is one notification for several. The last word on each thing counts.
+// summary is one notification for several. The last word on each thing counts, and devbox is one
+// thing: asleep or awake.
 func summary(kind string, list []Notice) Notice {
+	if kind == NoticePower {
+		n := list[len(list)-1]
+		if n.Later != nil {
+			return *n.Later
+		}
+		return n
+	}
 	last := map[string]int{}
 	for i, n := range list {
 		last[n.Tag+"\x00"+n.Path] = i
@@ -365,11 +386,11 @@ func summary(kind string, list []Notice) Notice {
 	return Notice{Kind: kind, Title: fmt.Sprintf("%d %s", len(kept), what), Body: strings.Join(lines, "\n"), Path: path, Tag: "summary-" + kind}
 }
 
-// push sends a notification to every device that takes them.
-func (a *API) push(n Notice) {
+// push sends a notification to every device that takes them, while it counts.
+func (a *API) push(n Notice, counts func() bool) {
 	ctx, done := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer done()
-	rows, err := a.db.QueryContext(ctx, `SELECT id, push FROM devices WHERE push <> '' AND id <> ?`, n.knows)
+	rows, err := a.db.QueryContext(ctx, `SELECT id, push FROM devices WHERE push <> ''`)
 	if err != nil {
 		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
 		return
@@ -378,11 +399,17 @@ func (a *API) push(n Notice) {
 		id string
 		s  subscription
 	}
+	knows := n.Knows
+	if n.Kind == NoticePower {
+		// Who looks at the page of devbox sees it there; the others are told all the same.
+		knows = append(slices.Clone(knows), a.showing("/devbox")...)
+	}
+	n.Knows, n.Later = nil, nil
 	var all []to
 	for rows.Next() {
 		var t to
 		var data string
-		if rows.Scan(&t.id, &data) == nil && json.Unmarshal([]byte(data), &t.s) == nil {
+		if rows.Scan(&t.id, &data) == nil && !slices.Contains(knows, t.id) && json.Unmarshal([]byte(data), &t.s) == nil {
 			all = append(all, t)
 		}
 	}
@@ -391,8 +418,11 @@ func (a *API) push(n Notice) {
 		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
 	}
 	for _, t := range all {
-		err := a.deliver(ctx, t.s, n)
+		err := a.deliver(ctx, t.s, n, counts)
 		switch {
+		case errors.Is(err, errOver):
+			a.log.Info("a notification was not sent: something newer is", "title", n.Title)
+			return
 		case errors.Is(err, errPushGone):
 			// Its user turned notifications off, or removed the app.
 			_, _ = a.db.ExecContext(ctx, `UPDATE devices SET push = '' WHERE id = ?`, t.id)
@@ -406,9 +436,12 @@ func (a *API) push(n Notice) {
 	}
 }
 
-var errPushGone = errors.New("the address is gone")
+var (
+	errPushGone = errors.New("the address is gone")
+	errOver     = errors.New("it is not the last word any more")
+)
 
-func (a *API) deliver(ctx context.Context, s subscription, n Notice) error {
+func (a *API) deliver(ctx context.Context, s subscription, n Notice, counts func() bool) error {
 	text, err := json.Marshal(n)
 	if err != nil {
 		return err
@@ -426,6 +459,9 @@ func (a *API) deliver(ctx context.Context, s subscription, n Notice) error {
 			case <-time.After(time.Duration(try) * a.o.Timings.Push):
 			}
 		}
+		if !counts() {
+			return errOver
+		}
 		body, err := s.seal(text)
 		if err != nil {
 			return err
@@ -441,8 +477,17 @@ func (a *API) deliver(ctx context.Context, s subscription, n Notice) error {
 		req.Header.Set("Authorization", proof)
 		req.Header.Set("Content-Encoding", "aes128gcm")
 		req.Header.Set("Content-Type", "application/octet-stream")
-		req.Header.Set("TTL", fmt.Sprint(int(pushLasts.Seconds())))
-		req.Header.Set("Urgency", map[bool]string{true: "high", false: "normal"}[n.Kind == NoticeNeeds])
+		// A sleep is told a minute before: a phone that waits for a good moment would hear of it
+		// too late to stop it.
+		lasts, urgency := pushLasts, "high"
+		switch n.Kind {
+		case NoticePower:
+			lasts = powerLasts
+		case NoticeSystem:
+			urgency = "normal"
+		}
+		req.Header.Set("TTL", fmt.Sprint(int(lasts.Seconds())))
+		req.Header.Set("Urgency", urgency)
 		if n.Tag != "" {
 			sum := sha256.Sum256([]byte(n.Tag))
 			req.Header.Set("Topic", base64.RawURLEncoding.EncodeToString(sum[:18]))

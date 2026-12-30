@@ -7,6 +7,7 @@ import { plays } from "../opening.ts";
 import type { PowerNote } from "../types.ts";
 import { keepAsApp, newVersion } from "../ui/notices.ts";
 import { unsay } from "../ui/slip.tsx";
+import { clock } from "../text.ts";
 import { notes, plan } from "./artifacts.ts";
 import { CHANGES, NONE } from "./chats.ts";
 import { find, having, its } from "./hand.ts";
@@ -289,7 +290,7 @@ export const journeys = (): Journey[] => {
             w.put(asking());
           }),
         },
-        { says: "Answered where it stands.", do: tap("On") },
+        { says: "Answered where it stands.", do: tap("At once") },
         {
           part: "In its own words",
           says: "Another needs more than a button. Reply opens its session.",
@@ -1274,6 +1275,27 @@ export const journeys = (): Journey[] => {
           ],
         },
         {
+          says: "Your phone is told too. Tap that, and it stays awake.",
+          do: [
+            { wait: 1200 },
+            does((w) => {
+              const sleeps = now() + 60_000;
+              const { power } = w.store.state;
+              w.set({ power: { ...power, sleeps } });
+              w.rings({
+                title: "devbox is going to sleep",
+                body: `Idle for 5 minutes. It sleeps at ${clock(sleeps)}. Tap to keep it awake.`,
+                path: `/devbox?sleeps=${String(sleeps)}`,
+              });
+            }),
+            { wait: 3000 },
+            does(() => {
+              document.querySelector<HTMLElement>(".rings")?.click();
+            }),
+            { wait: 1600 },
+          ],
+        },
+        {
           part: "To sleep",
           says: "Or you put it to sleep yourself.",
           do: [{ wait: 600 }, go("/devbox"), { wait: 500 }, tap("Put to sleep")],
@@ -1345,6 +1367,23 @@ export const journeys = (): Journey[] => {
           until: (w) => w.store.state.power.state === "awake",
         },
         { says: "Every repository is current, and all is where it was.", do: { wait: 2400 } },
+        {
+          says: "When something else wakes it, a notification says what.",
+          do: [
+            does((w) => {
+              w.rings({
+                title: "devbox is awake",
+                body: "Woken by the schedule “Morning check” in 9 s.",
+                path: "/devbox",
+              });
+            }),
+            { wait: 3200 },
+            does((w) => {
+              w.rings(undefined);
+            }),
+            { wait: 400 },
+          ],
+        },
         {
           part: "Limits",
           says: "An agent's plan has a limit: it says when it goes on.",
@@ -1501,15 +1540,21 @@ export const journeys = (): Journey[] => {
         },
         {
           part: "Notifications",
-          says: "What rings, how soon, and not at night.",
+          says: "What rings, and how soon: an agent, a sleep, devbox itself.",
           do: [
             row("Notifications"),
             { wait: 500 },
             ...(narrow
-              ? [{ choose: "System", to: "Batched" }]
-              : [tap(its(".srow", "System", "Batched"))]),
-            { wait: 600 },
-            tap("Quiet hours"),
+              ? [
+                  { choose: "System", to: "Batched" },
+                  { wait: 900 },
+                  { choose: "Sleep and wake", to: "Off" },
+                ]
+              : [
+                  tap(its(".srow", "System", "Batched")),
+                  { wait: 900 },
+                  tap(its(".srow", "Sleep and wake", "Off")),
+                ]),
           ],
         },
         {
@@ -1716,12 +1761,12 @@ export const journeys = (): Journey[] => {
               w.refuse = "";
             }),
             { wait: 400 },
-            tap("Quiet hours"),
+            narrow ? { choose: "System", to: "Batched" } : tap(its(".srow", "System", "Batched")),
             { wait: 1700 },
             does((w) => {
               w.refuse = "The server's disk is full.";
             }),
-            tap("Quiet hours"),
+            narrow ? { choose: "System", to: "Off" } : tap(its(".srow", "System", "Off")),
             { wait: 1700 },
             does((w) => {
               w.refuse = undefined;
@@ -1746,7 +1791,7 @@ export const journeys = (): Journey[] => {
             does((w) => {
               w.rings({
                 title: "Notification settings page",
-                body: "Should quiet hours be on by default?",
+                body: "Should every kind of notification ring at once?",
                 path: "/sessions/notify",
               });
               w.put(asking());

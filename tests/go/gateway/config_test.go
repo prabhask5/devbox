@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
@@ -23,7 +24,7 @@ func TestUnconfiguredModeThenSetup(t *testing.T) {
 		t.Errorf("request: HTTP %d %+v", resp.code, status)
 	}
 	matchesContract[gateway.Status](t, resp.body)
-	<-h.gw.RequestWake("test", "a test")
+	<-h.gw.RequestWake("test", api.By{Cause: "a test", Name: "a test"})
 	if status := h.status(); status.Wake != nil || status.Phase != gateway.PhaseIdle {
 		t.Errorf("a wake request without a config did something: %+v", status)
 	}
