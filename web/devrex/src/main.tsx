@@ -1,5 +1,6 @@
 import { render } from "preact";
 import { enterDemo, demoOn, isDemo, twin } from "./demo/on.ts";
+import { pressedOnce } from "./once.ts";
 import { opens } from "./opening.ts";
 import "./styles/fonts.css";
 import "./styles/app.css";
@@ -11,6 +12,7 @@ const root = document.getElementById("app");
 paintFirst();
 roomForKeyboard();
 wholeScreen();
+pressedOnce();
 // At the editor's address this page stands in for the editor, and there is no demo.
 const api = document.querySelector<HTMLMetaElement>('meta[name="devrex-api"]')?.content ?? "";
 const to = api === "" ? twin(location.pathname, demoOn()) : undefined;

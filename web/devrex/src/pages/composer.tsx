@@ -401,11 +401,11 @@ export function Composer({
           {ICON.plan}Plan
         </button>
         {waits ? (
-          <button type="submit" class="ib p" aria-label="Send" disabled={dead}>
+          <button key="send" type="submit" class="ib p" aria-label="Send" disabled={dead}>
             {ICON.up}
           </button>
         ) : (
-          <button type="button" class="ib" aria-label="Stop" onClick={stop}>
+          <button key="stop" type="button" class="ib" aria-label="Stop" onClick={stop}>
             {ICON.stop}
           </button>
         )}

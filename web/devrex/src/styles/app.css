@@ -3361,10 +3361,12 @@ ins .w {
 }
 .ph .actl {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .ph .actl .fl {
   justify-self: start;
+  max-width: 100%;
 }
 .av.dd {
   background: var(--c2);
