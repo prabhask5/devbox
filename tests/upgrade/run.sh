@@ -17,7 +17,8 @@ fail() { printf '✗ %s\n' "$*"; sudo journalctl -u devbox-gateway -n 60 --no-pa
 is() { [ "$2" = "$3" ] || fail "$1: '$2', want '$3'"; echo "✓ $1"; }
 has() { case $2 in *"$3"*) echo "✓ $1" ;; *) fail "$1: '$2' does not say '$3'" ;; esac; }
 
-[ -n "$from" ] || from=$(gh release list -R prabhask5/devbox --exclude-pre-releases -L 30 --json tagName -q '[.[].tagName|select(startswith("v"))][0]')
+# The page of the latest release leads to its tag, and asks for no token.
+[ -n "$from" ] || { from=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$releases/latest"); from=${from##*/}; }
 
 say "a server: Incus, and Traefik on its network"
 wait="-o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=20 -o Acquire::Retries=5"
