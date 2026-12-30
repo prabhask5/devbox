@@ -16,12 +16,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/prabhask5/devbox/internal/devapi"
+	"github.com/prabhask5/devbox/internal/devrexd"
 )
 
 // line is a page's own connection to a terminal.
@@ -235,6 +237,67 @@ func TestWhatASessionChangedAndLoses(t *testing.T) {
 	h.until("the answer", 20e9, func() bool { return said(h.chat(id), "say", "Back again") })
 	if c := h.chat(id); !said(c, "say", "done") {
 		t.Errorf("it forgot what came before:\n%s", c)
+	}
+}
+
+// networks notes who gets which network, and takes one away only when it is told to.
+type networks struct {
+	devrexd.Shared
+	mu   sync.Mutex
+	made []int
+	drop chan struct{}
+}
+
+func (w *networks) Make(_ context.Context, n int) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.made = append(w.made, n)
+	return nil
+}
+
+func (w *networks) Drop(ctx context.Context, _ int) error {
+	select {
+	case <-w.drop:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// What a closed session made goes a while after it. One begun meanwhile gets nothing of it, and the
+// closed one goes on only when nothing is taken from under it any more.
+func TestASessionBeginsWhileAnotherIsTakenAway(t *testing.T) {
+	h := start(t)
+	h.close()
+	w := &networks{drop: make(chan struct{})}
+	h.o.World = w
+	h.open()
+	first := h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "say One"})
+	h.stands(first, devapi.Idle)
+	h.must(http.MethodDelete, "sessions/"+first, nil, nil)
+	second := h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "say Two"})
+	h.stands(second, devapi.Idle)
+	w.mu.Lock()
+	made := slices.Clone(w.made)
+	w.mu.Unlock()
+	if !slices.Equal(made, []int{1, 2}) {
+		t.Errorf("the networks: %v", made)
+	}
+	h.must(http.MethodPost, "sessions/"+first+"/resume", nil, nil)
+	time.Sleep(time.Second)
+	if state := h.session(first).State; state != devapi.Working {
+		t.Errorf("it went on before all of it was gone: %s", state)
+	}
+	close(w.drop)
+	h.stands(first, devapi.Idle)
+	h.send(first, "m2", "write here.txt with yes\nsay Again")
+	h.until("the answer", 20e9, func() bool { return said(h.chat(first), "say", "Again") })
+	third := h.begin(devapi.Start{Agent: devapi.Claude, Text: "say Three"})
+	h.stands(third, devapi.Idle)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !slices.Equal(w.made, []int{1, 2, 1, 3}) {
+		t.Errorf("the networks: %v", w.made)
 	}
 }
 

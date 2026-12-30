@@ -685,6 +685,9 @@ func (d *Daemon) onBranch(ctx context.Context, repo, dir, branch string) error {
 func (s *session) world(ctx context.Context) error {
 	s.d.mu.Lock()
 	used := map[int]bool{}
+	for _, l := range s.d.leaving {
+		used[l.net] = true // it is removed in a moment, whoever would have it by then
+	}
 	for _, o := range s.d.sessions {
 		o.mu.Lock()
 		used[o.k.Net] = true
@@ -789,6 +792,8 @@ func (d *Daemon) close(ctx context.Context, s *session) {
 	d.mu.Lock()
 	delete(d.sessions, k.ID)
 	d.order = slices.DeleteFunc(d.order, func(id string) bool { return id == k.ID })
+	l := &leaving{id: k.ID, net: k.Net, gone: make(chan struct{})}
+	d.leaving = append(d.leaving, l)
 	d.mu.Unlock()
 	k.Ended = d.now()
 	d.card(ctx, s, k)
@@ -802,7 +807,37 @@ func (d *Daemon) close(ctx context.Context, s *session) {
 	}
 	d.say("session", map[string]any{"id": k.ID, "gone": true})
 	d.wrote()
-	d.wg.Go(func() { d.letGo(ctx, k); d.clear(ctx, k) })
+	d.wg.Go(func() {
+		d.letGo(ctx, k)
+		d.clear(ctx, k)
+		d.mu.Lock()
+		d.leaving = slices.DeleteFunc(d.leaving, func(o *leaving) bool { return o == l })
+		d.mu.Unlock()
+		close(l.gone)
+	})
+}
+
+// leaving is a closed session while what it made is taken away, which may take half a minute: its
+// network is nobody's until then, and it can't begin again in the middle of it.
+type leaving struct {
+	id   string
+	net  int
+	gone chan struct{}
+}
+
+// left waits until nothing is being taken away of the session any more.
+func (d *Daemon) left(ctx context.Context, id string) error {
+	d.mu.Lock()
+	its := slices.DeleteFunc(slices.Clone(d.leaving), func(l *leaving) bool { return l.id != id })
+	d.mu.Unlock()
+	for _, l := range its {
+		select {
+		case <-l.gone:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // clear removes what a session made.
@@ -937,6 +972,15 @@ func (d *Daemon) resume(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *session) again(ctx context.Context, branch string) error {
+	if err := s.d.left(ctx, s.k.ID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	over := s.closing
+	s.mu.Unlock()
+	if over {
+		return nil
+	}
 	if s.k.Repo != "" {
 		repo := filepath.Join(s.d.o.Code, s.k.Repo)
 		_, _ = s.d.git(ctx, repo, "fetch", "--quiet", "origin")

@@ -424,8 +424,8 @@ function Backup({ waiting }: { waiting: number }): JSX.Element | null {
     <div class="banner drop" role="status">
       {ICON.offline}
       <span>
-        GitHub isn't answering. {waiting} {plural(waiting, "change is", "changes are")} safe on
-        devbox and will back up by {waiting === 1 ? "itself" : "themselves"}.
+        {waiting} {plural(waiting, "change is", "changes are")} not on GitHub yet.{" "}
+        {waiting === 1 ? "It is" : "They are"} safe on devbox, and DevRex tries again every minute.
       </span>
     </div>
   );
