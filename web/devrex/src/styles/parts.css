@@ -966,6 +966,10 @@ html[data-keys] .ph .slips {
 .full .ask9 > p {
   max-width: 34ch;
 }
+/* The keys stay where they are from one question to the next, however long each is. */
+:is(.ask9, .pad9) > p:has(+ .keypad) {
+  min-height: 2lh;
+}
 .asks .dock {
   zoom: 0.62;
 }

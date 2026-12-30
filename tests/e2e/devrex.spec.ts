@@ -159,6 +159,24 @@ test("devbox is put to sleep and woken, and what was read last stays without it"
   expect(said).toEqual([]);
 });
 
+test("a phone that never saw devbox awake says that it sleeps, and shows all of it after Power up", async ({
+  page,
+}) => {
+  test.skip(!phone(page), "a computer has the sleeping devbox over the whole page");
+  const said = quiet(page);
+  await signedIn(page, false);
+  for (const at of ["/sessions", "/devbox", "/"]) {
+    await page.goto(DEV + at);
+    await expect(page.getByRole("heading", { name: "devbox is asleep" })).toBeVisible();
+    await expect(page.getByText("This did not arrive")).toHaveCount(0);
+  }
+  await page.locator(".pg").getByRole("button", { name: "Power up" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(said).toEqual([]);
+});
+
 test("coming by the notification of a sleep keeps devbox awake, and nothing else that opens the page does", async ({
   page,
   request,
@@ -233,8 +251,12 @@ test("the first passcode is chosen through the server's link, a passkey is offer
   await page.goto(at + there);
   await expect(page.getByRole("heading", { name: "Choose a passcode" })).toBeVisible();
   await page.getByRole("button", { name: "Longer" }).click();
+  const key = page.getByRole("button", { name: "5", exact: true });
+  const first = await key.boundingBox();
   await page.keyboard.type("4829150");
   await expect(page.getByRole("heading", { name: "Once more" })).toBeVisible();
+  // The keys do not move under the finger that goes on.
+  await expect.poll(async () => (await key.boundingBox())?.y).toBeCloseTo(first?.y ?? 0, 0);
   await page.keyboard.type("4829151");
   await expect(page.getByText("Those were two different ones.")).toBeVisible();
   await page.keyboard.type("4829150");
@@ -447,18 +469,22 @@ test("a phone's keyboard covers nothing that is pressed", async ({ page }) => {
     const seen = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
     Object.defineProperty(window, "visualViewport", { value: seen });
     Object.assign(window, {
-      keyboard: (height: number, offsetTop = 0) => {
+      keyboard: (height: number, offsetTop = 0, told = true) => {
         Object.assign(seen, { height, offsetTop });
-        seen.dispatchEvent(new Event("resize"));
+        if (told) seen.dispatchEvent(new Event("resize"));
       },
     });
   });
-  const seen = async (height: number, above = 0): Promise<void> => {
+  const seen = async (height: number, above = 0, told = true): Promise<void> => {
     await page.evaluate(
-      ([h, a]) => {
-        (window as unknown as { keyboard: (h?: number, a?: number) => void }).keyboard(h, a);
+      ([h, a, t]) => {
+        (window as unknown as { keyboard: (h: number, a: number, t: boolean) => void }).keyboard(
+          h,
+          a,
+          t,
+        );
       },
-      [height, above],
+      [height, above, told] as const,
     );
   };
   const inside = async (name: RegExp | string, height: number, above = 0): Promise<void> => {
@@ -477,7 +503,11 @@ test("a phone's keyboard covers nothing that is pressed", async ({ page }) => {
   await page.goto(`${DEV}/sessions`);
   await page.getByRole("button", { name: "New session" }).last().click();
   // Some browsers move the page up by a part as well.
-  await seen(384, 60);
+  await seen(434, 60);
+  await inside("Start", 434, 60);
+  // An iPhone lays its bar of arrows over what is left, later, and says nothing of it.
+  await page.waitForTimeout(1500);
+  await seen(384, 60, false);
   await inside("Start", 384, 60);
   await seen(size(page));
   await page.keyboard.press("Escape");

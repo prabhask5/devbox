@@ -41,27 +41,46 @@ export function roomForKeyboard(): void {
   const seen = window.visualViewport;
   if (seen === null) return;
   const root = document.documentElement;
+  let was = "";
   const fit = (): void => {
     // Zoomed in with two fingers it is smaller as well, and that is no keyboard.
     const up = seen.scale < 1.01 && root.clientHeight - seen.height > 120;
-    const had = root.dataset.keys !== undefined;
     if (!up) {
-      if (had) delete root.dataset.keys;
+      was = "";
+      if (root.dataset.keys !== undefined) delete root.dataset.keys;
       return;
     }
-    root.style.setProperty("--seen", `${String(Math.round(seen.height))}px`);
-    root.style.setProperty("--above", `${String(Math.max(0, Math.round(seen.offsetTop)))}px`);
+    const height = `${String(Math.round(seen.height))}px`;
+    const above = `${String(Math.max(0, Math.round(seen.offsetTop)))}px`;
+    if (was === height + above) return;
+    const less = was === "" || Number.parseInt(height) < Number.parseInt(was);
+    was = height + above;
+    root.style.setProperty("--seen", height);
+    root.style.setProperty("--above", above);
     root.dataset.keys = "";
     // The button that sends what is typed comes along.
     const at = document.activeElement;
-    if (!had) (at?.closest("form") ?? at)?.scrollIntoView({ block: "nearest" });
+    if (less) (at?.closest("form") ?? at)?.scrollIntoView({ block: "nearest" });
   };
-  seen.addEventListener("resize", fit);
-  seen.addEventListener("scroll", fit);
-  // Safari may say it before its keyboard is whole, and then no more.
-  addEventListener("focusin", () => {
-    for (const ms of [250, 600, 1200]) setTimeout(fit, ms);
-  });
+  // Safari may say it before its keyboard is whole, with the bar of arrows above it still to come,
+  // and then no more: as long as something is being typed into, it is looked at.
+  let looks: ReturnType<typeof setInterval> | undefined;
+  const typed = (): boolean =>
+    document.activeElement?.matches("input, textarea, [contenteditable]") === true;
+  const look = (): void => {
+    looks ??= setInterval(() => {
+      fit();
+      if (typed() || root.dataset.keys !== undefined) return;
+      clearInterval(looks);
+      looks = undefined;
+    }, 200);
+  };
+  for (const e of ["resize", "scroll"])
+    seen.addEventListener(e, () => {
+      fit();
+      look();
+    });
+  addEventListener("focusin", look);
 }
 
 /** Which look was chosen, for the first frame of the next start. The demo opens in the one the app

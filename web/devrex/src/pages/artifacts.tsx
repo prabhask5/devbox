@@ -8,7 +8,17 @@ import { ago, plural, when } from "../text.ts";
 import type { Artifact, ArtifactInfo, ArtifactList } from "../types.ts";
 import { Empty } from "../ui/empty.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
-import { Block, Choice, Head, Page, Section, ShapeCard, ShapeHead, ShapeRows } from "../ui/kit.tsx";
+import {
+  Block,
+  Choice,
+  Head,
+  Page,
+  Section,
+  ShapeCard,
+  ShapeHead,
+  ShapeRows,
+  Sleeping,
+} from "../ui/kit.tsx";
 import { Send, Shown, Turned, Versions, byline, useTools } from "./artifact.tsx";
 
 /** The plans and other artifacts of the agents and the user, kept on devbox. */
@@ -30,25 +40,12 @@ export function Artifacts(): JSX.Element {
   );
 }
 
-const Asleep = (): JSX.Element => {
-  const { backend } = useUi();
-  return (
-    <Page ready shape={null}>
-      <Head title="Artifacts" right={<AsleepPill short />} />
-      <Empty scene="moon" title="devbox is asleep" about="Your artifacts live on it.">
-        <button
-          type="button"
-          class="btn p"
-          onClick={() => {
-            void backend.act({ do: "wake" });
-          }}
-        >
-          {ICON.power}Power up
-        </button>
-      </Empty>
-    </Page>
-  );
-};
+const Asleep = (): JSX.Element => (
+  <Page ready shape={null}>
+    <Head title="Artifacts" right={<AsleepPill short />} />
+    <Sleeping about="Your artifacts live on it." />
+  </Page>
+);
 
 /** On the phone: that devbox sleeps, beside a page's title. */
 export function AsleepPill({ short = false }: { short?: boolean }): JSX.Element | null {

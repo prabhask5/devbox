@@ -20,8 +20,9 @@ has() { case $2 in *"$3"*) echo "✓ $1" ;; *) fail "$1: '$2' does not say '$3'"
 [ -n "$from" ] || from=$(gh release list -R prabhask5/devbox --exclude-pre-releases -L 30 --json tagName -q '[.[].tagName|select(startswith("v"))][0]')
 
 say "a server: Incus, and Traefik on its network"
-sudo apt-get update -qq
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq incus qemu-system btrfs-progs jq >/dev/null
+wait="-o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=20 -o Acquire::Retries=5"
+sudo apt-get $wait update -qq
+sudo DEBIAN_FRONTEND=noninteractive apt-get $wait install -y -qq incus qemu-system btrfs-progs jq >/dev/null
 sudo incus admin init --preseed <<'P'
 storage_pools: [{name: default, driver: btrfs, config: {size: 40GiB}}]
 networks: [{name: incusbr0, type: bridge, config: {ipv4.address: auto, ipv6.address: none}}]
