@@ -301,15 +301,28 @@ func (a *API) Withdraw() {
 // service stumbled would otherwise take the place of the wake after it.
 func (a *API) send(n Notice) {
 	if n.Kind != NoticePower {
-		a.pushes.Go(func() { a.push(n, func() bool { return true }) })
+		a.behind(func() { a.push(n, func() bool { return true }) })
 		return
 	}
 	is := a.powerSaid.Load()
-	a.pushes.Go(func() {
+	a.behind(func() {
 		a.powerSends.Lock()
 		defer a.powerSends.Unlock()
 		a.push(n, func() bool { return a.powerSaid.Load() == is })
 	})
+}
+
+// behind runs a push in the background. What is told while the server stops (a wake that ends then) is
+// sent before whoever tells it goes on: the gateway waits for those, and nobody for a new push.
+func (a *API) behind(push func()) {
+	a.pushing.Lock()
+	if a.ended {
+		a.pushing.Unlock()
+		push()
+		return
+	}
+	a.pushes.Go(push)
+	a.pushing.Unlock()
 }
 
 // flush sends what waited: a kind that comes together every 30 minutes, and what waited for

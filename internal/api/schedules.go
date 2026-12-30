@@ -285,17 +285,17 @@ func (a *API) due(ctx context.Context) {
 	for _, s := range list {
 		if s.Next != 0 && s.Next <= now.UnixMilli() {
 			_, where := a.zone(ctx, s.zone)
-			next := int64(0)
-			if s.Repeat == "once" {
-				s.On = false
-			} else if t := Next(s.Schedule, where, now); !t.IsZero() {
+			next, once := int64(0), s.Repeat == "once"
+			if t := Next(s.Schedule, where, now); !once && !t.IsZero() {
 				next = t.UnixMilli()
 			}
-			body := s.Schedule
-			body.Next, body.Last = 0, 0
-			data, _ := json.Marshal(body)
-			if _, err := a.db.ExecContext(ctx, `UPDATE schedules SET body = ?, next = ?, owed = 1 WHERE id = ?`, string(data), next, s.ID); err != nil {
+			// Only what is due by what is written now: it may have been changed or turned off since it was read.
+			res, err := a.db.ExecContext(ctx, `UPDATE schedules SET body = CASE WHEN ? THEN json_set(body, '$.on', json('false')) ELSE body END, next = ?, owed = 1 WHERE id = ? AND next = ?`, once, next, s.ID, s.Next)
+			if err != nil {
 				a.log.Warn("a schedule was not written", "error", err)
+				continue
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
 				continue
 			}
 			s.owed = true
