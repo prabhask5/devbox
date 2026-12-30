@@ -33,6 +33,7 @@ mod sync_dotfiles;
 mod sync_matrix;
 mod sync_output;
 mod sync_property;
+mod sync_slow;
 mod sync_system;
 mod talk;
 mod tools;

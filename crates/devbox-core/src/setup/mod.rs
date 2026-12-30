@@ -1171,6 +1171,13 @@ fn own(system: &dyn System, paths: &[PathBuf]) -> Result<(), SetupError> {
 /// Makes an ed25519 key pair with `ssh-keygen`, in a directory only its owner may enter.
 fn keygen(system: &dyn System, path: &Path, comment: &str) -> Result<(), SetupError> {
     if let Some(dir) = path.parent() {
+        // What it has to come through to them stays open, also where it is made just now: an embedder
+        // keeps nothing of its own there that would have made it before.
+        if let Some(above) = dir.parent().and_then(Path::parent) {
+            system
+                .create_dir_all(above, 0o755)
+                .map_err(|err| SetupError(format!("{}: {err}", above.display())))?;
+        }
         system
             .create_dir_all(dir, 0o700)
             .map_err(|err| SetupError(format!("{}: {err}", dir.display())))?;

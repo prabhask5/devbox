@@ -3,6 +3,8 @@
 // page behind it is made meanwhile and waits for nothing.
 
 const END = 2600;
+/** When it begins to be seen through. */
+const OPENS = 1880;
 const MINT = "#8fe8cf";
 const DARK = "#14182e";
 const HEAD = "#17a887";
@@ -140,7 +142,7 @@ function moment(x: CanvasRenderingContext2D, ms: number, W: number, H: number): 
     x.restore();
   }
   // Through one of them, line after line, the page.
-  const open = from(ms, 1880, END);
+  const open = from(ms, OPENS, END);
   const through = eyes.at(-1)?.[0];
   if (open > 0 && through !== undefined) {
     x.save();
@@ -224,6 +226,8 @@ export function plays(over: () => void = () => undefined): () => void {
       return;
     }
     draw();
+    // From here on something of the page is seen through it, and DevRex on it moves again (hidden()).
+    if (now >= OPENS) document.documentElement.dataset.opening = "through";
     id = requestAnimationFrame(next);
   };
   id = requestAnimationFrame(next);

@@ -4,6 +4,9 @@ import type { RefObject } from "preact";
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 export const reduced = (): boolean => still.matches;
 
+/** Whether the opening lies over all of the page: what moves goes on, and needn't be drawn. */
+export const hidden = (): boolean => document.documentElement.dataset.opening === "";
+
 type Frame = (ms: number) => void;
 const running = new Set<Frame>();
 let last = 0;

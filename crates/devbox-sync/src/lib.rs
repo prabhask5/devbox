@@ -6,8 +6,8 @@
 //! whole of it; what it does to the machine goes through a [`System`].
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::UNIX_EPOCH;
 
 use devbox_core::config;
@@ -25,7 +25,11 @@ pub use repo::GONE;
 mod text;
 
 /// Repositories fetched at the same time.
-const FETCHES: usize = 6;
+const FETCHES: usize = 8;
+
+/// Said of a repository that is too big to fetch whole.
+const OWN_ONLY: &str =
+    "; too big to fetch in a minute, so only the branches you have here are kept current";
 
 /// Where a sync works.
 #[derive(Clone, Debug)]
@@ -118,6 +122,15 @@ pub struct RepoResult {
     pub detail: String,
 }
 
+impl RepoResult {
+    /// How many commits came with it, which its line says ("pulled 3 commits").
+    #[must_use]
+    pub fn commits(&self) -> usize {
+        let count = |after: &str| after.split(' ').next().and_then(|n| n.parse().ok());
+        self.detail.split("pulled ").nth(1).and_then(count).unwrap_or(0)
+    }
+}
+
 /// A step of a sync, reported as it happens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -128,7 +141,7 @@ pub enum Event {
         /// Repositories that will be cloned.
         new: usize,
     },
-    /// Work on a repository begins; `fetching` while all of them are fetched.
+    /// Work on a repository begins. Several are under way at once.
     Begin(String),
     /// A repository is done.
     Repo(RepoResult),
@@ -144,7 +157,7 @@ pub struct Tally {
     pub done: usize,
     /// Repositories this sync works on, `~/dotfiles` included.
     pub total: usize,
-    current: Option<String>,
+    begun: Vec<String>,
 }
 
 impl Tally {
@@ -152,15 +165,15 @@ impl Tally {
     pub fn see(&mut self, event: &Event) -> bool {
         match event {
             Event::Start { local, new } => {
-                *self = Self { done: 0, total: local + new, current: None };
+                *self = Self { done: 0, total: local + new, begun: Vec::new() };
                 true
             }
             Event::Begin(name) => {
-                self.current = Some(name.clone());
+                self.begun.push(name.clone());
                 false
             }
-            Event::Repo(result) if self.current.as_ref() == Some(&result.name) => {
-                self.current = None;
+            Event::Repo(result) if self.begun.contains(&result.name) => {
+                self.begun.retain(|name| *name != result.name);
                 self.done += 1;
                 true
             }
@@ -273,13 +286,13 @@ pub fn pull_dotfiles(system: &dyn System, options: &Options) -> Option<RepoResul
     }
     let since = system.now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let now = i64::try_from(since).unwrap_or(0);
-    let fetch_error = repo::fetch(system, &dotfiles);
+    let fetched = repo::fetch(system, &dotfiles, now);
     let _lock = DotfilesLock::take(system, &options.state_dir);
     Some(mirror::dotfiles(
         system,
         &dotfiles,
         "~/dotfiles",
-        fetch_error.as_deref(),
+        fetched.error.as_deref(),
         (now, &options.state_dir),
     ))
 }
@@ -371,39 +384,20 @@ fn missing(system: &dyn System, options: &Options, have: &[String]) -> Missing {
     found
 }
 
-/// Fetches every repository of `targets` in parallel, and says, for each, why its fetch failed.
-/// A worktree shares its repository with the main checkout: the repository is fetched once, for
-/// both, since two fetches of one repository at the same time make one of them fail.
-fn fetch_all(system: &dyn System, targets: &[(String, PathBuf)]) -> Vec<Option<String>> {
-    let shared = repo::shared_repositories(system, targets);
-    let fetch_errors: Mutex<Vec<Option<String>>> = Mutex::new(vec![None; targets.len()]);
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..FETCHES.min(targets.len()) {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((_, dir)) = targets.get(index) else { break };
-                    if shared[index] != index {
-                        continue;
-                    }
-                    let error = repo::fetch(system, dir);
-                    if let Ok(mut errors) = fetch_errors.lock() {
-                        errors[index] = error;
-                    }
-                }
-            });
-        }
-    });
-    let mut fetch_errors =
-        fetch_errors.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for (index, first) in shared.iter().enumerate() {
-        if *first != index {
-            let error = fetch_errors[*first].clone();
-            fetch_errors[index] = error;
-        }
-    }
-    fetch_errors
+/// What a worker does by itself, one of several at once: what needs the network, and changes nothing the
+/// user works on.
+enum Work<'a> {
+    /// Clones the repository into its directory.
+    Clone(&'a github::Remote, PathBuf),
+    /// Fetches the repository of this target.
+    Fetch(usize),
+}
+
+/// What a worker says of a piece of work, which it names by its place.
+enum Word {
+    Begun(usize),
+    Cloned(usize, Result<(), String>),
+    Fetched(usize, repo::Fetched),
 }
 
 /// A repository whose fetch said "not found", when that is not to be believed: "Not found" is
@@ -437,11 +431,38 @@ fn doubted(found: &Missing, name: &str, fetch_error: Option<&str>) -> Option<Rep
 ///
 /// When the directories or the log cannot be used, or `only` names no repository. A repository
 /// that could not be synced is not an error: it is in the results.
-#[allow(clippy::too_many_lines)] // one sync, in the order it happens
 pub fn sync(
     system: &dyn System,
     options: &Options,
     report: &mut dyn FnMut(&Event),
+) -> Result<Vec<RepoResult>, Error> {
+    sync_steps(system, options, &mut |step| {
+        if let Step::Event(event) = step {
+            report(event);
+        }
+    })
+}
+
+/// What [`sync_steps`] tells of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Step {
+    /// The repositories of this sync, in their order; told once, before it starts.
+    Names(Vec<String>),
+    /// What [`sync`] reports.
+    Event(Event),
+}
+
+/// [`sync`], which also says beforehand which repositories it works on.
+///
+/// # Errors
+///
+/// As [`sync`].
+#[allow(clippy::too_many_lines)] // one sync, in the order it happens
+pub fn sync_steps(
+    system: &dyn System,
+    options: &Options,
+    say: &mut dyn FnMut(&Step),
 ) -> Result<Vec<RepoResult>, Error> {
     let io = |path: &PathBuf| {
         let path = path.clone();
@@ -495,6 +516,11 @@ pub fn sync(
         targets.push(("~/dotfiles".to_owned(), dotfiles.clone()));
     }
 
+    let names: Vec<String> = (found.remotes.iter().map(|remote| remote.name.clone()))
+        .chain(targets.iter().map(|(name, _)| name.clone()))
+        .collect();
+    say(&Step::Names(names.clone()));
+    let mut report = |event: &Event| say(&Step::Event(event.clone()));
     let mut results = Vec::new();
     report(&Event::Start { local: targets.len(), new: found.remotes.len() });
     log(&format!("--- sync start ({} local, {} new)", targets.len(), found.remotes.len()))?;
@@ -505,39 +531,92 @@ pub fn sync(
         logged
     };
     if let Some(problem) = found.problem.clone() {
-        finish(problem, report)?;
+        finish(problem, &mut report)?;
     }
 
-    // Fetching is the slow part and independent per repository, so it runs in parallel; the
-    // updates after it are local and quick, and run one by one.
-    report(&Event::Begin("fetching".to_owned()));
-    let fetch_errors = fetch_all(system, &targets);
-
-    for remote in &found.remotes {
-        report(&Event::Begin(remote.name.clone()));
-        let dir = options.code_dir.join(&remote.name);
-        let (status, detail) =
-            match github::clone(system, &options.home, remote, &found.token, &dir) {
-                Ok(()) => (SyncStatus::Cloned, "new on GitHub".to_owned()),
-                Err(why) => (SyncStatus::Error, format!("clone failed: {why}")),
-            };
-        finish(RepoResult { name: remote.name.clone(), status, detail }, report)?;
-    }
-    for ((name, dir), fetch_error) in targets.iter().zip(&fetch_errors) {
-        report(&Event::Begin(name.clone()));
-        if let Some(doubt) = doubted(&found, name, fetch_error.as_deref()) {
-            finish(doubt, report)?;
-            continue;
+    // Each repository goes its own way, so that none waits for a slow one: the network's part of
+    // several at once, and what changes a checkout here, one by one, as each is fetched. A worktree
+    // shares its repository with the main checkout: it is fetched once, for both, since two
+    // fetches of one repository at the same time make one of them fail.
+    let shared = repo::shared_repositories(system, &targets);
+    let missing_here = found.remotes.iter().map(|r| Work::Clone(r, options.code_dir.join(&r.name)));
+    let there = (0..targets.len()).filter(|i| shared[*i] == *i).map(Work::Fetch);
+    let work: Vec<Work> = missing_here.chain(there).collect();
+    let next = AtomicUsize::new(0);
+    let (tell, words) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..FETCHES.min(system.at_once()).min(work.len()) {
+            let (tell, work, next, targets, found) = (tell.clone(), &work, &next, &targets, &found);
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(one) = work.get(index) else { break };
+                    // Nobody hears any more: the sync was given up.
+                    if tell.send(Word::Begun(index)).is_err() {
+                        break;
+                    }
+                    let outcome = match one {
+                        Work::Clone(remote, dir) => Word::Cloned(
+                            index,
+                            github::clone(system, &options.home, remote, &found.token, dir),
+                        ),
+                        Work::Fetch(target) => {
+                            Word::Fetched(index, repo::fetch(system, &targets[*target].1, now()))
+                        }
+                    };
+                    if tell.send(outcome).is_err() {
+                        break;
+                    }
+                }
+            });
         }
-        let done = if *dir == dotfiles {
-            let at = (now(), options.state_dir.as_path());
-            let _lock = DotfilesLock::take(system, &options.state_dir);
-            mirror::dotfiles(system, dir, name, fetch_error.as_deref(), at)
-        } else {
-            repo::update(system, dir, name, fetch_error.as_deref(), now())
-        };
-        finish(done, report)?;
-    }
+        drop(tell);
+        for word in words {
+            match word {
+                Word::Begun(index) => match &work[index] {
+                    Work::Clone(remote, _) => report(&Event::Begin(remote.name.clone())),
+                    Work::Fetch(first) => {
+                        for at in (0..targets.len()).filter(|at| shared[*at] == *first) {
+                            report(&Event::Begin(targets[at].0.clone()));
+                        }
+                    }
+                },
+                Word::Cloned(index, cloned) => {
+                    let Work::Clone(remote, _) = &work[index] else { continue };
+                    let (status, detail) = match cloned {
+                        Ok(()) => (SyncStatus::Cloned, "new on GitHub".to_owned()),
+                        Err(why) => (SyncStatus::Error, format!("clone failed: {why}")),
+                    };
+                    let name = remote.name.clone();
+                    finish(RepoResult { name, status, detail }, &mut report)?;
+                }
+                Word::Fetched(index, fetched) => {
+                    let Work::Fetch(first) = &work[index] else { continue };
+                    for at in (0..targets.len()).filter(|at| shared[*at] == *first) {
+                        let (name, dir) = &targets[at];
+                        let error = fetched.error.as_deref();
+                        let mut done = if let Some(doubt) = doubted(&found, name, error) {
+                            doubt
+                        } else if *dir == dotfiles {
+                            let at = (now(), options.state_dir.as_path());
+                            let _lock = DotfilesLock::take(system, &options.state_dir);
+                            mirror::dotfiles(system, dir, name, error, at)
+                        } else {
+                            repo::update(system, dir, name, error, now())
+                        };
+                        if fetched.own {
+                            done.detail.push_str(OWN_ONLY);
+                        }
+                        finish(done, &mut report)?;
+                    }
+                }
+            }
+        }
+        Ok::<(), Error>(())
+    })?;
+    // They came as they were done; what is kept and returned has them in their order.
+    let place = |result: &RepoResult| names.iter().position(|name| *name == result.name);
+    results.sort_by_key(|result| place(result).map_or(0, |at| at + 1));
     // At every sync of everything, with a dotfiles checkout or without one: a VM without
     // one has devbox's own hooks put right too, wherever an entry is not as it is wanted.
     if options.only.is_none()

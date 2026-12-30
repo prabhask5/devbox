@@ -52,7 +52,6 @@ fn missing_repositories_are_cloned_and_existing_ones_synced() {
         events,
         [
             Event::Start { local: 1, new: 1 },
-            Event::Begin("fetching".to_owned()),
             Event::Begin("site".to_owned()),
             cloned("site", SyncStatus::Cloned, "new on GitHub"),
             Event::Begin("app".to_owned()),

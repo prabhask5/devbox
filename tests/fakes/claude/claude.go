@@ -29,6 +29,7 @@ type program struct {
 	n       int
 	keys    chan string
 	dir     string
+	before  bool     // a question is written down before it is answered
 	late    bool     // the transcript is behind what it says
 	lines   []byte   // what it is behind by
 	early   bool     // what it says is behind the transcript
@@ -318,6 +319,8 @@ func (p *program) turn(text string) {
 			p.assistant(map[string]any{"type": "tool_use", "id": id, "name": name, "input": input})
 		}
 		switch do {
+		case "before":
+			p.before = true
 		case "late":
 			p.late = true
 		case "early":
@@ -444,7 +447,15 @@ func (p *program) ask(id, with string, use func(string, map[string]any)) (map[st
 		}
 		input = append(input, map[string]any{"question": parts[0], "header": "Choice", "options": options, "multiSelect": many})
 	}
-	use("AskUserQuestion", map[string]any{"questions": input})
+	// Its hook says what it asks. It is written down only when it was answered, as the real one does
+	// (2.1.358), or at once, as those before it did.
+	asks := map[string]any{"questions": input}
+	p.hook("PreToolUse", map[string]any{"tool_name": "AskUserQuestion", "tool_use_id": id, "tool_input": asks})
+	if p.before {
+		use("AskUserQuestion", asks)
+	} else {
+		defer use("AskUserQuestion", asks)
+	}
 	answers := map[string]string{}
 	next := func() (string, bool) {
 		k, open := <-p.keys

@@ -647,6 +647,7 @@ struct State {
     dirs: BTreeSet<PathBuf>,
     /// Directories given to someone other than root.
     dir_owners: BTreeMap<PathBuf, (u32, u32)>,
+    dir_modes: BTreeMap<PathBuf, u32>,
     links: BTreeMap<PathBuf, PathBuf>,
     env: BTreeMap<String, String>,
     now: SystemTime,
@@ -704,6 +705,7 @@ impl FakeSystem {
                 files: BTreeMap::new(),
                 dirs: BTreeSet::new(),
                 dir_owners: BTreeMap::new(),
+                dir_modes: BTreeMap::new(),
                 links: BTreeMap::new(),
                 env: BTreeMap::new(),
                 now: SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000),
@@ -830,6 +832,10 @@ fn missing(what: &dyn std::fmt::Display) -> io::Error {
 }
 
 impl System for FakeSystem {
+    fn at_once(&self) -> usize {
+        1
+    }
+
     fn run(&self, command: &Command) -> io::Result<Output> {
         let mut state = self.state();
         state.ran.push(command.clone());
@@ -901,7 +907,8 @@ impl System for FakeSystem {
             || state.files.keys().chain(&state.dirs).any(|other| other.starts_with(path));
         if is_dir {
             let (uid, gid) = state.dir_owners.get(path).copied().unwrap_or((0, 0));
-            Ok(Metadata { kind: FileKind::Dir, size: 0, mode: 0o755, uid, gid, mtime: now })
+            let mode = state.dir_modes.get(path).copied().unwrap_or(0o755);
+            Ok(Metadata { kind: FileKind::Dir, size: 0, mode, uid, gid, mtime: now })
         } else {
             Err(missing(&path.display()))
         }
@@ -929,8 +936,18 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn create_dir_all(&self, path: &Path, _mode: u32) -> io::Result<()> {
-        self.state().dirs.insert(path.to_owned());
+    fn create_dir_all(&self, path: &Path, mode: u32) -> io::Result<()> {
+        let mut state = self.state();
+        // Every directory it has to make on the way gets the mode, as a real one does.
+        for dir in path.ancestors() {
+            let there = state.dirs.contains(dir)
+                || state.files.keys().chain(&state.dirs).any(|other| other.starts_with(dir));
+            if there {
+                break;
+            }
+            state.dir_modes.insert(dir.to_owned(), mode);
+        }
+        state.dirs.insert(path.to_owned());
         Ok(())
     }
 

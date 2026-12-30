@@ -93,6 +93,7 @@ func TestTheAppCanBeInstalled(t *testing.T) {
 		"/manifest.webmanifest":    "application/manifest+json",
 		"/tab-day.png":             "image/png",
 		"/tab-night.png":           "image/png",
+		"/favicon.ico":             "image/png",
 		"/apple-touch-icon.png":    "image/png",
 		"/icon-night-maskable.png": "image/png",
 		"/sw.js":                   "text/javascript",

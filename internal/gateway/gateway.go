@@ -36,6 +36,7 @@ type Timings struct {
 	SettleFor     time.Duration // a running VM has this long before unanswered services are a problem
 	OverIdleBy    time.Duration // staying awake this long past the idle limit is a problem
 	RexTimeout    time.Duration // for the Rex server in the VM to answer during a wake
+	SyncQuiet     time.Duration // without a repository done after which a wake takes the rest for slow
 	BusyPoll      time.Duration // between asking the VM whether it is busy, while it runs
 	NudgeWait     time.Duration // the longest `devbox nudge --wait` waits in the VM for a poke
 	BusyFailedFor time.Duration // a VM that has not said this long whether it is busy is a problem
@@ -65,6 +66,7 @@ func DefaultTimings() Timings {
 		SettleFor:       3 * time.Minute,
 		OverIdleBy:      10 * time.Minute,
 		RexTimeout:      60 * time.Second,
+		SyncQuiet:       6 * time.Second,
 		BusyPoll:        15 * time.Second,
 		NudgeWait:       5 * time.Minute,
 		BusyFailedFor:   15 * time.Minute,

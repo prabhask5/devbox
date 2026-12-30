@@ -246,6 +246,15 @@ fn the_real_host_runs_programs_with_input_environment_and_a_deadline() {
     let slow = host.run(&shell("exec sleep 30").timeout(Duration::from_millis(200))).unwrap();
     assert!(slow.timed_out && !slow.success());
     assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    // What it started goes with it: a `git` that is ended leaves no other `git` at work, which
+    // would hold its output open and be waited for.
+    let began = Instant::now();
+    let slow =
+        host.run(&shell("sleep 30 & echo $!; wait").timeout(Duration::from_millis(300))).unwrap();
+    assert!(slow.timed_out);
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    let left = host.run(&shell(&format!("ps -o stat= -p {} | grep -v Z", slow.text()))).unwrap();
+    assert!(!left.success(), "it still runs: {}", left.text());
     // One that finishes in time is not.
     let quick = host.run(&shell("echo done").timeout(Duration::from_secs(30))).unwrap();
     assert!(quick.success() && !quick.timed_out);

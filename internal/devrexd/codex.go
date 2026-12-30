@@ -35,6 +35,7 @@ type codex struct {
 	began  string                     // the last turn that had anything in it
 	asked  map[string]json.RawMessage // the server's own question for an ask, by the ask's id
 	fields map[string][]string        // the questions' ids of an ask
+	open   *devapi.Ask                // one it asked in a message: the next message answers it
 	diff   map[string]bool
 	subs   map[string]string // a subagent's thread, by what the chat calls it
 	models []devapi.Model
@@ -373,6 +374,7 @@ func (c *codex) whole(t codexThread) {
 			r.item(it, true)
 		}
 		if turn.Status == "interrupted" && len(turn.Items) > 0 {
+			r.closes()
 			quiet.chat.halt()
 			quiet.chat.put(devapi.Item{ID: "stop-" + turn.ID, K: "note", Icon: "stop", Text: "You stopped it"})
 		}
@@ -392,16 +394,22 @@ func (c *codex) whole(t codexThread) {
 		c.s.chat.meta(map[string]any{"model": c.modelName(t.Model)})
 	}
 	c.s.named(t.Thread.Name)
-	switch {
+	r.mu.Lock()
+	c.mu.Lock()
+	c.open = r.open
+	c.mu.Unlock()
+	r.mu.Unlock()
+	switch waits := c.waits(); {
 	case t.Thread.Status.Type == "active":
 		if len(t.Thread.Turns) > 0 {
 			c.mu.Lock()
 			c.turn = t.Thread.Turns[len(t.Thread.Turns)-1].ID
 			c.mu.Unlock()
 		}
-		if c.s.asked() == nil {
+		if !waits && c.s.asked() == nil {
 			c.s.works()
 		}
+	case waits:
 	case c.s.now().State == devapi.Working:
 		c.s.rests(c.s.d.ctx)
 	}
@@ -449,6 +457,12 @@ type codexItem struct {
 		Status  string `json:"status"`
 		Message string `json:"message"`
 	} `json:"agentsStates"`
+	// A message that asks: Codex goes on, or ends its turn, and takes the user's next message for the
+	// answer (request_user_input_async).
+	Questions []struct {
+		Title   string   `json:"title"`
+		Options []string `json:"options"`
+	} `json:"questions"`
 }
 
 var shellFront = regexp.MustCompile(`^(?:/usr)?(?:/bin/)?(?:ba|z)?sh -l?c (.*)$`)
@@ -479,9 +493,16 @@ func (c *codex) item(it codexItem, over bool) {
 		if text == "" && len(images) == 0 {
 			return
 		}
+		c.closes()
 		id := c.s.chat.took(text, it.ID)
 		c.s.chat.put(devapi.Item{ID: id, K: "you", Text: text, Images: c.s.shown(id, images)})
 	case "agentMessage":
+		if len(it.Questions) > 0 {
+			if over {
+				c.opens(it)
+			}
+			return
+		}
 		if it.Text == "" && over {
 			c.s.chat.drop(it.ID)
 			return
@@ -688,13 +709,15 @@ func (c *codex) said(ctx context.Context, method string, params json.RawMessage)
 		c.mu.Lock()
 		c.turn = p.Whole.ID
 		c.mu.Unlock()
-		c.s.stands(devapi.Working, "Thinking")
+		if !c.waits() {
+			c.s.stands(devapi.Working, "Thinking")
+		}
 	case "item/started", "item/completed":
 		c.mu.Lock()
 		c.began = p.Turn
 		c.mu.Unlock()
 		c.item(p.Item, method == "item/completed")
-		if p.Item.Type != "userMessage" {
+		if !c.waits() && p.Item.Type != "userMessage" {
 			c.s.works()
 		}
 		if method == "item/completed" {
@@ -754,6 +777,7 @@ func (c *codex) said(ctx context.Context, method string, params json.RawMessage)
 		}
 		switch p.Whole.Status {
 		case "interrupted":
+			c.closes()
 			c.s.stoppedAt("stop-" + p.Whole.ID)
 		case "failed":
 			text, kind := "It failed", ""
@@ -769,7 +793,9 @@ func (c *codex) said(ctx context.Context, method string, params json.RawMessage)
 			}
 			c.s.fails(ctx, kind, text)
 		default:
-			c.s.rests(ctx)
+			if !c.waits() {
+				c.s.rests(ctx)
+			}
 		}
 	}
 }
@@ -810,6 +836,46 @@ func (c *codex) child(method, thread string, it codexItem) {
 	case method == "item/completed" && it.Type == "agentMessage":
 		c.subIs(thread, "running", it.Text)
 	}
+}
+
+// opens is a question in a message.
+func (c *codex) opens(it codexItem) {
+	c.closes()
+	ask := &devapi.Ask{ID: it.ID, At: cmp.Or(it.Ended, c.s.d.now())}
+	for _, q := range it.Questions {
+		n := devapi.Question{Text: q.Title, Options: []devapi.Option{}}
+		for _, o := range q.Options {
+			n.Options = append(n.Options, devapi.Option{Label: o})
+		}
+		ask.Questions = append(ask.Questions, n)
+	}
+	c.mu.Lock()
+	c.open = ask
+	c.mu.Unlock()
+	c.s.chat.drop(it.ID)
+	c.s.chat.put(devapi.Item{ID: "ask-" + ask.ID, K: "ask", Ask: ask})
+}
+
+// closes puts such a question away: another message came, or a stop.
+func (c *codex) closes() {
+	c.mu.Lock()
+	ask := c.open
+	c.open = nil
+	c.mu.Unlock()
+	if ask != nil {
+		c.s.chat.drop("ask-" + ask.ID)
+	}
+}
+
+// waits says that its user is waited for, whatever it does meanwhile. False when nothing is asked.
+func (c *codex) waits() bool {
+	c.mu.Lock()
+	ask := c.open
+	c.mu.Unlock()
+	if ask != nil && c.s.asked() != ask {
+		c.s.asks(ask)
+	}
+	return ask != nil
 }
 
 // request is something the server wants of its user.
@@ -855,7 +921,11 @@ func (c *codex) answer(ctx context.Context, a devapi.Ask, answers [][]string) er
 	c.mu.Lock()
 	id, fields := c.asked[a.ID], c.fields[a.ID]
 	delete(c.asked, a.ID)
+	open := c.open != nil && c.open.ID == a.ID
 	c.mu.Unlock()
+	if open {
+		return c.replies(ctx, a, answers)
+	}
 	if id == nil {
 		return nil
 	}
@@ -873,6 +943,24 @@ func (c *codex) answer(ctx context.Context, a devapi.Ask, answers [][]string) er
 	c.s.chat.drop("ask-" + a.ID)
 	c.s.chat.put(devapi.Item{ID: "said-" + a.ID, K: "you", Text: strings.Join(own, "\n")})
 	return nil
+}
+
+// replies answers a question that was asked in a message, with a message.
+func (c *codex) replies(ctx context.Context, a devapi.Ask, answers [][]string) error {
+	var said []string
+	for i, q := range a.Questions {
+		if i < len(answers) && len(answers[i]) > 0 {
+			one := strings.Join(answers[i], ", ")
+			if len(a.Questions) > 1 {
+				one = q.Text + " " + one
+			}
+			said = append(said, one)
+		}
+	}
+	m := message{id: newID(), text: strings.Join(said, "\n")}
+	c.closes()
+	c.s.chat.sends(m.id, m.text)
+	return c.turnStart(ctx, m)
 }
 
 func (c *codex) turnStart(ctx context.Context, m message) error {

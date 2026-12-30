@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,6 +24,9 @@ func Codex(args []string) int {
 			return 1
 		}
 		return 0
+	}
+	if slices.Contains(args, "--listen") || slices.Contains(args, "--remote") {
+		return codexSession(args)
 	}
 	if len(args) != 1 || args[0] != "app-server" {
 		return 2

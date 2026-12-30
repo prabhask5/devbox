@@ -1,5 +1,7 @@
 import { AMBER, CORAL, MINT, clamp, noise } from "./clips.ts";
 import type { Effect, EyeShape, FullPose, Pose } from "./clips.ts";
+import { Glow, reach } from "./glow.ts";
+import type { Light } from "./glow.ts";
 
 type Point = [number, number];
 type Shape = Record<EyeShape, Point[]>;
@@ -103,6 +105,45 @@ const BACK_FINS = [
   [160, 62, -28, 1.12],
 ] as const;
 const GLOW = "#4cf2c8";
+/** One fin, as the drawing has it: 23 wide and 42 high. */
+const FIN = "M0 5 L-12 -7 L-8 -24 L1 -37 L10 -22 L11 -5 Z";
+/** What its two filters are: how far they blur, and how far beyond a shape they go. */
+const BLUR = { glow: [6, 0.8], soft: [5, 0.4] } as const;
+
+const light = (
+  shape: string,
+  [x, y, w, h]: [number, number, number, number],
+  [soft, more]: readonly [number, number],
+): Light => ({ shape, box: reach(x, y, w, h, more), soft });
+const finLight = (fill: string): Light =>
+  light(`<path d="${FIN}" fill="${fill}"/>`, [-12, -37, 23, 42], BLUR.glow);
+const LED = light(
+  `<circle cx="282" cy="106" r="5" fill="${GLOW}"/>`,
+  [277, 101, 10, 10],
+  BLUR.glow,
+);
+const SHADOW = light(
+  `<ellipse cx="180" cy="300" rx="110" ry="10" fill="#000"/>`,
+  [70, 290, 220, 20],
+  BLUR.soft,
+);
+/** The reactor's light is of any size: the picture of the nearest half, grown by what is missing. */
+const coreLight = (r: number, fill: string): Light =>
+  light(
+    `<circle cx="206" cy="238" r="${String(r)}" fill="${fill}"/>`,
+    [206 - r, 238 - r, 2 * r, 2 * r],
+    BLUR.glow,
+  );
+const eyeLight = (points: Point[], fill: string): Light => {
+  const x = points.map((p) => p[0]);
+  const y = points.map((p) => p[1]);
+  const [left, top] = [Math.min(...x), Math.min(...y)];
+  return light(
+    `<path d="M${path(points)}Z" fill="${fill}"/>`,
+    [left, top, Math.max(...x) - left, Math.max(...y) - top],
+    BLUR.glow,
+  );
+};
 
 const rad = (deg: number): number => (deg * Math.PI) / 180;
 const n1 = (n: number): string => n.toFixed(1);
@@ -116,12 +157,17 @@ const at = <T>(list: readonly T[], i: number): T => {
 /** One machine on the page: its parts, found once by their ids. */
 export class Rig {
   private readonly parts = new Map<string, SVGElement>();
+  private readonly glows = new Map<Element, Glow>();
+  private readonly has = new Map<Element, Map<string, string>>();
+  private readonly slats: SVGElement[];
   private colour = "";
 
   constructor(
     readonly svg: SVGSVGElement,
     private readonly key: string,
-  ) {}
+  ) {
+    this.slats = [...this.part("vent").querySelectorAll<SVGElement>(".sl")];
+  }
 
   private part(id: string): SVGElement {
     let e = this.parts.get(id);
@@ -135,7 +181,24 @@ export class Rig {
 
   private set(id: string, attributes: Record<string, string | number>): void {
     const e = this.part(id);
-    for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, String(v));
+    for (const [k, v] of Object.entries(attributes)) this.put(e, k, String(v));
+  }
+
+  /** Most of it stands still at any moment: what is as it was isn't touched, and isn't drawn again. */
+  private put(e: Element, name: string, value: string): void {
+    let had = this.has.get(e);
+    if (had === undefined) this.has.set(e, (had = new Map<string, string>()));
+    if (had.get(name) === value) return;
+    had.set(name, value);
+    e.setAttribute(name, value);
+  }
+
+  /** Whether the picture of a light stands for its blur. */
+  private glow(e: Element | null, of: Light, transform?: string): boolean {
+    if (!(e instanceof SVGElement)) return false;
+    let g = this.glows.get(e);
+    if (g === undefined) this.glows.set(e, (g = new Glow(e)));
+    return g.show(of, transform);
   }
 
   draw(pose: Pose, effects: Effect[], t: number): void {
@@ -212,15 +275,15 @@ export class Rig {
         transform: `translate(${n1(x)} ${n1(y)}) rotate(${n1(r)}) scale(${(s * (0.7 + 0.3 * out)).toFixed(3)} ${(s * out).toFixed(3)})`,
       });
       this.set(`finlit${id}`, { opacity: clamp(at(P.lit, i)).toFixed(2) });
+      const lit = this.part(`finlit${id}`);
+      this.glow(lit.querySelector(".fg"), finLight(P.col === MINT ? GLOW : P.col));
       if (this.colour !== P.col) {
-        this.part(`finlit${id}`)
-          .querySelectorAll(".fg,.fc")
-          .forEach((e, j) => {
-            e.setAttribute(
-              "fill",
-              P.col === MINT ? (j > 0 ? `url(#gFin_${this.key})` : GLOW) : P.col,
-            );
-          });
+        lit.querySelectorAll(".fg,.fc").forEach((e, j) => {
+          e.setAttribute(
+            "fill",
+            P.col === MINT ? (j > 0 ? `url(#gFin_${this.key})` : GLOW) : P.col,
+          );
+        });
       }
     }
   }
@@ -276,32 +339,47 @@ export class Rig {
   private eye(id: string, shape: Shape, P: FullPose, opacity: number): void {
     const d = `M${shape[P.eye].map((p) => `${n1(p[0] + P.ex)} ${String(p[1])}`).join(" L")}Z`;
     const e = this.part(id);
-    e.setAttribute("opacity", String(opacity));
-    for (const c of e.children) {
-      c.setAttribute("d", d);
-      c.setAttribute("fill", c.classList.contains("ec") ? P.col : P.col === MINT ? GLOW : P.col);
+    this.put(e, "opacity", String(opacity));
+    const shine = P.col === MINT ? GLOW : P.col;
+    const [blurred, eye] = [e.querySelector(".eg"), e.querySelector(".ec")];
+    if (eye !== null) {
+      this.put(eye, "d", d);
+      this.put(eye, "fill", P.col);
     }
+    if (blurred === null) return;
+    if (this.glow(blurred, eyeLight(shape[P.eye], shine), `translate(${n1(P.ex)} 0)`)) return;
+    this.put(blurred, "d", d);
+    this.put(blurred, "fill", shine);
   }
 
   private core(P: FullPose): void {
     this.set("core", { opacity: clamp(P.core).toFixed(2) });
-    const glow = this.part("core").firstElementChild;
-    glow?.setAttribute("r", n1(13 + P.core * 7));
-    glow?.setAttribute("opacity", "0.7");
-    glow?.setAttribute("fill", P.col === CORAL ? CORAL : GLOW);
+    const glow = this.part("core").querySelector("circle");
+    const r = Number(n1(13 + P.core * 7));
+    const fill = P.col === CORAL ? CORAL : GLOW;
+    if (glow !== null) {
+      this.put(glow, "opacity", "0.7");
+      const near = Math.round(r * 2) / 2;
+      const grown = `translate(206 238) scale(${(r / near).toFixed(4)}) translate(-206 -238)`;
+      if (!this.glow(glow, coreLight(near, fill), grown)) {
+        this.put(glow, "r", n1(r));
+        this.put(glow, "fill", fill);
+      }
+    }
     this.set("iris", { transform: `rotate(${n1(P.iris % 360)} 206 238)` });
     this.set("ventg", { opacity: (P.vent * 0.9).toFixed(2) });
-    this.part("vent")
-      .querySelectorAll(".sl")
-      .forEach((e, i) => {
-        const y = 234.5 + i * 8.5;
-        e.setAttribute(
-          "transform",
-          `translate(0 ${String(y)}) scale(1 ${(1 - P.vent * 0.68).toFixed(2)}) translate(0 ${String(-y)})`,
-        );
-      });
+    this.slats.forEach((e, i) => {
+      const y = 234.5 + i * 8.5;
+      this.put(
+        e,
+        "transform",
+        `translate(0 ${String(y)}) scale(1 ${(1 - P.vent * 0.68).toFixed(2)}) translate(0 ${String(-y)})`,
+      );
+    });
     this.set("led", { opacity: P.led });
+    this.glow(this.part("led").querySelector("circle"), LED);
     this.set("shadow", { opacity: 0.38 });
+    this.glow(this.part("shadow"), SHADOW);
   }
 
   private effects(P: FullPose, effects: Effect[], t: number): void {

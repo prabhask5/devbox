@@ -631,12 +631,16 @@ pub const EXIT_FAILED: u8 = 2;
 /// The version of the lines `devbox sync --json` prints.
 const SYNC_PROGRESS_VERSION: i64 = 1;
 
-/// One line of `devbox sync --json`: `start` carries `total`; `begin` carries `name`; `repo`
-/// carries `name`, `status` and `detail`; `done` ends the run. Keys in alphabetical order.
-fn progress(event: &Event) -> Value {
+/// One line of `devbox sync --json`: `start` carries `total` and the `names`; `begin` carries `name`; `repo`
+/// carries `name`, `status`, `detail` and, where some came, `commits`; `done` ends the run. Keys in alphabetical
+/// order.
+fn progress(event: &Event, names: &[String]) -> Value {
     let mut line = Map::new();
     let kind = match event {
         Event::Start { local, new } => {
+            if !names.is_empty() {
+                line.insert("names".to_owned(), Value::from(names));
+            }
             line.insert("total".to_owned(), Value::from(local + new));
             "start"
         }
@@ -645,6 +649,9 @@ fn progress(event: &Event) -> Value {
             "begin"
         }
         Event::Repo(result) => {
+            if result.commits() > 0 {
+                line.insert("commits".to_owned(), Value::from(result.commits()));
+            }
             line.insert("detail".to_owned(), Value::from(result.detail.as_str()));
             line.insert("name".to_owned(), Value::from(result.name.as_str()));
             line.insert("status".to_owned(), Value::from(result.status.as_str()));
@@ -658,10 +665,16 @@ fn progress(event: &Event) -> Value {
 }
 
 /// Prints one step of a sync: a JSON line, or a line for people.
-fn print_event(event: &Event, json: bool, code_dir: &str, stdout: &mut dyn Write) {
+fn print_event(
+    event: &Event,
+    names: &[String],
+    json: bool,
+    code_dir: &str,
+    stdout: &mut dyn Write,
+) {
     // Whoever reads the output may stop reading; the sync goes on and the log has it all.
     let _ = if json {
-        match serde_json::to_string(&progress(event)) {
+        match serde_json::to_string(&progress(event, names)) {
             Ok(line) => writeln!(stdout, "{line}"),
             Err(_) => Ok(()),
         }
@@ -743,10 +756,16 @@ fn as_u64(n: usize) -> u64 {
 fn locked_sync(
     system: &dyn System,
     options: &devbox_sync::Options,
-    report: &mut dyn FnMut(&Event),
+    report: &mut dyn FnMut(&Event, &[String]),
 ) -> Result<(Vec<devbox_sync::RepoResult>, Vec<String>), devbox_sync::Error> {
     let _lock = wake::SyncLock::take(system, &options.state_dir);
-    let results = match devbox_sync::sync(system, options, report) {
+    let mut repos = Vec::new();
+    let mut say = |step: &devbox_sync::Step| match step {
+        devbox_sync::Step::Names(names) => repos.clone_from(names),
+        devbox_sync::Step::Event(event) => report(event, &repos),
+        _ => {}
+    };
+    let results = match devbox_sync::sync_steps(system, options, &mut say) {
         Ok(results) => results,
         Err(error) => {
             if options.only.is_none() {
@@ -783,9 +802,9 @@ fn sync(
     options.only = repo;
     let code_dir = options.code_dir.display().to_string();
     let mut bar = SyncBar::new();
-    let mut report = |event: &Event| {
+    let mut report = |event: &Event, names: &[String]| {
         bar.see(event);
-        print_event(event, json, &code_dir, stdout);
+        print_event(event, names, json, &code_dir, stdout);
     };
     match locked_sync(system, &options, &mut report) {
         Ok((_, cleaned)) => {
@@ -1719,17 +1738,17 @@ fn wake(
         wake::SyncLock::wait(system, &options.state_dir);
         waiting.done(None);
         let results = wake::last_results(system, &options.state_dir);
-        print_event(&Event::Start { local: results.len(), new: 0 }, json, &code_dir, stdout);
+        print_event(&Event::Start { local: results.len(), new: 0 }, &[], json, &code_dir, stdout);
         for result in results {
-            print_event(&Event::Repo(result), json, &code_dir, stdout);
+            print_event(&Event::Repo(result), &[], json, &code_dir, stdout);
         }
-        print_event(&Event::Done, json, &code_dir, stdout);
+        print_event(&Event::Done, &[], json, &code_dir, stdout);
         Ok(())
     } else {
         let mut bar = SyncBar::new();
-        let mut report = |event: &Event| {
+        let mut report = |event: &Event, names: &[String]| {
             bar.see(event);
-            print_event(event, json, &code_dir, stdout);
+            print_event(event, names, json, &code_dir, stdout);
         };
         locked_sync(system, &options, &mut report).map(|(_, cleaned)| {
             if !json {

@@ -62,6 +62,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rest, ok := strings.CutPrefix(name, "demo"); ok && (rest == "" || rest[0] == '/') {
 		base, name = "/demo/", strings.TrimPrefix(rest, "/")
 	}
+	if name == "favicon.ico" {
+		name = "tab-day.png" // what a browser asks for by itself, on a page that names no icon
+	}
 	if size, ok := strings.CutPrefix(name, "launch/"); ok {
 		launch(w, size)
 		return
@@ -177,10 +180,11 @@ func (h *Handler) ServeAt(w http.ResponseWriter, api string) {
 	_, _ = w.Write(bytes.Replace(at("/", body), []byte(slot), []byte(slot[:len(slot)-1]+html.EscapeString(api)+`"`), 1))
 }
 
-// Has says whether a path is one of the app's built files, which have names of their own content.
+// Has says whether a path is a file the app's page needs where ServeAt puts it: one of the built
+// files, which have names of their own content, or an icon, which the browser asks for at that address.
 func (h *Handler) Has(name string) bool {
 	name = strings.TrimPrefix(name, "/")
-	if !strings.HasPrefix(name, "assets/") {
+	if !strings.HasPrefix(name, "assets/") && path.Ext(name) != ".png" && path.Ext(name) != ".svg" {
 		return false
 	}
 	info, err := fs.Stat(h.files, name)

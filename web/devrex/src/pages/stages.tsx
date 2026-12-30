@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useNow } from "../context.ts";
 import type { ClipName } from "../mech/clips.ts";
 import { Mech } from "../mech/Mech.tsx";
@@ -10,13 +10,42 @@ import { Dock } from "../ui/dock.tsx";
 import { Eyes } from "../ui/eyes.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
 
+/** The ring and the machine in it, which go to where they are told as a heavy thing would. Only they
+ * are drawn on every frame of it, and nothing of the page around them. */
+function Heavy({
+  segments,
+  to,
+  from,
+  still = false,
+  clip,
+  as,
+}: {
+  segments: number;
+  to: number;
+  from: number;
+  /** It is where it is, at once. */
+  still?: boolean;
+  clip: ClipName;
+  /** How far in its clip the machine is by then; it plays by itself without. */
+  as?: (done: number) => number;
+}): JSX.Element {
+  const gone = useGlide(to, from);
+  const done = still ? to : gone;
+  return (
+    <>
+      <Dock segments={segments} done={done} />
+      <Mech clip={clip} {...(as === undefined ? {} : { progress: as(done) })} />
+    </>
+  );
+}
+
 /** The hangar: the whole screen, always dark, with the machine in its ring. */
 export function Stage({
   segments = 1,
   done = 0,
   look = "",
   clip,
-  progress,
+  ring,
   title,
   about,
   children,
@@ -25,7 +54,8 @@ export function Stage({
   done?: number;
   look?: "" | "standby" | "bad" | "flash";
   clip: ClipName;
-  progress?: number;
+  /** The ring and the machine, where they move with what is under way. */
+  ring?: JSX.Element;
   title: string;
   about: string;
   children?: ComponentChildren;
@@ -33,8 +63,12 @@ export function Stage({
   return (
     <section class="full">
       <div class={`dock ${look}`}>
-        <Dock segments={segments} done={done} />
-        <Mech clip={clip} {...(progress === undefined ? {} : { progress })} />
+        {ring ?? (
+          <>
+            <Dock segments={segments} done={done} />
+            <Mech clip={clip} />
+          </>
+        )}
       </div>
       <h2 key={title}>{title}</h2>
       <p class="says" key={about.replace(/\d+/g, "")}>
@@ -95,7 +129,8 @@ function useWake(wake: Wake): { began: number; part: number } {
   const now = Date.now();
   if (at.current === undefined) {
     const before = wake.took.reduce((a, t) => a + t, 0);
-    const had = Math.min(120_000, Math.max(0, now - wake.began - before));
+    const gone = now - wake.began - before;
+    const had = gone > 0 && gone < 120_000 ? gone : 0; // else the two clocks don't agree
     at.current = { phase: wake.phase, part: wake.part, t: now, began: now - had };
   } else if (at.current.phase !== wake.phase)
     at.current = { phase: wake.phase, part: wake.part, t: now, began: now };
@@ -144,7 +179,6 @@ export function PowerUp({
   const tookOf = (i: number): number => wake.took[i] ?? counted.current[i] ?? 0;
   const ready = wake.phase >= 5;
   const to = farOf(wake, part);
-  const done = useGlide(to, wake.error === undefined ? Math.max(0, to - 0.06) : to);
   const all = PHASES.slice(0, Math.min(5, wake.phase + 1)).reduce(
     (a, _, i) => a + (i < wake.phase ? tookOf(i) : here),
     0,
@@ -181,19 +215,27 @@ export function PowerUp({
     );
   }
   const commits = wake.repos.reduce((a, r) => a + r.commits, 0);
-  const synced = wake.repos.filter((r) => r.state === "ok" || r.state === "fail").length;
+  const synced = wake.repos.filter((r) => r.state === "ok").length;
+  const many = wake.repos.length;
   const usual = Math.round(wake.usual / 1000);
   return (
     <Stage
-      segments={5}
-      done={ready ? 1 : done}
       look={ready ? "flash" : ""}
       clip={ready ? "ready" : "boot"}
-      {...(ready ? {} : { progress: done })}
+      ring={
+        <Heavy
+          segments={5}
+          to={ready ? 1 : to}
+          from={Math.max(0, to - 0.06)}
+          still={ready}
+          clip={ready ? "ready" : "boot"}
+          {...(ready ? {} : { as: (done: number) => done })}
+        />
+      }
       title={ready ? "Ready" : editor ? "Opening the editor" : "Powering up"}
       about={
         ready
-          ? `${String(wake.repos.length)} ${plural(wake.repos.length, "repo")} synced, ${String(commits)} new ${plural(commits, "commit")}`
+          ? `${synced < many ? `${String(synced)} of ${String(many)}` : String(many)} ${plural(many, "repo")} synced, ${String(commits)} new ${plural(commits, "commit")}`
           : (PHASES[wake.phase]?.says ?? "")
       }
     >
@@ -217,59 +259,83 @@ export function PowerUp({
           );
         })}
       </div>
-      {wake.phase < 4 || wake.repos.length === 0 ? null : (
-        <Repos list={wake.repos} synced={synced} />
-      )}
+      {wake.phase < 4 || many === 0 ? null : <Repos list={wake.repos} />}
     </Stage>
   );
 }
 
-const ROW = 38;
+/** One repository's badge. It keeps its size through all of it: the commits that came are a bubble on
+ * its corner, so that no badge moves when another is done. */
+function Badge({ repo: r, i }: { repo: RepoSync; i: number }): JSX.Element {
+  return (
+    <li
+      class={r.state}
+      style={{ "--i": String(i) }}
+      aria-label={`${r.name}: ${
+        r.state === "ok"
+          ? r.commits > 0
+            ? `${String(r.commits)} new ${plural(r.commits, "commit")}`
+            : "current"
+          : r.state === "fail"
+            ? "not synced"
+            : r.state === "get"
+              ? "syncing"
+              : "waits"
+      }`}
+    >
+      <span class="in">
+        {r.state === "get" ? <u /> : null}
+        <b>
+          <i>
+            {r.state === "wait" ? (
+              <s />
+            ) : r.state === "get" ? (
+              <Eyes mood="work" />
+            ) : r.state === "fail" ? (
+              ICON.warn
+            ) : (
+              <Tick />
+            )}
+          </i>
+          {r.name}
+        </b>
+      </span>
+      {r.state === "ok" && r.commits > 0 ? <em>+{r.commits}</em> : null}
+    </li>
+  );
+}
 
-/** The repositories on a belt: what syncs now is in the middle, what is done goes on upwards. */
-function Repos({ list, synced }: { list: RepoSync[]; synced: number }): JSX.Element {
-  const now = list.findIndex((r) => r.state === "get");
-  const at = now < 0 ? (synced === list.length ? list.length - 1 : synced) : now;
-  const most = Math.max(0, list.length - 4);
+/** What parts.css leaves above and below the badges for what goes out from them. */
+const ROOM = 14;
+
+/** A badge for each repository, all of them in sight and each in its place from the start. Several sync at
+ * once: a light goes round each, and it bursts when it is done. More than there is room for go by as they
+ * are synced. */
+function Repos({ list }: { list: RepoSync[] }): JSX.Element {
+  const box = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLUListElement>(null);
+  const over = list.filter((r) => r.state === "ok" || r.state === "fail").length;
+  const now = list.findIndex((r) => r.state === "get" || r.state === "wait");
+  const at = now < 0 ? list.length - 1 : now;
+  useLayoutEffect(() => {
+    const [b, u] = [box.current, rows.current];
+    const e = u?.children[at];
+    if (b === null || u === null || !(e instanceof HTMLElement)) return;
+    const room = b.clientHeight - 2 * ROOM;
+    const more = Math.max(0, u.offsetHeight - room);
+    b.classList.toggle("more", more > 1);
+    const up = Math.min(more, Math.max(0, e.offsetTop - (room - e.offsetHeight) / 2));
+    u.style.transform = `translateY(${String(-up)}px)`;
+  }, [at, list.length]);
   return (
     <div class="rps">
       <p>
-        <b>{synced}</b> {plural(synced, "repo")}
+        <b>{over}</b> of {list.length} {plural(list.length, "repo")}
       </p>
-      <div>
-        <ul
-          style={{
-            transform: `translateY(${String(-Math.min(most, Math.max(0, at - 1)) * ROW)}px)`,
-          }}
-        >
-          {list.map((r) => (
-            <li
-              key={r.name}
-              class={r.state}
-              style={{ "--f": String(r.state === "ok" ? 1 : r.part) }}
-            >
-              <i>
-                {r.state === "wait" ? (
-                  <u />
-                ) : r.state === "get" ? (
-                  <Eyes mood="work" />
-                ) : r.state === "fail" ? (
-                  ICON.warn
-                ) : (
-                  <Tick />
-                )}
-              </i>
-              <span>{r.name}</span>
-              <em>
-                {r.state === "fail"
-                  ? "not reached"
-                  : r.state !== "ok"
-                    ? ""
-                    : r.commits > 0
-                      ? `${String(r.commits)} new`
-                      : "current"}
-              </em>
-            </li>
+      <div ref={box}>
+        <ul ref={rows} class={over === list.length ? "all" : ""}>
+          {list.map((r, i) => (
+            <Badge key={r.name} repo={r} i={i} />
           ))}
         </ul>
       </div>
@@ -287,14 +353,19 @@ export function GoingDown({ down, wake }: { down: Down; wake: () => void }): JSX
   }, [down.left]);
   const gone = useCount(heard.at, down.phase < 2);
   const left = Math.max(1, Math.round((heard.left - gone) / 1000));
-  const done = useGlide(Math.min(1, (down.phase + down.part) / 3), 0);
   const saved = useRoll(down.saved, 600);
   return (
     <Stage
-      segments={3}
-      done={done}
       clip="down"
-      progress={Math.min(1, done * 1.15)}
+      ring={
+        <Heavy
+          segments={3}
+          to={Math.min(1, (down.phase + down.part) / 3)}
+          from={0}
+          clip="down"
+          as={(done) => Math.min(1, done * 1.15)}
+        />
+      }
       title="Going to sleep"
       about={
         down.phase === 0

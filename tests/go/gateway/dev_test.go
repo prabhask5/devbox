@@ -3,6 +3,7 @@ package gateway_test
 import (
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -63,4 +64,28 @@ func TestNothingAtDevRexsAddressWakesTheVMOrCounts(t *testing.T) {
 
 func writeDev(h *harness) {
 	h.writeFile(filepath.Join(h.configDir, "dev.json"), readContract(h.t, "dev.json"), 0o644)
+}
+
+// A tab of devbox's has DevRex's icon, whichever page it shows: the boot screen at the editor's
+// address too, before anybody signed in, and a page that names no icon.
+func TestEveryPageHasAnIcon(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	icon := func(host, path string) {
+		t.Helper()
+		if resp := h.get(host, path); resp.code != 200 || resp.header.Get("Content-Type") != "image/png" || !strings.HasPrefix(resp.body, "\x89PNG") {
+			t.Errorf("%s%s: %d %s", host, path, resp.code, resp.header.Get("Content-Type"))
+		}
+	}
+	for _, host := range []string{devHost, codeHost} {
+		body := h.get(host, "/", page).body
+		named := regexp.MustCompile(`<link rel="(?:icon|apple-touch-icon)"[^>]* href="([^"]+)"`).FindAllStringSubmatch(body, -1)
+		if len(named) != 3 {
+			t.Fatalf("%s names %d icons", host, len(named))
+		}
+		for _, m := range named {
+			icon(host, m[1])
+		}
+	}
+	icon(devHost, "/favicon.ico")
+	icon("nowhere.example.com", "/favicon.ico")
 }

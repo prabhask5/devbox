@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import { frames, reduced } from "../motion.ts";
+import { frames, hidden, reduced } from "../motion.ts";
 import { Rig } from "./draw.ts";
 import { drawing } from "./Mech.tsx";
 import type { SceneName } from "./scenes.ts";
@@ -24,9 +24,14 @@ async function play(box: HTMLElement, name: SceneName, over: () => boolean): Pro
   const rig = new Rig(machine, key);
   const s = SCENES[name];
   let t = reduced() ? s.still : 0;
+  // Most of what is around it stands still, and then it isn't made anew.
+  const had = ["", ""];
+  const put = (e: Element, i: number, now: string): void => {
+    if (had[i] !== now) e.innerHTML = had[i] = now;
+  };
   const draw = (): void => {
-    behind.innerHTML = s.back(t);
-    front.innerHTML = s.front?.(t) ?? "";
+    put(behind, 0, s.back(t));
+    put(front, 1, s.front?.(t) ?? "");
     rig.draw(s.pose(t), s.ev ?? [], t);
   };
   draw();
@@ -40,7 +45,7 @@ async function play(box: HTMLElement, name: SceneName, over: () => boolean): Pro
       e?.isIntersecting === true
         ? frames((ms) => {
             t = (t + Math.min(0.1, ms / 1000)) % s.d;
-            draw();
+            if (!hidden()) draw();
           })
         : none;
   });

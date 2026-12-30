@@ -3,6 +3,7 @@
 //! through a manager the embedder can replace; and a host whose config and secrets are there
 //! is set up again without any input.
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
@@ -87,6 +88,10 @@ fn up_is_a_function_that_asks_through_confirm_and_returns_a_report() {
     assert_eq!(yes.steps.first().map(String::as_str), Some(" 2. Gateway user and key"));
     assert_eq!(yes.steps.last().map(String::as_str), Some("12. Verify"));
     assert!(system.text("/etc/devbox/devbox.toml").is_some());
+    // The gateway's directory is its own, and it has to come through the one above to it, which
+    // nothing of an embedder's made before.
+    let mode = |path: &str| system.metadata(Path::new(path)).unwrap().mode;
+    assert_eq!((mode("/var/lib/devbox"), mode("/var/lib/devbox/gateway/ssh")), (0o755, 0o700));
     assert_eq!(
         (report.dev_host.as_str(), report.code_host.as_str()),
         ("dev.example.com", "code.example.com")

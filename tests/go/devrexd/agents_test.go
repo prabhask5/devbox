@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/tests/fakes/model"
@@ -126,6 +127,86 @@ func TestAnAgentAsks(t *testing.T) {
 			t.Errorf("after the answers:\n%s\n%s", c, h.screen(id))
 		}
 	})
+}
+
+// Claude Code writes a question down once it was answered, or before: both reach the page, once.
+func TestAQuestionIsNotWaitedForInTheTranscript(t *testing.T) {
+	if real {
+		t.Skip("the real one does either")
+	}
+	for _, first := range []string{"", "before\n"} {
+		h := start(t)
+		id := h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: first + "say Looking\nask Which colour? | Red | Blue\nsay It is decided"})
+		h.stands(id, devapi.Asking)
+		// Whoever starts devrexd again meanwhile finds the question where it was.
+		h.stop()
+		<-h.done
+		h.open()
+		h.until("the question to be there again", 30e9, func() bool { s := h.session(id); return s.State == devapi.Asking && s.Ask != nil })
+		s := h.session(id)
+		asked := 0
+		for _, i := range h.chat(id).Items {
+			if i.K == "ask" {
+				asked++
+			}
+		}
+		if asked != 1 || s.Ask.Questions[0].Text != "Which colour?" {
+			t.Fatalf("it asks %d times: %+v", asked, s.Ask)
+		}
+		h.must(http.MethodPost, "sessions/"+id+"/answer", map[string]any{"ask": s.Ask.ID, "answers": [][]string{{"Blue"}}}, nil)
+		h.stands(id, devapi.Idle)
+		if c := h.chat(id); !said(c, "you", "Blue") || !said(c, "say", "It is decided") || slices.ContainsFunc(c.Items, func(i devapi.Item) bool { return i.K == "ask" }) {
+			t.Errorf("after the answer:\n%s", c)
+		}
+	}
+}
+
+// Codex may ask in a message (request_user_input_async), and takes the next one for the answer. It
+// waits for its user from then on, also when it goes on meanwhile or its turn is over.
+func TestCodexAsksInAMessage(t *testing.T) {
+	if real {
+		t.Skip("which way the real one asks is its own to choose")
+	}
+	h := start(t)
+	id := h.begin(devapi.Start{Agent: devapi.Codex, Repo: "app", Text: "asks Which colour? | Red | Blue\nworks"})
+	s := h.stands(id, devapi.Asking)
+	if s.Ask == nil || len(s.Ask.Questions) != 1 || s.Ask.Questions[0].Text != "Which colour?" || len(s.Ask.Questions[0].Options) != 2 {
+		t.Fatalf("it asks %+v", s.Ask)
+	}
+	time.Sleep(1200 * time.Millisecond) // its turn is over
+	h.stop()
+	<-h.done
+	h.open()
+	h.until("the question to be there again", 30e9, func() bool { s := h.session(id); return s.State == devapi.Asking && s.Ask != nil })
+	if c := h.chat(id); said(c, "say", "Which colour?") {
+		t.Errorf("the question is said twice:\n%s", c)
+	}
+	h.must(http.MethodPost, "sessions/"+id+"/answer", map[string]any{"ask": s.Ask.ID, "answers": [][]string{{"Blue"}}}, nil)
+	h.until("the answer to arrive", 30e9, func() bool { return said(h.chat(id), "say", "You said Blue") })
+	h.stands(id, devapi.Idle)
+	none := func(c look) bool {
+		return !slices.ContainsFunc(c.Items, func(i devapi.Item) bool { return i.K == "ask" })
+	}
+	if c := h.chat(id); !said(c, "you", "Blue") || !none(c) {
+		t.Errorf("after the answer:\n%s", c)
+	}
+	// Two at once are answered in one message that says which is which.
+	h.send(id, "m2", "asks Which size? | Small | Large ;; Which day? | Today | Later")
+	s = h.stands(id, devapi.Asking)
+	h.must(http.MethodPost, "sessions/"+id+"/answer", map[string]any{"ask": s.Ask.ID, "answers": [][]string{{"Large"}, {"on Friday"}}}, nil)
+	h.until("both answers to arrive", 30e9, func() bool {
+		return said(h.chat(id), "say", "You said Which size? Large\nWhich day? on Friday")
+	})
+	// And whoever writes something else has answered too.
+	h.stands(id, devapi.Idle)
+	h.send(id, "m3", "asks Which way? | Left | Right")
+	h.stands(id, devapi.Asking)
+	h.send(id, "m4", "neither")
+	h.until("the message to arrive", 30e9, func() bool { return said(h.chat(id), "say", "You said neither") })
+	h.stands(id, devapi.Idle)
+	if c := h.chat(id); !none(c) {
+		t.Errorf("a question is left:\n%s", c)
+	}
 }
 
 func TestAnAgentIsStopped(t *testing.T) {
