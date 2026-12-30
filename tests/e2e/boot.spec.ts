@@ -106,3 +106,36 @@ test("what moves all the time is moved, and not drawn again", async ({ page }) =
   await page.waitForTimeout(1500);
   expect(await drawn(), "the first page").toEqual([]);
 });
+
+test("DevRex is drawn where it is seen, and not while it is scrolled out of sight", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 0, height: 420 });
+  await page.goto(`${DEV}/demo`);
+  await expect(page.locator(".gauge .mz")).toBeAttached();
+  const seen: { near: boolean; drawn: boolean }[] = [];
+  for (const end of [false, true]) {
+    await page.evaluate((to) => {
+      for (const e of document.querySelectorAll("*")) e.scrollTop = to ? e.scrollHeight : 0;
+    }, end);
+    await page.waitForTimeout(500);
+    seen.push(
+      ...(await page.evaluate(async () => {
+        const out: { near: boolean; drawn: boolean }[] = [];
+        for (const mech of document.querySelectorAll(".mz")) {
+          const at = mech.getBoundingClientRect();
+          if (at.height === 0) continue;
+          let n = 0;
+          const see = new MutationObserver((l) => (n += l.length));
+          see.observe(mech, { attributes: true, subtree: true });
+          await new Promise((r) => setTimeout(r, 1500));
+          see.disconnect();
+          out.push({ near: at.bottom > -80 && at.top < innerHeight + 80, drawn: n > 0 });
+        }
+        return out;
+      })),
+    );
+  }
+  for (const one of seen) expect(one.drawn).toBe(one.near);
+  expect(new Set(seen.map((one) => one.near)).size).toBe(2);
+});

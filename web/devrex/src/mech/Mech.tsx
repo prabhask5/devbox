@@ -102,7 +102,16 @@ export function Mech({
       rig.current?.draw(pose, c.ev, t);
     };
     draw();
-    return frames((ms) => {
+    // Out of sight its time goes on and nothing is drawn: scrolled to again, it is where it would have been.
+    let sight = true;
+    const seen = new IntersectionObserver(
+      (list) => {
+        sight = list.at(-1)?.isIntersecting === true;
+      },
+      { rootMargin: "80px" },
+    );
+    if (host.current !== null) seen.observe(host.current);
+    const stop = frames((ms) => {
       const s = now.current;
       const d = Math.min(0.1, ms / 1000);
       age.current += d;
@@ -120,8 +129,12 @@ export function Mech({
           else s.t = c.loop === true ? s.t % c.d : c.d;
         }
       }
-      if (!hidden()) draw();
+      if (sight && !hidden()) draw();
     });
+    return () => {
+      seen.disconnect();
+      stop();
+    };
   }, []);
 
   return <div class={`mz ${name}`} ref={host} data-clip={clip} aria-hidden="true" />;
