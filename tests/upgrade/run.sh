@@ -98,6 +98,11 @@ else
   (cd "$work/releases" && exec python3 -m http.server 8799 --bind 127.0.0.1 >/dev/null 2>&1) &
   for _ in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:8799/ && break; sleep 0.2; done
 fi
+# inside COMMAND…: in the devbox. Incus's own agent there answers a moment after the memory is back.
+inside() {
+  for _ in $(seq 1 30); do sudo incus exec devbox -- true 2>/dev/null && break; sleep 1; done
+  sudo incus exec devbox -- "$@"
+}
 # update RELEASE [WHERE]
 update() { sudo env DEVBOX_RELEASES_URL="${2:-$base}" devbox update --yes --release "$1"; }
 kept() {
@@ -106,8 +111,8 @@ kept() {
   is "the look" "$(jq -r .look <<<"$after")" "$(jq -r .look <<<"$before")"
   is "when it rings" "$(jq -c '.notify|{needs,system}' <<<"$after")" "$(jq -c '.notify|{needs,system}' <<<"$before")"
   is "the schedule" "$(api GET schedules | jq -r '.[0].title')" "Look at the nightly run"
-  is "the user's files" "$(sudo incus exec devbox -- cat /home/dev/code/mine)" mine
-  sudo incus exec devbox -- sh -c 'kill -0 $(cat /home/dev/sleeper)' || fail "what ran in the devbox does not run any more"
+  is "the user's files" "$(inside cat /home/dev/code/mine)" mine
+  inside sh -c 'kill -0 $(cat /home/dev/sleeper)' || fail "what ran in the devbox does not run any more"
   echo "✓ what ran goes on"
   has "health" "$(curl -sS https://code.example.test/__devbox/health)" ok
 }
@@ -115,7 +120,7 @@ kept() {
 say "updated while devbox is awake"
 update "$next"
 is "the server runs it" "$(devbox --version)" "devbox ${next#v}"
-is "and the devbox" "$(sudo incus exec devbox -- sudo -iu dev devbox --version)" "devbox ${next#v}"
+is "and the devbox" "$(inside sudo -iu dev devbox --version)" "devbox ${next#v}"
 until_is awake
 kept
 
@@ -133,7 +138,7 @@ update "$next"
 # Asleep still, or woken because this release installs something in the devbox beside its own command.
 echo "after the update devbox is $(state)"
 [ "$(state)" = awake ] || api POST power/wake >/dev/null; until_is awake
-is "the devbox has it from its wake on" "$(sudo incus exec devbox -- sudo -iu dev devbox --version)" "devbox ${next#v}"
+is "the devbox has it from its wake on" "$(inside sudo -iu dev devbox --version)" "devbox ${next#v}"
 kept
 
 if [ -z "$to" ]; then

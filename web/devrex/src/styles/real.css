@@ -28,11 +28,22 @@ html[data-night="0"] body {
   height: 100%;
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
   --bar: 0px;
 }
 .app {
   position: fixed;
-  inset: var(--bar) 0 0;
+  inset: var(--bar) var(--sar) 0 var(--sal);
+}
+/* a phone on its side: nothing lies under its camera, but what dims the app dims those strips too */
+.app.over {
+  left: 0;
+  right: 0;
+}
+.app.over.ph :is(.sheet, .slips) {
+  margin-left: var(--sal);
+  margin-right: var(--sar);
 }
 /* a phone's keyboard is up: the app has what is left (viewport.ts) */
 html[data-keys] #app {
