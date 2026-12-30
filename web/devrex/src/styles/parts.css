@@ -278,12 +278,15 @@ html[style*="--screen"]:not([data-keys]) .app {
   position: absolute;
   z-index: 0;
   top: 6px;
-  left: calc(5px + (100% - 10px) / var(--n) * var(--at));
+  left: 5px;
   width: calc((100% - 10px) / var(--n));
   height: 33px;
   display: grid;
   place-items: center;
-  transition: left 0.5s cubic-bezier(0.3, 1.25, 0.45, 1);
+  /* It is one tab wide. Moved so and not by `left`, it doesn't wait for the page that is being drawn. */
+  transform: translateX(calc(100% * var(--at)));
+  transition: transform 0.5s cubic-bezier(0.3, 1.25, 0.45, 1);
+  will-change: transform;
   pointer-events: none;
 }
 .visor::before {
@@ -310,7 +313,8 @@ html[style*="--screen"]:not([data-keys]) .app {
 }
 .shifts .visor .eyes {
   opacity: 1;
-  animation: gaze9 0.52s;
+  /* Closed is how they stay: on a busy phone the icon comes a moment later. */
+  animation: gaze9 0.52s forwards;
   --way: 1;
 }
 .shifts.l .visor .eyes {

@@ -338,6 +338,23 @@ test("the bottom bar stands still while its mark goes to another page", async ({
     return [...all];
   });
   expect(seen).toHaveLength(1);
+  // The eyes that closed stay closed until the icon is there, however late a busy phone brings it.
+  const open = await page.evaluate(async () => {
+    const tabs = document.querySelector(".tabs");
+    const goes = new Promise<void>((tell) => {
+      new MutationObserver((_, watch) => {
+        if (tabs?.classList.contains("shifts") !== true) return;
+        watch.disconnect();
+        tell();
+      }).observe(tabs ?? document, { attributeFilter: ["class"] });
+    });
+    document.querySelectorAll<HTMLElement>(".tab")[4]?.click();
+    await goes;
+    const eyes = document.querySelector(".tabs .visor .eyes");
+    for (const a of eyes?.getAnimations() ?? []) a.finish();
+    return eyes?.getBoundingClientRect().height;
+  });
+  expect(open).toBe(0);
 });
 
 test("whoever goes back to a page finds it as it was: where they stood, and what they had chosen", async ({
