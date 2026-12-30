@@ -172,6 +172,7 @@ func (s *artifacts) look() (changed []string) {
 				s.version(m, cmp.Or(m.By, "you"), map[bool]string{true: "First draft", false: "Changed outside DevRex"}[n == 0], string(data), info.ModTime().UnixMilli())
 				_ = s.write(m)
 			}
+			s.room(m)
 			changed = append(changed, id)
 			continue
 		}
@@ -435,14 +436,34 @@ func (s *artifacts) make(title, repo, by, text string) (*artifact, error) {
 	return m, nil
 }
 
-func (s *artifacts) fresh(w http.ResponseWriter, _ *http.Request) error {
+// room gives an artifact of the user's that is a name and nothing else a line to write in: only what
+// is there can be pressed. Its file has none of it until something is written. The caller holds mu.
+func (s *artifacts) room(m *artifact) {
+	if m.By == "you" && len(m.blocks) == 1 && m.blocks[0].Kind == "h1" {
+		m.blocks = append(m.blocks, block{ID: s.blockID(), Kind: "p"})
+	}
+}
+
+// fresh starts one, by the name it is given if it is given one.
+func (s *artifacts) fresh(w http.ResponseWriter, r *http.Request) error {
+	var a struct {
+		Title string `json:"title"`
+	}
+	if r.ContentLength != 0 {
+		if err := body(r, &a); err != nil {
+			return err
+		}
+	}
 	s.mu.Lock()
-	title := s.free("Untitled", nil)
+	title := s.free(cmp.Or(strings.TrimSpace(a.Title), "Untitled"), nil)
 	s.mu.Unlock()
 	m, err := s.make(title, "", "you", "# "+title+"\n\n\n")
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	s.room(m)
+	s.mu.Unlock()
 	return ok(w, map[string]string{"id": m.ID})
 }
 

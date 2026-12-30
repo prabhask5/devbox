@@ -5,7 +5,7 @@ import { useFlip } from "../motion.ts";
 import { day, plural, span, tokens } from "../text.ts";
 import { Empty } from "../ui/empty.tsx";
 import { Avatar, ICON } from "../ui/icons.tsx";
-import { Block, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
+import { Block, Does, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
 import { WhileAsleep } from "../ui/shell.tsx";
 import { AsleepPill } from "./artifacts.tsx";
 
@@ -113,10 +113,9 @@ function Ended(): JSX.Element {
                 {h.gone === true ? (
                   <em class="gone9">Transcript gone</em>
                 ) : (
-                  <button
-                    type="button"
+                  <Does
                     class="btn"
-                    onClick={() => {
+                    does={() =>
                       backend.act({ do: "resume", session: h.id }).then(
                         () => {
                           toast(`${h.title} goes on`);
@@ -125,11 +124,11 @@ function Ended(): JSX.Element {
                         () => {
                           refused();
                         },
-                      );
-                    }}
+                      )
+                    }
                   >
                     Resume
-                  </button>
+                  </Does>
                 )}
                 <span />
                 <div>

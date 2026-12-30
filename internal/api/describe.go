@@ -342,8 +342,8 @@ var described = map[string]operation{
 	"GET repos/{repo}/branches": {about: "Its branches, the last worked on first.", out: []string{}},
 
 	"GET artifacts": {about: "The artifacts, and the bin.", out: artifactList{}},
-	"POST artifacts": {about: "Starts one.", in: struct {
-		Title string `json:"title"`
+	"POST artifacts": {about: "Starts one, by this name or as Untitled.", in: struct {
+		Title string `json:"title,omitempty"`
 	}{}, out: idOf{}},
 	"GET artifacts/{id}": {about: "One of them, whole.", out: artifactWhole{}},
 	"PATCH artifacts/{id}": {about: "Renames or pins it.", in: struct {

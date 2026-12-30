@@ -1221,3 +1221,101 @@ label.fld {
 .app[data-night="0"] :is(.sec, .hd .chips, .nb .row1) :is(.btn, .ib):not(.p) {
   background: var(--cd);
 }
+
+/* Whatever an agent or a paste calls a thing (an address, a path, one long word) stays in its place. */
+.nd {
+  grid-template-columns: minmax(0, 1fr);
+}
+.need .q,
+.ask b,
+.ask .opt span,
+.sheet :is(h3, .sub2),
+.slip p,
+.hs,
+.hc :is(b, p),
+.srow b,
+.empty :is(h2, p) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.srow > div {
+  min-width: 0;
+}
+.srow b,
+.slip p,
+.hc b {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.slip p:has(small) {
+  -webkit-line-clamp: 4;
+}
+.need .ans .btn,
+.ask .chips .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 7px;
+  border-radius: 18px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.ask .opt {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.hd > div:first-child,
+.hd > div:first-child > div {
+  min-width: 0;
+}
+.hd > .chips {
+  flex: none;
+}
+.hd .h {
+  overflow-x: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nb .h {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding-bottom: 0.2em;
+  margin-bottom: -0.2em;
+}
+.nb .row1 > .h {
+  flex: 1;
+  min-width: 0;
+}
+.cut8 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bk:has(.cut8) {
+  min-width: 0;
+  max-width: 100%;
+}
+.bk > svg {
+  flex: none;
+}
+.hit em {
+  flex: none;
+}
+.hc b {
+  align-self: center;
+  line-height: 1.3;
+}
+.hc p {
+  margin-top: 0;
+}
+/* a line that nothing is written in yet */
+.artifact .bk > .tx:empty::before {
+  content: "Write here";
+  color: var(--fa);
+}

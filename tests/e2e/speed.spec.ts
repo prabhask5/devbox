@@ -111,7 +111,7 @@ test("a session starts within three seconds, and what its agent says is there at
       await page.locator(".nw [data-start]").click();
       await page.locator(".sl [data-key]").first().click();
     },
-    () => page.getByText("Ready to go", { exact: true }).waitFor(),
+    () => page.locator(".say", { hasText: "Ready to go" }).waitFor(),
   );
   expect(ms).toBeLessThan(3000);
 });

@@ -1100,7 +1100,7 @@ export const journeys = (): Journey[] => {
         },
         {
           part: "Write one",
-          says: "A new one is a blank page. Markdown becomes what it means.",
+          says: "A new one is a name and a line to write in. Markdown becomes what it means.",
           do: [
             { wait: 700 },
             does((w) => {
@@ -1109,9 +1109,9 @@ export const journeys = (): Journey[] => {
               });
             }),
             { wait: 500 },
-            tap(block("n1")),
-            { type: block("n1", "textarea"), text: "# Backups, explained" },
-            blurs("n1"),
+            tap(block("n2")),
+            { type: block("n2", "textarea"), text: "## Backups, explained" },
+            blurs("n2"),
           ],
         },
         {

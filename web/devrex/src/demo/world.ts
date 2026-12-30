@@ -1226,15 +1226,18 @@ export class World implements Backend {
         const id = `new${String(Math.round(performance.now()))}`;
         this.artifacts.set(id, {
           id,
-          title: "",
+          title: "Untitled",
           repo: "",
           by: "you",
           changed: now(),
           comments: 0,
           pinned: false,
           top: [],
-          blocks: [{ id: "n1", t: "h1", md: "" }],
-          markdown: "",
+          blocks: [
+            { id: "n1", t: "h1", md: "Untitled" },
+            { id: "n2", t: "p", md: "" },
+          ],
+          markdown: "# Untitled\n",
           comments_: [],
           versions: [{ n: 1, by: "you", note: "First draft", at: now() }],
           sessions: [],

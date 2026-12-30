@@ -18,6 +18,7 @@ import {
   ShapeHead,
   ShapeRows,
   Sleeping,
+  Does,
 } from "../ui/kit.tsx";
 import { Send, Shown, Turned, Versions, byline, useTools } from "./artifact.tsx";
 
@@ -39,6 +40,11 @@ export function Artifacts(): JSX.Element {
     </Page>
   );
 }
+
+const NOTHING = {
+  title: "Nothing printed yet",
+  about: "Ask any agent for a plan, or start one yourself. Everything written lands here.",
+};
 
 const Asleep = (): JSX.Element => (
   <Page ready shape={null}>
@@ -92,10 +98,10 @@ export function AsleepPill({ short = false }: { short?: boolean }): JSX.Element 
 function NewDoc({ small = false }: { small?: boolean }): JSX.Element {
   const { backend, go, refused } = useUi();
   return (
-    <button
-      type="button"
+    <Does
       class={`btn p ${small ? "sm8" : ""}`}
-      onClick={() => {
+      icon={ICON.plus}
+      does={() =>
         backend.act({ do: "artifact-new" }).then(
           ({ id }) => {
             if (id !== undefined) go(`/artifacts/${id}`, "push");
@@ -103,11 +109,11 @@ function NewDoc({ small = false }: { small?: boolean }): JSX.Element {
           () => {
             refused();
           },
-        );
-      }}
+        )
+      }
     >
-      {ICON.plus}New artifact
-    </button>
+      New artifact
+    </Does>
   );
 }
 
@@ -116,11 +122,7 @@ function None(): JSX.Element {
   return (
     <>
       <Head title="Artifacts" right={<NewDoc small={phone} />} />
-      <Empty
-        scene="press"
-        title="Nothing printed yet"
-        about="Ask any agent for a plan, or start one yourself. Everything written lands here."
-      >
+      <Empty scene="press" {...NOTHING}>
         <NewDoc />
       </Empty>
     </>
@@ -272,8 +274,14 @@ function List({ artifacts }: { artifacts: ArtifactList }): JSX.Element {
         pinned.length > 0 ? null : (
           <Empty
             scene={q === "" ? "press" : "search"}
-            title={q === "" ? "None of that repository" : "Nothing matches"}
-            about={q === "" ? "Its agents have written no artifact yet." : "Try fewer words."}
+            {...(q !== ""
+              ? { title: "Nothing matches", about: "Try fewer words." }
+              : repo === "All"
+                ? NOTHING
+                : {
+                    title: "None of that repository",
+                    about: "Its agents have written no artifact yet.",
+                  })}
           />
         )
       ) : (
@@ -470,8 +478,10 @@ export function Reader({ id }: { id: string }): JSX.Element {
       </Page>
     );
   }
-  const blank =
-    artifact?.blocks.length === 0 || (artifact?.blocks.length === 1 && artifact.title === "");
+  // A name, and nothing written under it yet.
+  const blank = artifact?.blocks.every((b, i) =>
+    i === 0 && b.t === "h1" ? true : "md" in b && b.md === "",
+  );
   return (
     <Page
       ready={artifact !== undefined}

@@ -183,16 +183,31 @@ export function App({ store, backend, base, now = Date.now, onUi }: Props): JSX.
     };
   }, [newest?.id]);
 
-  /** The backend, with the last thing it refused kept, for the message about it. */
+  /**
+   * The backend, with the last thing it refused kept, for the message about it. What is asked for twice before the
+   * first is answered (a finger that trembles, a slow line) is asked for once.
+   */
   const asks = useMemo<Backend>(() => {
     const b = Object.create(backend) as Backend;
-    b.act = async (a): ReturnType<Backend["act"]> => {
+    let under: { what: string; done: ReturnType<Backend["act"]> } | undefined;
+    const once = async (a: Act): ReturnType<Backend["act"]> => {
       try {
         return await backend.act(a);
       } catch (e) {
         last.current = { act: a, why: e as Problem };
         throw e;
       }
+    };
+    b.act = (a) => {
+      const what = JSON.stringify(a);
+      if (under?.what === what) return under.done;
+      const mine = { what, done: once(a) };
+      under = mine;
+      const over = (): void => {
+        if (under === mine) under = undefined;
+      };
+      mine.done.then(over, over);
+      return mine.done;
     };
     return b;
   }, [backend]);
