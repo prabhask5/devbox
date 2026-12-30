@@ -313,7 +313,8 @@ html[style*="--screen"]:not([data-keys]) .app {
 }
 .shifts .visor .eyes {
   opacity: 1;
-  animation: gaze9 0.52s;
+  /* Closed is how they stay: on a busy phone the icon comes a moment later. */
+  animation: gaze9 0.52s forwards;
   --way: 1;
 }
 .shifts.l .visor .eyes {
