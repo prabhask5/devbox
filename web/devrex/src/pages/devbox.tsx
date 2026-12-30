@@ -60,8 +60,14 @@ function Full({ load }: { load: Load }): JSX.Element {
         {...(phone
           ? {
               right: (
-                <button type="button" class="plain pill" aria-label="Put to sleep" onClick={rest}>
-                  <Dot state="run" />
+                <button
+                  type="button"
+                  class="plain pill"
+                  disabled={power.state !== "awake"}
+                  {...(power.state === "awake" ? { "aria-label": "Put to sleep" } : {})}
+                  onClick={rest}
+                >
+                  <Dot state={power.state === "awake" ? "run" : "sleep"} />
                   {power.state}
                 </button>
               ),

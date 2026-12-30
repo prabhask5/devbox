@@ -129,7 +129,8 @@ function useWake(wake: Wake): { began: number; part: number } {
   const now = Date.now();
   if (at.current === undefined) {
     const before = wake.took.reduce((a, t) => a + t, 0);
-    const had = Math.min(120_000, Math.max(0, now - wake.began - before));
+    const gone = now - wake.began - before;
+    const had = gone > 0 && gone < 120_000 ? gone : 0; // else the two clocks don't agree
     at.current = { phase: wake.phase, part: wake.part, t: now, began: now - had };
   } else if (at.current.phase !== wake.phase)
     at.current = { phase: wake.phase, part: wake.part, t: now, began: now };

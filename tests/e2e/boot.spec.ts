@@ -9,6 +9,8 @@ async function syncs(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Put to sleep" }).first().click();
   await page.getByRole("button", { name: "Put it to sleep" }).click();
   await page.getByRole("button", { name: "Power up" }).first().click({ timeout: 20_000 });
+  // The server's clock, and a story's, may be another than this one: a wake begins at nothing.
+  await expect(page.locator(".clock9 b")).toHaveText(/^[0-9]\.[0-9] s$/);
   await expect(page.locator(".rps li").first()).toBeVisible({ timeout: 20_000 });
 }
 
