@@ -2489,7 +2489,7 @@
   transition: transform 0.7s var(--e);
 }
 .ph .artifact {
-  padding: 12px 4px 60px 14px;
+  padding: 12px 14px 60px;
   font-size: 16px;
   line-height: 1.55;
 }
@@ -3663,7 +3663,7 @@ ins .w {
   background: color-mix(in srgb, var(--ink) 10%, transparent);
 }
 .ph .artifact {
-  padding: 12px 10px 60px 14px;
+  padding: 12px 14px 60px;
 }
 .ph .raw {
   padding: 12px 4px;

@@ -563,3 +563,68 @@ test("the pictures an agent took are looked at, commented on and sent back", asy
   await expect(page.getByText("Lighter it is", { exact: true })).toBeVisible();
   expect(said).toEqual([]);
 });
+
+test("one long word stays in its place, wherever an agent or a paste puts it", async ({ page }) => {
+  const said = quiet(page);
+  await signedIn(page);
+  await page.goto(DEV);
+  const word = "a/path/without/one/space/".repeat(8);
+  const inside = async (what: string): Promise<void> => {
+    // Once the page stands: on its way in it is beside the screen.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            [
+              ...document.querySelectorAll<HTMLElement>(
+                ".view:not([inert]) :is(.pg, .msgs, .need, .ask, .hd, .nb)",
+              ),
+            ]
+              .filter(
+                (e) =>
+                  // (WebKit counts what a button's label leaves out.)
+                  (e.scrollWidth > e.clientWidth + 1 && !e.matches(".nb")) ||
+                  e.getBoundingClientRect().right > innerWidth,
+              )
+              .map((e) => e.className),
+          ),
+        what,
+      )
+      .toEqual([]);
+  };
+  await start(page, `ask ${word}? | ${word} | No`);
+  await expect(page.locator(".ask")).toBeVisible();
+  await inside("the session");
+  await page.goto(`${page.url()}/changes`);
+  await expect(page.getByText("Nothing is changed yet")).toBeVisible();
+  await inside("its changes, with the way back named after it");
+  await page.goto(DEV);
+  await expect(page.locator(".need.lead")).toBeVisible();
+  await inside("Home");
+  await expect(page.getByRole("heading", { name: "Running" }), "nothing runs").toHaveCount(0);
+  expect(said).toEqual([]);
+});
+
+test("what is pressed twice before it is answered is done once", async ({ page }) => {
+  await signedIn(page);
+  await page.goto(`${DEV}/artifacts`);
+  const button = page.getByRole("button", { name: "New artifact" }).first();
+  await expect(button).toBeVisible();
+  await button.evaluate((e: HTMLElement) => {
+    e.click();
+    e.click();
+  });
+  await expect(page).toHaveURL(/artifacts\/untitled/);
+  const { list } = (await (await page.request.get(`${DEV}/api/v1/artifacts`)).json()) as {
+    list: unknown[];
+  };
+  expect(list).toHaveLength(1);
+
+  // It is a name and a line to write in.
+  await page.locator(".artifact .bk").nth(1).click();
+  await page.keyboard.type("Something to keep");
+  await page.getByRole("heading", { name: "Untitled" }).or(page.locator(".bk.h1")).first().click();
+  await expect(page.locator(".artifact .tx", { hasText: "Something to keep" })).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".artifact .tx", { hasText: "Something to keep" })).toBeVisible();
+});

@@ -361,6 +361,31 @@ type docView struct {
 	Sessions []struct{ ID string } `json:"sessions"`
 }
 
+func TestAnArtifactIsStartedByTheNameItIsGiven(t *testing.T) {
+	h := start(t)
+	for _, c := range []struct {
+		sent any
+		want string
+	}{{nil, "Untitled"}, {map[string]string{"title": " Sign-in rules "}, "Sign-in rules"}, {map[string]string{"title": ""}, "Untitled 2"}} {
+		var made struct{ ID string }
+		h.must(http.MethodPost, "artifacts", c.sent, &made)
+		if got := h.artifact(made.ID); got.Title != c.want || !strings.HasPrefix(got.Markdown, "# "+c.want+"\n") {
+			t.Errorf("sent %v: %q\n%s", c.sent, got.Title, got.Markdown)
+		}
+	}
+
+	// There is a line under the name to write in, and what is written there is a part of it.
+	got := h.artifact("untitled")
+	if len(got.Blocks) != 2 || got.Blocks[1]["md"] != "" {
+		t.Fatalf("nothing to write in: %v", got.Blocks)
+	}
+	line, _ := got.Blocks[1]["id"].(string)
+	h.must(http.MethodPut, "artifacts/untitled/blocks/"+line, map[string]string{"markdown": "Something."}, nil)
+	if got = h.artifact("untitled"); got.Title != "Untitled" || strings.Join(strings.Fields(got.Markdown), " ") != "# Untitled Something." {
+		t.Errorf("%q\n%s", got.Title, got.Markdown)
+	}
+}
+
 func (h *harness) artifact(id string) docView {
 	h.t.Helper()
 	var d docView

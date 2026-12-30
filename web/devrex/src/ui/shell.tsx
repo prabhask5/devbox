@@ -324,7 +324,7 @@ export function Palette({ open, close }: { open: boolean; close: () => void }): 
             }}
           >
             {h.icon}
-            {h.name}
+            <span class="cut8">{h.name}</span>
             <em>{h.what}</em>
           </button>
         ))}

@@ -104,7 +104,7 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
     </>
   );
   const needs = (
-    <div class="nd it" ref={box} data-flip="">
+    <div class={`nd it ${n > 9 ? "many" : ""}`} ref={box} data-flip="">
       <Perch />
       {shown.map((x, i) => (
         <Need key={x.item.id} s={x.item} lead={i === lead} is={x.is} />
@@ -115,12 +115,20 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
     const all = (
       <>
         {needs}
-        <Section>Running</Section>
-        <div class="card it">
-          {running.map((s) => (
-            <SessionRow key={s.id} s={s} right={<span class="ela">{span(now - s.started)}</span>} />
-          ))}
-        </div>
+        {running.length === 0 ? null : (
+          <>
+            <Section>Running</Section>
+            <div class="card it">
+              {running.map((s) => (
+                <SessionRow
+                  key={s.id}
+                  s={s}
+                  right={<span class="ela">{span(now - s.started)}</span>}
+                />
+              ))}
+            </div>
+          </>
+        )}
         <Section>devbox</Section>
         <Reactor load={load} running={running.length} needs={n} />
       </>
@@ -143,7 +151,7 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
         {needs}
         <Reactor load={load} running={running.length} needs={n} />
       </div>
-      <Section>Running now</Section>
+      {running.length === 0 ? null : <Section>Running now</Section>}
       <div class="runs">
         {running.map((s) => (
           <button

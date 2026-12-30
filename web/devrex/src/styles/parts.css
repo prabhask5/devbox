@@ -2249,9 +2249,14 @@ html[data-keys] .ph .term .xt {
   bottom: auto;
   top: -58px;
 }
-/* The narrowest phones have no room for it beside the title. */
-@media (max-width: 359px) {
+/* A narrow phone has no room for it beside the title, and a wider one none beside two digits. */
+@media (max-width: 399px) {
   .nd > .perch9 {
+    display: none;
+  }
+}
+@media (max-width: 459px) {
+  .nd.many > .perch9 {
     display: none;
   }
 }
