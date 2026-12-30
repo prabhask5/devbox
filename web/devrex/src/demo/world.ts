@@ -575,6 +575,24 @@ interface Hears {
 }
 const query = (path: string): URLSearchParams => new URLSearchParams(path.split("?")[1] ?? "");
 
+const TAKES = new Set<Act["do"]>([
+  "resume",
+  "token-make",
+  "token-stop",
+  "device-out",
+  "device-add",
+  "passkey-drop",
+  "keep",
+  "schedule-run",
+  "schedule-drop",
+  "comment",
+  "comment-drop",
+  "comment-reply",
+  "comments-send",
+  "artifact-new",
+  "artifact-version",
+]);
+
 export class World implements Backend {
   readonly description = "https://github.com/prabhask5/devbox/blob/main/docs/iphone-app.md";
   readonly store = new Store();
@@ -915,6 +933,15 @@ export class World implements Backend {
   }
 
   act(a: Act): Promise<Done> {
+    // What devbox is asked to do takes it a moment, as it does over a line.
+    if (this.refuse !== undefined || !TAKES.has(a.do)) return this.did(a);
+    return new Promise((done, no) => {
+      setTimeout(() => {
+        this.did(a).then(done, no);
+      }, 700);
+    });
+  }
+  private did(a: Act): Promise<Done> {
     if (this.refuse !== undefined) {
       const why = this.refuse;
       return new Promise((_done, no) => {

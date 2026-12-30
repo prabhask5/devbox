@@ -1591,7 +1591,13 @@ html[data-keys] .ph .slips {
   box-shadow: inset 0 0 0 2px transparent;
   transition: box-shadow 0.2s;
 }
-.app .box9 input:focus {
+.app[data-night="0"] .box9 input {
+  background: var(--cd);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--c3);
+}
+.app .box9 input:focus,
+.app[data-night="0"] .box9 input:focus {
   box-shadow: inset 0 0 0 2px #8fe8cf;
 }
 .tk9 {
@@ -2483,4 +2489,68 @@ html[data-keys] .ph .term .xt {
   top: 0;
   width: 62px;
   height: 58px;
+}
+
+/* at work: the light of DevRex's visor runs over what was pressed, until the page shows what came of it
+   (ui/busy.ts). A switch has its knob over it. */
+[data-busy] {
+  cursor: progress;
+}
+:where([data-busy]) {
+  position: relative;
+}
+[data-busy]:not(.sw)::after,
+.sw[data-busy]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 46%;
+  height: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--light9) 58%, transparent) 50%,
+    transparent
+  );
+  box-shadow: none;
+  opacity: 1;
+  pointer-events: none;
+  transform: translateX(-140%) skewX(-16deg);
+  animation: atwork 1.05s 0.12s cubic-bezier(0.5, 0, 0.4, 1) infinite;
+}
+[data-busy] {
+  --light9: #5fe0bf;
+  overflow: clip;
+}
+.app[data-night="1"] .btn.p[data-busy] {
+  --light9: #fff;
+}
+[data-busy]:has(> .eyes)::after {
+  display: none;
+}
+@keyframes atwork {
+  to {
+    transform: translateX(260%) skewX(-16deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-busy] {
+    opacity: 0.55;
+  }
+  [data-busy]:not(.sw)::after,
+  .sw[data-busy]::before {
+    display: none;
+  }
+}
+.cmenu.seeks {
+  display: grid;
+  place-items: center;
+  height: 52px;
+}
+.search > .eyes {
+  width: 22px;
+  flex: none;
 }

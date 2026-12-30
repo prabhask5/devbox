@@ -12,6 +12,7 @@ import { startsWith } from "./model.tsx";
 import type { Picked } from "./model.tsx";
 import { Mood } from "./mood.tsx";
 import { Overlay } from "./kit.tsx";
+import { during } from "./busy.ts";
 
 const KINDS: AgentKind[] = ["cc", "cx", "oc", "tm"];
 const LAST = "devrex-last";
@@ -85,9 +86,13 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
   const place = repo === "" ? (repos[0]?.name ?? "") : repo;
   useEffect(() => {
     if (!looks || place === "") return;
-    backend.read<string[]>(`repos/${place}/branches`).then(know, () => {
-      know([]);
-    });
+    void during(
+      backend.read<string[]>(`repos/${place}/branches`).then(know, () => {
+        know([]);
+      }),
+      "",
+      true,
+    );
   }, [looks, place]);
   const mine = settings?.agents.find((a) => a.kind === kind);
   const models = mine?.models ?? [];
@@ -176,7 +181,7 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
             if (files.length === 0) return;
             e.preventDefault();
             for (const f of files)
-              backend.upload(f).then(
+              during(backend.upload(f)).then(
                 (id) => {
                   attach((l) => [...l, { src: URL.createObjectURL(f), id }]);
                 },

@@ -8,6 +8,7 @@ import { Avatar, ICON } from "../ui/icons.tsx";
 import { Block, Does, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
 import { WhileAsleep } from "../ui/shell.tsx";
 import { AsleepPill } from "./artifacts.tsx";
+import { Eyes } from "../ui/eyes.tsx";
 
 export function History(): JSX.Element {
   const { backend, phone } = useUi();
@@ -62,20 +63,27 @@ function Ended(): JSX.Element {
   const now = useNow(60_000);
   const [words, type] = useKept<string>("words", "");
   const [found, find] = useState<string[]>();
+  const [seeks, seek] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => backend.need("history"), []);
   useEffect(() => {
     if (words.trim() === "") {
       find(undefined);
+      seek(false);
       return;
     }
     let on = true;
+    seek(true);
     backend.read<string[]>(`history?q=${encodeURIComponent(words.trim())}`).then(
       (ids) => {
-        if (on) find(ids);
+        if (!on) return;
+        seek(false);
+        find(ids);
       },
       () => {
-        if (on) refused();
+        if (!on) return;
+        seek(false);
+        refused();
       },
     );
     return () => {
@@ -88,7 +96,7 @@ function Ended(): JSX.Element {
   return (
     <>
       <label class="search it">
-        {ICON.search}
+        {seeks ? <Eyes mood="work" /> : ICON.search}
         <input
           type="search"
           value={words}
