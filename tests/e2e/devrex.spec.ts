@@ -69,11 +69,11 @@ test("a message is written, sent and answered, and the terminal is the same sess
   await signedIn(page);
   await page.goto(DEV);
   await start(page, "say First");
-  await expect(page.getByText("First", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "First" })).toBeVisible();
   const box = page.getByPlaceholder("Message Claude Code");
   await box.fill("run echo one-$((1+1))\nsay Second");
   await page.getByRole("button", { name: "Send" }).click();
-  await expect(page.getByText("Second", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "Second" })).toBeVisible();
   await expect(page.getByText("echo one-$((1+1))").first()).toBeVisible();
   await page.getByRole("button", { name: "Terminal", exact: true }).click();
   await expect(page.getByLabel("Terminal", { exact: true }).last()).toBeVisible();
@@ -104,7 +104,7 @@ test("an artifact an agent writes opens beside its session, and what is typed in
   await page.goto(DEV);
   const plan = "printf '# Passkey plan\\n\\nWhy we do it.\\n\\n- [ ] First step\\n'";
   await start(page, `run ${plan} | devbox artifact new "Passkey plan"\nsay Written`);
-  await expect(page.getByText("Written", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "Written" })).toBeVisible();
   await page.goto(`${DEV}/artifacts`);
   await page.getByRole("button", { name: "Passkey plan", exact: true }).click();
   const part = page.locator("[data-artifact] [data-b]", { hasText: "Why we do it." });
@@ -149,7 +149,7 @@ test("devbox is put to sleep and woken, and what was read last stays without it"
   await signedIn(page);
   await page.goto(DEV);
   await start(page, "say Before the night");
-  await expect(page.getByText("Before the night", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "Before the night" })).toBeVisible();
   await page.goto(`${DEV}/devbox`);
   // Nothing is at work, so it is not asked twice.
   await page.getByRole("button", { name: "Put to sleep" }).click();
@@ -545,7 +545,7 @@ test("the pictures an agent took are looked at, commented on and sent back", asy
   const took = (grey: string): string =>
     `run python3 -c "${shot(grey)}" && devbox show --sweep /tmp/shots.json`;
   await start(page, `${took("40")}\n${took("200")}\nsay Look`);
-  await expect(page.getByText("Look", { exact: true })).toBeVisible();
+  await expect(page.locator(".say", { hasText: "Look" })).toBeVisible();
   await page.goto(`${page.url()}/screens`);
   const picture = page.getByRole("button", { name: /library, phone/i });
   await expect(picture).toBeVisible(); // of a page by night, which is what it opens on

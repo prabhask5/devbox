@@ -457,7 +457,7 @@ export function Menu({
   style = {},
 }: Kids & { close: () => void; class?: string; style?: Css }): JSX.Element {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const away = (e: PointerEvent): void => {
       if (e.target instanceof Node && box.current?.contains(e.target) !== true) close();
     };

@@ -178,12 +178,11 @@ function List({ artifacts }: { artifacts: ArtifactList }): JSX.Element {
   const { phone, backend, go, toast, refused } = useUi();
   const now = useNow();
   const [words, type] = useKept<string>("words", "");
-  const [chosen, pick] = useKept<string>("repo", "All");
+  const [repo, pick] = useKept<string>("repo", "All");
   const [bin, open] = useState(false);
   const [gone, hide] = useState<string[]>([]);
   const box = useRef<HTMLDivElement>(null);
   const repos = ["All", ...new Set(artifacts.list.map((d) => d.repo).filter((r) => r !== ""))];
-  const repo = repos.includes(chosen) ? chosen : "All";
   const q = words.trim().toLowerCase();
   const list = artifacts.list
     .filter((d) => !gone.includes(d.id) && (repo === "All" || d.repo === repo))
