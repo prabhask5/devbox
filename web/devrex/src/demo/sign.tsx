@@ -69,10 +69,14 @@ export function useSign(): [boolean, (is: boolean) => void] {
       if (e.key === "Escape") put(false);
       else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) away(e);
     };
-    addEventListener("pointerdown", away, true);
+    // At the end of the touch, or when it turns into scrolling: where something appears under a finger that is
+    // still down (the dot does), WebKit takes the touch for a look and the page never gets its click.
+    addEventListener("click", away, true);
+    addEventListener("pointercancel", away, true);
     addEventListener("keydown", typed, true);
     return () => {
-      removeEventListener("pointerdown", away, true);
+      removeEventListener("click", away, true);
+      removeEventListener("pointercancel", away, true);
       removeEventListener("keydown", typed, true);
     };
   }, [open]);

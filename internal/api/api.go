@@ -136,10 +136,12 @@ type API struct {
 
 	// One look at what is due at a time; when devbox was woken for a schedule, and when devrexd was
 	// last asked to start it.
-	web    *http.Client
-	vapid  *ecdsa.PrivateKey   // of its push notifications
-	lines  map[string]*watched // the open streams, by what "ready" called them
-	pushes sync.WaitGroup
+	web     *http.Client
+	vapid   *ecdsa.PrivateKey   // of its push notifications
+	lines   map[string]*watched // the open streams, by what "ready" called them
+	pushes  sync.WaitGroup
+	pushing sync.Mutex // guards ended, and that nothing joins pushes once they are waited for
+	ended   bool
 
 	dueNow            sync.Mutex
 	wokeFor, triedFor map[string]time.Time
@@ -204,6 +206,9 @@ func (a *API) Run(ctx context.Context) {
 	<-ctx.Done()
 	a.endLines()
 	all.Wait()
+	a.pushing.Lock()
+	a.ended = true
+	a.pushing.Unlock()
 	a.pushes.Wait()
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

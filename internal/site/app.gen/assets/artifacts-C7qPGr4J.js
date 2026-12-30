@@ -1,0 +1,1 @@
+export{t as COMMENTS}from"./Demo-laGBwwxi.js";

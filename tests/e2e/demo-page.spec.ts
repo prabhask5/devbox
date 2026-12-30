@@ -395,3 +395,22 @@ test("a phone on its side keeps everything clear of its camera, and dims all of 
   const dim = await page.locator(".ov.on").boundingBox();
   expect([dim?.x, dim?.width]).toEqual([0, 874]);
 });
+
+test("the first touch with a finger is the page's, with the sign open", async ({ page }) => {
+  test.skip(!phone(page), "a mouse loses no click");
+  await page.addInitScript(() => {
+    sessionStorage.setItem("devrex-opened", "1");
+  });
+  await page.goto(`${DEV}/demo`);
+  // Nothing of Playwright's before it but a wait: what it puts into a page to find something keeps WebKit
+  // from losing a touch.
+  await page.waitForTimeout(2500);
+  const at = await page.evaluate(() => {
+    const r = document.querySelector('.tab[data-p="/sessions"]')?.getBoundingClientRect();
+    return { x: (r?.x ?? 0) + 20, y: (r?.y ?? 0) + 20 };
+  });
+  await page.touchscreen.tap(at.x, at.y);
+  await page.waitForTimeout(800);
+  expect(page.url()).toBe(`${DEV}/demo/sessions`);
+  expect(await page.evaluate(() => document.querySelector(".demo-sign[data-open]"))).toBeNull();
+});
