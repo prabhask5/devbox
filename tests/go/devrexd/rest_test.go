@@ -554,6 +554,18 @@ func TestDocsAreKeptOnGitHub(t *testing.T) {
 		h.must(http.MethodGet, "repos", nil, &repos)
 		return repos.Artifacts != nil && repos.Artifacts.Waiting == 0
 	})
+	// Somebody changes the repository there, and what is written here goes there all the same.
+	desk := filepath.Join(h.home, "desk")
+	command(t, h.home, "git", "clone", "-q", far, desk)
+	h.write("desk/LICENSE", "Free\n")
+	command(t, desk, "git", "add", "LICENSE")
+	command(t, desk, "git", "-c", "user.name=Dev", "-c", "user.email=dev@example.com", "commit", "-qm", "A licence")
+	command(t, desk, "git", "push", "-q", "origin", "HEAD:main")
+	h.makeDoc("Next", "# Next\n")
+	h.until("GitHub to have both", 20e9, func() bool {
+		out, err := exec.Command("git", "-C", far, "ls-tree", "--name-only", "main").Output()
+		return err == nil && strings.Contains(string(out), "LICENSE") && strings.Contains(string(out), "next.md")
+	})
 	// GitHub is not there for a while.
 	if err := os.Rename(far, far+".away"); err != nil {
 		t.Fatal(err)
@@ -580,6 +592,28 @@ func TestDocsAreKeptOnGitHub(t *testing.T) {
 	if d := other.artifact("kept"); d.Title != "Kept" || d.Versions[0].Note != "First draft" {
 		t.Errorf("the artifact on the new devbox: %+v", d)
 	}
+}
+
+// The repository on GitHub may have a beginning of its own (somebody made it there, with a licence).
+func TestDocsJoinARepositoryThatHasAHistory(t *testing.T) {
+	h := start(t)
+	far, desk := filepath.Join(h.home, "github", "artifacts.git"), filepath.Join(h.home, "desk")
+	command(t, h.home, "git", "init", "-q", "--bare", "-b", "main", far)
+	command(t, h.home, "git", "clone", "-q", far, desk)
+	h.write("desk/LICENSE", "Free\n")
+	command(t, desk, "git", "add", "LICENSE")
+	command(t, desk, "git", "-c", "user.name=Dev", "-c", "user.email=dev@example.com", "commit", "-qm", "A licence")
+	command(t, desk, "git", "push", "-q", "origin", "HEAD:main")
+	h.makeDoc("Kept", "# Kept\n")
+	h.until("its repository", 10e9, func() bool {
+		return exec.Command("git", "-C", filepath.Join(h.home, "artifacts"), "rev-parse", "HEAD").Run() == nil
+	})
+	command(t, filepath.Join(h.home, "artifacts"), "git", "remote", "add", "origin", far)
+	h.makeDoc("Next", "# Next\n")
+	h.until("GitHub to have all of it", 20e9, func() bool {
+		out, err := exec.Command("git", "-C", far, "ls-tree", "--name-only", "main").Output()
+		return err == nil && strings.Contains(string(out), "LICENSE") && strings.Contains(string(out), "kept.md") && strings.Contains(string(out), "next.md")
+	})
 }
 
 // A connection is one sign-in for every agent, and no agent has its key.
