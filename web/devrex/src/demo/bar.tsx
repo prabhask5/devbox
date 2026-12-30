@@ -4,13 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { reduced } from "../motion.ts";
 import { real } from "./clock.ts";
-import { keep, read } from "./kept.ts";
 import { FOLD_MS, LINE_ROOM, boxAt, cornerAt, ease, farAt, partAt, pieces } from "./line.ts";
 import type { Box, Shape } from "./line.ts";
 import type { Player, Playing } from "./player.ts";
 
-/** It stays as it was from one journey to the next. */
-const FOLDED = "devrex-demo-folded";
 /** How quickly the line gets to where it should be, when it is somewhere else. */
 const CATCH_UP_MS = 160;
 /** At rest the line is a pixel further every second or so, and need not be drawn for every frame. */
@@ -20,13 +17,17 @@ export function Bar({
   player,
   playing,
   says,
+  folded,
+  fold,
 }: {
   player: Player;
   playing: Playing;
   says: string;
+  /** Only the dot is there, with the line as a ring in it. */
+  folded: boolean;
+  fold: (is: boolean) => void;
 }): JSX.Element {
   const root = useRef<HTMLDivElement>(null);
-  const [folded, setFolded] = useState(() => read<boolean>(FOLDED) === true);
   /** The part under the finger that is drawn along the line. */
   const [under, setUnder] = useState<number>();
   /** Going back goes to the one before: only right after the beginning. */
@@ -43,15 +44,13 @@ export function Bar({
 
   useLayoutEffect(() => {
     line.current.to = folded ? 1 : 0;
-    keep(FOLDED, folded);
   }, [folded]);
 
   useLayoutEffect(() => {
     const bar = root.current;
     const box = bar?.querySelector("rect");
     const face = bar?.querySelector<HTMLElement>(".face");
-    const sign = bar?.querySelector<SVGPathElement>(".stands");
-    if (bar == null || box == null || face == null || sign == null) return;
+    if (bar == null || box == null || face == null) return;
     let last = 0;
     let before = real.now();
     let frame = 0;
@@ -62,7 +61,15 @@ export function Bar({
           ? { x: 0, y: 0, w: 0, h: 0 }
           : { x: e.offsetLeft, y: e.offsetTop, w: e.offsetWidth, h: e.offsetHeight };
       };
-      shape.current = { bar: at(".face"), ring: at(".ring"), corner: 18 };
+      const dot = document.querySelector(".demo-dot span")?.getBoundingClientRect();
+      const own = bar.getBoundingClientRect();
+      const ring = {
+        x: (dot?.left ?? own.right) - own.left,
+        y: (dot?.top ?? own.top) - own.top,
+        w: dot?.width ?? 0,
+        h: dot?.height ?? 0,
+      };
+      shape.current = { bar: at(".face"), ring, corner: 18 };
       last = 0;
     };
     const set = (e: Element, name: string, value: string): void => {
@@ -116,14 +123,12 @@ export function Bar({
       pieces(form, e, ends, at.shown).forEach(({ all, done }, i) => {
         const [below, above] = [drawn[i * 2], drawn[i * 2 + 1]];
         if (below === undefined || above === undefined) return;
-        const thick = String((i === held ? 11 : 6) * (1 - e) + 4 * e);
+        const thick = String((i === held ? 11 : 6) * (1 - e) + 2 * e);
         set(below, "d", all);
         set(above, "d", done);
         set(below, "stroke-width", thick);
         set(above, "stroke-width", thick);
       });
-      set(sign, "transform", `translate(${String(x + w / 2)} ${String(y + h / 2)})`);
-      sign.style.opacity = player.playing?.held === true && e > 0.9 ? "1" : "0";
       setEarly(player.early("journey"));
     };
     measureUp();
@@ -138,8 +143,8 @@ export function Bar({
   const first = useRef(true);
   useEffect(() => {
     if (!first.current)
-      root.current
-        ?.querySelector<HTMLElement>(folded ? ".ring" : ".fold")
+      document
+        .querySelector<HTMLElement>(folded ? ".demo-dot" : ".demo-bar .fold")
         ?.focus({ preventScroll: true });
     first.current = false;
   }, [folded]);
@@ -166,7 +171,6 @@ export function Bar({
             <path key={`${name}-done`} class="done" />,
           ])}
         </g>
-        <path class="stands" d="M-3.5-7v14l10.5-7z" />
       </svg>
       <div class="face" inert={folded}>
         <div class="said-row">
@@ -186,7 +190,7 @@ export function Bar({
             kind="fold"
             sign="M20 4l-6 6M14 5v5h5M4 20l6-6M10 19v-5H5"
             does={() => {
-              setFolded(true);
+              fold(true);
             }}
           />
           <Key
@@ -267,15 +271,6 @@ export function Bar({
           }}
         />
       </div>
-      <button
-        type="button"
-        class="ring"
-        aria-label="Open the bar"
-        inert={!folded}
-        onClick={() => {
-          setFolded(false);
-        }}
-      />
     </div>
   );
 }

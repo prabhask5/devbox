@@ -93,15 +93,15 @@ test("back is a music player's: the one before only in the first three seconds",
   expect(goesBack(3000)).toBe(false);
 });
 
-test("the line lies along the foot of the bar, and is the outline of the ring", () => {
+test("the line lies along the foot of the bar, and is a ring in the dot", () => {
   const shape = {
     bar: { x: 8, y: 8, w: 386, h: 108 },
-    ring: { x: 346, y: 8, w: 48, h: 48 },
+    ring: { x: 372, y: 300, w: 20, h: 20 },
     corner: 18,
   };
   expect(boxAt(shape, 0)).toEqual(shape.bar);
   expect(boxAt(shape, 1)).toEqual(shape.ring);
-  expect([cornerAt(shape, 0), cornerAt(shape, 1)]).toEqual([18, 24]);
+  expect([cornerAt(shape, 0), cornerAt(shape, 1)]).toEqual([18, 10]);
   const points = (d: string): number[][] =>
     d
       .slice(1)
@@ -114,7 +114,7 @@ test("the line lies along the foot of the bar, and is the outline of the ring", 
   expect(open[1]?.done).not.toBe("");
   expect(pieces(shape, 0, [0.25, 1], 0.1)[1]?.done, "and not yet the second").toBe("");
   for (const [x = 0, y = 0] of points(pieces(shape, 1, [1], 1)[0]?.all ?? ""))
-    expect(Math.hypot(x - 370, y - 32)).toBeCloseTo(19, 0);
+    expect(Math.hypot(x - 382, y - 310)).toBeCloseTo(7.5, 0);
   // Half way it stays within what it is the line of.
   const half = boxAt(shape, 0.5);
   for (const [x = 0, y = 0] of points(pieces(shape, 0.5, [1], 1)[0]?.all ?? "")) {

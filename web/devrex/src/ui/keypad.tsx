@@ -78,6 +78,7 @@ export const placeOf = (key: string): { x: number; y: number } => {
 /** A passcode of digits: keys to tap, or the keyboard's own. The digits are never shown, and the
  * last one sends it: there is no button for that. */
 export function Keypad({
+  name = "Your passcode",
   digits,
   tried,
   busy,
@@ -86,6 +87,8 @@ export function Keypad({
   types,
   send,
 }: {
+  /** What is typed on it. */
+  name?: string;
   /** How many it has. */
   digits: number;
   tried: Tried;
@@ -163,7 +166,7 @@ export function Keypad({
     </button>
   );
   return (
-    <div class="keypad" aria-busy={busy}>
+    <div class="keypad" role="group" aria-label={name} aria-busy={busy}>
       <div
         key={tried.n}
         class={`dots9 ${tried.n > 0 ? "shake" : ""} ${busy ? "busy" : ""}`}
@@ -287,6 +290,7 @@ export function useChoice({
     pad: (
       <Keypad
         key={step}
+        name={step === "was" ? "Your passcode" : "The new passcode"}
         {...{ tried, busy }}
         digits={of}
         types={types}

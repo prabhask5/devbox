@@ -17,8 +17,9 @@ export interface Shape {
   corner: number;
 }
 export const FOLD_MS = 520;
-const RADIUS = 19;
 const STEPS = 120;
+/** How far the ring's middle line is inside the dot. */
+const RIM = 2.5;
 /** How far the line is from the bar's sides, and its middle from the bar's head. */
 const INSET = 16;
 const LINE_Y = 97;
@@ -45,7 +46,7 @@ export const cornerAt = ({ corner, ring }: Shape, e: number): number => mix(corn
 
 /** The whole line, as points, and how long it is. */
 function bend(shape: Shape, e: number, box: Box): { points: Point[]; length: number } {
-  const length = mix(shape.bar.w - INSET * 2, 2 * Math.PI * RADIUS, e);
+  const length = mix(shape.bar.w - INSET * 2, Math.PI * (shape.ring.w - RIM * 2), e);
   const turn = 2 * Math.PI * e;
   const from = -(turn / 2) * (1 - e);
   const points: Point[] = [[0, 0]];
@@ -61,11 +62,16 @@ function bend(shape: Shape, e: number, box: Box): { points: Point[]; length: num
   const [left, right] = [Math.min(...xs), Math.max(...xs)];
   const [top, foot] = [Math.min(...ys), Math.max(...ys)];
   // It never leaves its box: on the way it is drawn smaller, and further in.
-  const size = Math.min(1, (box.w - 10) / (right - left), (box.h - 10) / Math.max(foot - top, 1));
+  const rim = mix(5, RIM, e);
+  const size = Math.min(
+    1,
+    (box.w - rim * 2) / (right - left),
+    (box.h - rim * 2) / Math.max(foot - top, 1),
+  );
   const tall = ((foot - top) * size) / 2;
   const middle = Math.max(
-    box.y + tall + 5,
-    Math.min(box.y + box.h - tall - 5, mix(box.y + LINE_Y, box.y + box.h / 2, e)),
+    box.y + tall + rim,
+    Math.min(box.y + box.h - tall - rim, mix(box.y + LINE_Y, box.y + box.h / 2, e)),
   );
   return {
     length,
@@ -101,7 +107,8 @@ export interface Piece {
  */
 export function pieces(shape: Shape, e: number, ends: number[], far: number): Piece[] {
   const { points, length } = bend(shape, e, boxAt(shape, e));
-  const gap = GAP / length / 2;
+  // (In the dot it is one ring: there is no room for its parts.)
+  const gap = mix(GAP, 0, e) / length / 2;
   return ends.map((end, i) => {
     const start = ends[i - 1] ?? 0;
     const [from, to] = [start + gap, Math.max(start + gap + 0.001, end - gap)];

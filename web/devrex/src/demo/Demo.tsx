@@ -14,9 +14,11 @@ import { setPace, wind } from "./clock.ts";
 import "./demo.css";
 import { Hand, keyboardDown } from "./hand.ts";
 import { journeys } from "./journeys.tsx";
+import { keep, read } from "./kept.ts";
 import { leaveDemo } from "./on.ts";
 import { Player } from "./player.ts";
 import type { Card as Says } from "./player.ts";
+import { Dot, Sign, useAsked, useSign } from "./sign.tsx";
 import { World, now } from "./world.ts";
 import type { Push } from "./world.ts";
 
@@ -29,6 +31,8 @@ declare global {
 }
 
 const all = journeys();
+/** The bar stays folded or open from one journey to the next. */
+const FOLDED = "devrex-demo-folded";
 
 /** Lies over everything, the app's own sheets too. */
 const layer = document.createElement("div");
@@ -61,7 +65,15 @@ export default function start(root: HTMLElement): void {
 function Demo(): JSX.Element {
   const [turn, again] = useState(0);
   const [, draw] = useState(0);
-  const [listed, list] = useState(/^\/demo\/?$/.test(location.pathname));
+  const [listed, list] = useState(false);
+  const [opened, sign] = useSign();
+  const asked = useAsked();
+  const signed = opened || asked;
+  const [folded, setFolded] = useState(() => read<boolean>(FOLDED) === true);
+  const fold = (now: boolean): void => {
+    setFolded(now);
+    keep(FOLDED, now);
+  };
   const [rung, ring] = useState<Push & { n: number }>();
   const finger = useRef<HTMLSpanElement>(null);
   const ui = useRef<Ui>(undefined);
@@ -82,6 +94,9 @@ function Demo(): JSX.Element {
     ring((had) => (p === undefined ? undefined : { ...p, n: (had?.n ?? 0) + 1 }));
   };
   w.ui = () => ui.current;
+  w.showDemo = () => {
+    sign(true);
+  };
 
   const player = useRef<Player>(undefined);
   player.current ??= new Player({
@@ -128,6 +143,11 @@ function Demo(): JSX.Element {
       removeEventListener("keydown", typed, true);
     };
   }, [is === undefined]);
+  // What a journey showed of night and day was not its viewer's choice, who has it back now.
+  useEffect(() => {
+    w.plays = is !== undefined;
+    if (!w.plays && w.store.state.settings?.look !== w.viewers) w.settings({ look: w.viewers });
+  }, [is === undefined]);
   const begin = (journey: number, part?: number): void => {
     list(false);
     play.start(journey, part);
@@ -157,6 +177,14 @@ function Demo(): JSX.Element {
             />
           )}
           <span class="finger" ref={finger} />
+          <Dot
+            name={is === undefined ? "Demo" : "Open the bar"}
+            there={is === undefined ? !signed && !listed : folded}
+            open={() => {
+              if (is === undefined) sign(true);
+              else fold(false);
+            }}
+          />
           {is === undefined ? (
             <>
               {listed ? (
@@ -167,22 +195,18 @@ function Demo(): JSX.Element {
                   }}
                 />
               ) : null}
-              <div class="demo-slip" role="region" aria-label="The demo">
-                <span>Demo</span>
-                <button
-                  type="button"
-                  class="show"
-                  aria-expanded={listed}
-                  onClick={() => {
-                    list(!listed);
-                  }}
-                >
-                  {listed ? "Close" : "Journeys"}
-                </button>
-                <button type="button" class="out" onClick={leaveDemo}>
-                  Exit
-                </button>
-              </div>
+              <Sign
+                open={signed && !listed}
+                code={asked ? w.passcode : undefined}
+                journeys={() => {
+                  sign(false);
+                  list(true);
+                }}
+                exit={leaveDemo}
+                away={() => {
+                  sign(false);
+                }}
+              />
             </>
           ) : (
             <>
@@ -202,6 +226,8 @@ function Demo(): JSX.Element {
                 player={play}
                 playing={is}
                 says={all[is.journey]?.steps[play.at()]?.says ?? ""}
+                folded={folded}
+                fold={fold}
               />
             </>
           )}
@@ -247,6 +273,22 @@ function List({
   const on = left === undefined ? undefined : all[left.journey];
   useEffect(() => {
     at.current?.focus({ preventScroll: true });
+    // It stands where every page does: on a computer beside the sidebar, which goes on leading.
+    const place = (): void => {
+      const main = document.querySelector("#app .main")?.getBoundingClientRect();
+      at.current?.style.setProperty("left", `${String(main?.left ?? 0)}px`);
+    };
+    place();
+    addEventListener("resize", place);
+    const beside = (e: Event): void => {
+      if (e.isTrusted && !(e.target instanceof Element && e.target.closest(".demo-layer") !== null))
+        close();
+    };
+    addEventListener("pointerdown", beside, true);
+    return () => {
+      removeEventListener("resize", place);
+      removeEventListener("pointerdown", beside, true);
+    };
   }, []);
   return (
     <section
@@ -258,7 +300,12 @@ function List({
         if (e.key === "Escape") close();
       }}
     >
-      <h1>Journeys</h1>
+      <header>
+        <h1>Journeys</h1>
+        <button type="button" class="shut" onClick={close}>
+          Close
+        </button>
+      </header>
       <p>
         All of DevRex, as you would come by it. They play by themselves. Touch the page, and it
         stands still.

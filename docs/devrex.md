@@ -2,7 +2,7 @@
 
 DevRex is the app you use your devbox through: agent sessions with a chat and a live terminal, plain terminals, artifacts you write together with agents, and what the devbox is doing. It is a website at `dev.<domain>`, and the same website installed on your phone. `devbox up` sets it up; there is nothing else to install.
 
-`https://dev.<domain>/demo` is DevRex with invented work, for anyone to look at. It plays **journeys**: stories that go through every page, message and movement, each a few minutes long. A bar says what happens and has the keys of a music player; touch the page and it stands still. *Stop* leaves you where the journey was, to press everything yourself. The demo lasts until you press **Exit** or close the tab, and *Settings, Demo mode* opens it too.
+`https://dev.<domain>/demo` is DevRex with invented work, for anyone to look at. A dot at the right edge is all there is of the demo beside the app: it opens a sign with its **Journeys** and **Exit**. It plays **journeys**: stories that go through every page, message and movement, each a few minutes long. A bar says what happens and has the keys of a music player; touch the page and it stands still. *Collapse* folds the bar into the dot, and *Stop* leaves you where the journey was, to press everything yourself. The demo lasts until you press **Exit** or close the tab, and *Settings, Demo mode* opens it too.
 
 ## Getting in
 
@@ -71,7 +71,7 @@ Each kind comes at once, batched every 30 minutes, or not at all. In the quiet h
 | **Repositories** | each with its last sync, *Sync now*, and where artifacts are backed up |
 | **Terminal keys** | the eight keys above the phone's keyboard |
 | **devbox** | its size, when it sleeps, its version |
-| **Demo mode** | opens the demo in this tab |
+| **Demo mode** | opens the demo in this tab; in the demo, its sign |
 
 ## Where heavy work runs
 

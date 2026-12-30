@@ -7,6 +7,7 @@ import { expect, test } from "@playwright/test";
 import type { BrowserContextOptions, Page } from "@playwright/test";
 import ts from "typescript";
 import { DEV } from "./stack.ts";
+import { underDot } from "./player.ts";
 import type { Player } from "./player.ts";
 
 const SRC = join(import.meta.dirname, "../../web/devrex/src");
@@ -202,7 +203,12 @@ async function plays(page: Page, i: number, name: string): Promise<string[]> {
     w.journeysPace(6);
     w.journeys.start(n);
   }, i);
+  const there = new Map<string, number>();
   for (;;) {
+    // What only comes by, a page that is pushed in, is not under it.
+    const covered = await page.evaluate(underDot);
+    for (const c of there.keys()) if (!covered.includes(c)) there.delete(c);
+    for (const c of covered) there.set(c, (there.get(c) ?? 0) + 1);
     const is = await page.evaluate((n) => {
       const { playing, missed } = (window as unknown as Player).journeys;
       const says = document.querySelector(".demo-bar p span");
@@ -218,6 +224,7 @@ async function plays(page: Page, i: number, name: string): Promise<string[]> {
     const where = `“${name}”, step ${String(is.step + 1)}`;
     for (const m of is.missed) wrong.add(m);
     if (is.over) return [...wrong];
+    for (const [c, times] of there) if (times > 3) wrong.add(`${where}: under the dot: ${c}`);
     if (is.wide > 0) wrong.add(`${where}: wider than the screen`);
     if (is.away < 0) wrong.add(`${where}: the page was scrolled away`);
     if (is.lines > 2.5) wrong.add(`${where}: its sentence has more than two lines`);
