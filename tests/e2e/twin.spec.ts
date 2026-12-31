@@ -108,25 +108,17 @@ const differs = (
       let n = 0;
       let top = -1;
       let bottom = 0;
+      // Each pixel with those round it: a letter that was smoothed half a pixel to the side is the same letter,
+      // and one that stands a pixel further is not.
       const { width, height } = x;
-      const apart = (i: number, k: number): number =>
-        Math.max(
-          Math.abs((x.data[i] ?? 0) - (y.data[k] ?? 0)),
-          Math.abs((x.data[i + 1] ?? 0) - (y.data[k + 1] ?? 0)),
-          Math.abs((x.data[i + 2] ?? 0) - (y.data[k + 2] ?? 0)),
-        );
-      // The same letter may be smoothed half a pixel to the side: what is right beside it counts as it.
-      const beside = (i: number): boolean => {
-        const at = i / 4;
-        for (const dy of [-1, 0, 1])
-          for (const dx of [-1, 0, 1]) {
-            const k = at + dy * width + dx;
-            if (k >= 0 && k < width * height && apart(i, k * 4) <= 40) return true;
-          }
-        return false;
+      const soft = ({ data }: ImageData, i: number): number => {
+        let sum = 0;
+        for (const dy of [-width, 0, width])
+          for (const dx of [-1, 0, 1]) sum += data[i + 4 * (dy + dx)] ?? 0;
+        return sum / 9;
       };
-      for (let i = 0; i < x.data.length; i += 4) {
-        if (apart(i, i) <= 24 || beside(i)) continue;
+      for (let i = 4 * (width + 1); i < 4 * width * (height - 1); i += 4) {
+        if ([0, 1, 2].every((c) => Math.abs(soft(x, i + c) - soft(y, i + c)) <= 40)) continue;
         n++;
         const row = Math.floor(i / 4 / width);
         if (top < 0) top = row;
