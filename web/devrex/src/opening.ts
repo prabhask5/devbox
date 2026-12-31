@@ -3,8 +3,6 @@
 // (icon-day.svg). The page behind it is made meanwhile, on another thread than the one that draws.
 import type { Said, Size } from "./opening-draw.ts";
 
-const ONCE = "devrex-opened";
-
 interface Run {
   fit: (to: Size) => void;
   stop: () => void;
@@ -72,8 +70,11 @@ export function plays(over: () => void = () => undefined): Promise<void> {
   const says = (what: Said | "failed"): void => {
     if (gone) return;
     if (what === "drawn") {
-      cv.dataset.drawn = "";
       seen();
+      // (Drawn is not shown yet: Safari shows a worker's canvas when the page has a moment for it, and
+      // until then there would be a hole. It is seen through much later.)
+      const it = cv;
+      setTimeout(() => (it.dataset.drawn = ""), 400);
     }
     // From here on something of the page is seen through it, and DevRex on it moves again (hidden()).
     else if (what === "through") root.dataset.opening = "through";
@@ -118,18 +119,10 @@ export function plays(over: () => void = () => undefined): Promise<void> {
   return first;
 }
 
-/** Only when the app is started: from the Home Screen, or at its first page in a new tab. Not when a
- * tab is loaded again, and not for whoever follows a link to one of its pages. The page is made once
- * its first frame is there. */
-export async function opens(base: string): Promise<void> {
-  try {
-    if (sessionStorage.getItem(ONCE) !== null) return;
-    sessionStorage.setItem(ONCE, "1");
-  } catch {
-    return;
-  }
-  const app = matchMedia("(display-mode: standalone)").matches;
-  const first = location.pathname.replace(/\/$/, "") === base && document.referrer === "";
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches || document.hidden) return;
-  if (app || first) await plays();
+/** Goes on with the opening that the page began before anything of the app was there (index.html): only
+ * when the app is started, from the Home Screen or at its first page in a new tab. Not when a tab is
+ * loaded again, and not for whoever follows a link to one of its pages. The page is made once its first
+ * frame is there. */
+export async function opens(): Promise<void> {
+  if (document.documentElement.dataset.opening !== undefined) await plays();
 }

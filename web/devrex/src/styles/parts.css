@@ -831,7 +831,7 @@ html[data-keys] .ph .slips {
   display: grid;
   justify-items: center;
   width: 100%;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   user-select: none;
 }
 .dots9 {
@@ -2322,13 +2322,8 @@ html[data-keys] .ph .slips {
   height: 90%;
   aspect-ratio: 380/356;
 }
-/* From an iPhone's launch picture on, all that is seen until it has played is its green. */
-@media (display-mode: standalone) {
-  html:not([data-night]),
-  html:not([data-night]) body {
-    background: #8fe8cf;
-  }
-}
+/* From an iPhone's launch picture on, all that is seen until it has played is its green (index.html
+   paints it with the page's first bytes). */
 html[data-opening],
 html[data-opening] body {
   background: #8fe8cf;
