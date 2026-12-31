@@ -20,8 +20,10 @@
     <title>DevRex</title>
     <!-- The first frame, before a file of the app is there. A colour and nothing else: iOS takes its picture
          of the launch away as soon as a page has something in it, and does not wait until that is shown. What
-         is not painted by then is a black screen between two green ones. -->
-    <style>html{background:#0e1225}html[data-night="0"]{background:#eceef6}html[data-opening]{background:#8fe8cf}</style>
+         is not painted by then is a black screen between two green ones, or a white one. And Safari holds
+         back what it paints until a page has 200 letters: `.first` has them, in no colour. main.tsx takes
+         them out. -->
+    <style>html{background:#0e1225}html[data-night="0"]{background:#eceef6}html[data-opening]{background:#8fe8cf}.first{color:#0000;font-size:1px;position:fixed;inset:0 auto auto 0}</style>
   </head>
   <body>
     <script>
@@ -49,8 +51,11 @@
         root.dataset.opening = "";
       })();
     </script>
+    <i class="first" aria-hidden="true"
+      >....................................................................................................................................................................................................................................................................</i
+    >
     <div id="app"></div>
-    <link rel="stylesheet" crossorigin href="./assets/index-B7ZUe0vB.css">
-    <script type="module" crossorigin src="./assets/index-B6JTlBWg.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-bAJOMAVR.css">
+    <script type="module" crossorigin src="./assets/index-BZyFlvvD.js"></script>
   </body>
 </html>

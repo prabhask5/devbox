@@ -471,6 +471,9 @@ html[data-keys] .fade {
   bottom: 24px;
   display: grid;
   justify-items: center;
+  /* It goes above a sheet and the box that is written in (slip.tsx), and no higher than this. */
+  scroll-padding-top: calc(var(--top) + 8px);
+  transition: transform 0.35s var(--sp);
 }
 .app.over > .slips,
 .slips {
@@ -492,9 +495,6 @@ html:has(.app > .side):has(.full) .app:not(.ph) .slips {
 html:has(.app.detail) .ph .slips,
 html:has(.full) .ph .slips {
   bottom: calc(var(--sab) + 14px);
-}
-html:has(.app.detail .comp) .ph .slips {
-  bottom: calc(var(--sab) + 128px);
 }
 html:has(.app.detail :is(.vp.dv, .rdc)) .ph .slips {
   bottom: calc(var(--foot) + 70px);
@@ -2136,6 +2136,10 @@ html[data-keys] .ph .slips {
 .st9 .search {
   margin-bottom: 10px;
 }
+/* (Nothing is above it in there that it could be drawn up to.) */
+.sheet .ways9 > .sub2 {
+  margin: 10px 0 14px;
+}
 .ways9 {
   max-height: 46vh;
   overflow-y: auto;
@@ -2683,4 +2687,9 @@ html[data-keys] .ph .term .xt {
 .search > .eyes {
   width: 22px;
   flex: none;
+}
+
+/* a second line that is one short word looks like a mistake */
+.app :is(.srow, .nt, .need, .hc, .slip, .empty, .sheet, .srch) :is(p, small, .sub2) {
+  text-wrap: pretty;
 }

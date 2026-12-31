@@ -342,7 +342,7 @@ export function Away({ line, seen }: { line: LineState; seen: number }): JSX.Ele
   const { backend } = useUi();
   const now = useNow();
   const before = useRef<LineState>("live");
-  const age = span(now - seen).replace(/ min$/, " minutes");
+  const age = span(now - seen).replace(/ min$/, now - seen < 120_000 ? " minute" : " minutes");
   useEffect(() => {
     const was = before.current;
     before.current = line;

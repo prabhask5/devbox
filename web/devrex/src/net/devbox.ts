@@ -11,7 +11,7 @@ import { Line } from "./line.ts";
 import type { Event } from "./line.ts";
 import { makePasskey, usePasskey } from "./passkey.ts";
 import { glow } from "./glow.ts";
-import { subscribe } from "./push.ts";
+import { subscribe, unsubscribe } from "./push.ts";
 import { lookForNew, seen } from "./worker.ts";
 import { keepLook } from "../viewport.ts";
 import { Wire } from "./wire.ts";
@@ -848,8 +848,13 @@ export class Devbox implements Backend {
       case "agent-cancel":
         return call("DELETE", `agents/${a.kind}/in`);
       case "pushes":
-        await subscribe(http);
-        return {};
+        return this.then(a.on ? subscribe(http) : unsubscribe(http), "devices");
+      case "push-test":
+        // One that turns out to be known nowhere is off from then on.
+        return call("POST", "push/test").catch(async (e: unknown) => {
+          await this.fetch("devices");
+          throw e;
+        });
       case "set":
         return this.set(a.key, a.value);
       case "artifact-new":

@@ -58,7 +58,7 @@ An artifact is a Markdown file in `~/artifacts` on the devbox, with every versio
 | **Sleep and wake** | the devbox goes to sleep in a minute, or was put to sleep; or something other than the device in your hand woke it, with what it was and how long it took |
 | **System** | the devbox is nearly full, or was kept awake for hours by a program; an agent hit a usage limit; an update failed; a device signed in |
 
-Each kind comes at once, batched every 30 minutes, or not at all, at every hour. Nothing is sent about what is in front of you on a screen.
+*Settings, Notifications, On this device* turns all of them on or off for the device in your hand, and *Send a test* sends one there at once. Each kind comes at once, batched every 30 minutes, or not at all, at every hour. Nothing is sent about what is in front of you on a screen.
 
 **A tap on "devbox is going to sleep" keeps it awake**, as the notification says, until its memory begins to be saved. Later the tap only shows how it stands, and never wakes it. The device you press *Put to sleep* or *Wake* on is told nothing of its own press; your others are. Of several sleeps and wakes only the last one stays on the Lock Screen.
 

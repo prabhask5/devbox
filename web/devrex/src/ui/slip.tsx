@@ -1,5 +1,5 @@
-import type { JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import type { JSX, RefObject } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { after, later, reduced } from "../motion.ts";
 import { Eyes } from "./eyes.tsx";
 import type { Mood } from "./eyes.tsx";
@@ -45,6 +45,61 @@ export const silence = (): void => {
   change([]);
 };
 
+/** How much is left between the two. */
+const APART = 12;
+
+/** Keeps a slip above what its user has in hand, a sheet or the box that is written in, while that grows, goes away or something else comes. */
+function useAbove(slip: number | undefined): RefObject<HTMLDivElement | null> {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const b = box.current;
+    const app = b?.offsetParent;
+    if (slip === undefined || b === null || app === null || app === undefined) return;
+    let frame = 0;
+    const sizes = new ResizeObserver(() => {
+      soon();
+    });
+    const place = (): void => {
+      frame = 0;
+      const { bottom, scrollPaddingTop } = getComputedStyle(b);
+      const foot = app.getBoundingClientRect().bottom - parseFloat(bottom);
+      let top = foot;
+      for (const e of document.querySelectorAll<HTMLElement>(
+        ".ph .ov.on:not(.out) .sheet, .app.ph .comp",
+      )) {
+        sizes.observe(e);
+        // A sheet that is just coming up is further down than it will stand.
+        const over = e.closest(".ov");
+        top = Math.min(
+          top,
+          over === null
+            ? e.getBoundingClientRect().top - APART
+            : over.getBoundingClientRect().bottom - e.offsetHeight - APART,
+        );
+      }
+      // Above a sheet as tall as the screen there is no room: then it is at the very top.
+      const room = Math.max(0, foot - b.offsetHeight - parseFloat(scrollPaddingTop));
+      const lift = Math.min(foot - top, room);
+      b.style.transform = lift > 0 ? `translateY(${String(-lift)}px)` : "";
+    };
+    const soon = (): void => {
+      if (frame === 0) frame = requestAnimationFrame(place);
+    };
+    const comes = new MutationObserver(soon);
+    b.style.transition = "none";
+    place();
+    b.getBoundingClientRect(); // there from the first, and only what comes later moves it
+    b.style.transition = "";
+    comes.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      sizes.disconnect();
+      comes.disconnect();
+    };
+  }, [slip]);
+  return box;
+}
+
 /** Where they show: the first that goes by itself, else the last that waits for its user. */
 export function Slips(): JSX.Element {
   const [, again] = useState(0);
@@ -59,6 +114,7 @@ export function Slips(): JSX.Element {
     };
   }, []);
   const now = waiting.find((m) => m.ms !== undefined) ?? waiting.at(-1);
+  const above = useAbove(now?.id);
   const go = (m: Said): void => {
     leave(m.id);
     after(reduced() ? 0 : 220, () => {
@@ -72,7 +128,7 @@ export function Slips(): JSX.Element {
     });
   }, [now?.id]);
   return (
-    <div class="slips" role="status" aria-live="polite">
+    <div class="slips" role="status" aria-live="polite" ref={above}>
       {now === undefined ? null : (
         <div key={now.id} class={`slip ${leaves === now.id ? "out" : ""}`} data-mood={now.mood}>
           <Eyes mood={now.mood ?? "calm"} />

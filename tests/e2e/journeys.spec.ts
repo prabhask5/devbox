@@ -7,7 +7,7 @@ import { expect, test } from "@playwright/test";
 import type { BrowserContextOptions, Page } from "@playwright/test";
 import ts from "typescript";
 import { DEV } from "./stack.ts";
-import { aside, underDot } from "./player.ts";
+import { aside, faults, underDot } from "./player.ts";
 import type { Player } from "./player.ts";
 
 const SRC = join(import.meta.dirname, "../../web/devrex/src");
@@ -127,7 +127,11 @@ function sentences(): string[] {
 const SAYS = sentences();
 
 type What = "says" | "moves" | "scenes";
-const seen: Record<What, Set<string>> = { says: new Set(), moves: new Set(), scenes: new Set() };
+const seen: Record<What, Set<string>> = {
+  says: new Set(),
+  moves: new Set(),
+  scenes: new Set(),
+};
 /** Writes down what shows, for as long as the page is open. */
 async function watch(page: Page): Promise<void> {
   await page.exposeFunction("saw", (what: What, them: string[]) => {
@@ -211,7 +215,7 @@ async function plays(page: Page, i: number, name: string): Promise<string[]> {
     for (const c of there.keys()) if (!covered.includes(c)) there.delete(c);
     for (const c of covered) there.set(c, (there.get(c) ?? 0) + 1);
     // What moves to its place is not there yet.
-    const beside = await page.evaluate(aside);
+    const beside = [...(await page.evaluate(aside)), ...(await page.evaluate(faults))];
     for (const c of off.keys()) if (!beside.includes(c)) off.delete(c);
     for (const c of beside) off.set(c, (off.get(c) ?? 0) + 1);
     const is = await page.evaluate((n) => {
@@ -291,7 +295,10 @@ test("the journeys play to their ends, and show everything the app has", async (
       const own = await context.newPage();
       const bad = await plays(own, it[0], it[1].name);
       if (bad.length > 0)
-        await info.attach(it[1].name, { body: await own.screenshot(), contentType: "image/png" });
+        await info.attach(it[1].name, {
+          body: await own.screenshot(),
+          contentType: "image/png",
+        });
       wrong.push(...bad);
       await context.close();
     }

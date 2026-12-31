@@ -13,7 +13,7 @@ var errRemoved = errors.New("this device was removed")
 
 func (a *API) getDevices(w http.ResponseWriter, r *http.Request, v *visitor) {
 	list := []devapi.Device{}
-	rows, err := a.db.QueryContext(r.Context(), `SELECT id, name, how, kind, seen FROM devices ORDER BY id = ? DESC, seen DESC`, v.device)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT id, name, how, kind, seen, push <> '' FROM devices ORDER BY id = ? DESC, seen DESC`, v.device)
 	if err != nil {
 		a.failed(w, r, err)
 		return
@@ -21,7 +21,7 @@ func (a *API) getDevices(w http.ResponseWriter, r *http.Request, v *visitor) {
 	defer rows.Close() //nolint:errcheck // read to its end below
 	for rows.Next() {
 		var d devapi.Device
-		if err := rows.Scan(&d.ID, &d.Name, &d.How, &d.Kind, &d.Seen); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.How, &d.Kind, &d.Seen, &d.Rings); err != nil {
 			a.failed(w, r, err)
 			return
 		}

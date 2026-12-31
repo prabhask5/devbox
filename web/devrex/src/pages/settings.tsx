@@ -8,7 +8,7 @@ import type { Bot, Settings as All, When } from "../types.ts";
 import { Empty } from "../ui/empty.tsx";
 import { Eyes, Wait } from "../ui/eyes.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
-import { Choice, Head, Page, ShapeHead, Switch, css } from "../ui/kit.tsx";
+import { Choice, Does, Head, Page, ShapeHead, Switch, css } from "../ui/kit.tsx";
 import { EffortDial, ModelList, effortName, modelName, startsWith, used } from "../ui/model.tsx";
 import type { Picked } from "../ui/model.tsx";
 import { Card, Choose, Row } from "../ui/rows.tsx";
@@ -246,10 +246,62 @@ function Notifications({ all }: { all: All }): JSX.Element {
     );
   };
   return (
+    <>
+      <Rings all={all} />
+      <Card title="What rings" note="On every device that has notifications on.">
+        {when("needs", "Needs you", "An agent asks, or stops for you")}
+        {when("power", "Sleep and wake", "It is about to sleep, or something else woke it")}
+        {when("system", "System", "devbox full, usage limits, new sign-ins")}
+      </Card>
+    </>
+  );
+}
+
+/** Whether this device gets any at all, and one to see that they come. */
+function Rings({ all }: { all: All }): JSX.Element {
+  const { backend, toast, refused, store } = useUi();
+  const here = all.devices.find((d) => d.here);
+  const on = here?.rings === true;
+  return (
     <Card>
-      {when("needs", "Needs you", "An agent asks, or stops for you")}
-      {when("power", "Sleep and wake", "It is about to sleep, or something else woke it")}
-      {when("system", "System", "devbox full, usage limits, new sign-ins")}
+      <Row
+        icon={ICON.bell}
+        title="On this device"
+        about={on ? "They come with DevRex closed, too." : "Off. Nothing rings here."}
+      >
+        <Switch
+          label="Notifications on this device"
+          on={on}
+          set={(rings) => {
+            const devices = all.devices.map((d) => (d.here ? { ...d, rings } : d));
+            store.set({ settings: { ...all, devices } });
+            backend.act({ do: "pushes", on: rings }).then(
+              () => {
+                toast(rings ? "Notifications are on" : "Notifications are off here");
+              },
+              () => {
+                const now = store.state.settings;
+                if (now !== undefined) store.set({ settings: { ...now, devices: all.devices } });
+                refused();
+              },
+            );
+          }}
+        />
+      </Row>
+      {on ? (
+        <Row title="Try it" about="One comes at once, whatever is chosen below.">
+          <Does
+            class="btn"
+            does={() =>
+              backend.act({ do: "push-test" }).catch(() => {
+                refused();
+              })
+            }
+          >
+            Send a test
+          </Does>
+        </Row>
+      ) : null}
     </Card>
   );
 }

@@ -9,6 +9,10 @@ import "./styles/parts.css";
 import { launchImage, paintFirst, roomForKeyboard, wholeScreen } from "./viewport.ts";
 
 const root = document.getElementById("app");
+/** From here on there is something else on the page (index.html). */
+const begun = (): void => {
+  document.querySelector(".first")?.remove();
+};
 paintFirst();
 roomForKeyboard();
 wholeScreen();
@@ -25,6 +29,7 @@ else if (root !== null && api === "" && isDemo(location.pathname)) {
     .then(() => import("./demo/Demo.tsx"))
     .then(({ default: start }) => {
       start(root);
+      begun();
     });
 } else if (root !== null) {
   const open = api === "" ? opens() : undefined;
@@ -32,6 +37,7 @@ else if (root !== null && api === "" && isDemo(location.pathname)) {
   const front = Promise.resolve(open).then(() => import("./pages/front.tsx"));
   void Promise.all([front, asked()]).then(([{ Front }, at]) => {
     render(<Front api={at} beside={api !== ""} />, root);
+    begun();
   });
 }
 

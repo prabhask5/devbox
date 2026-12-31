@@ -189,6 +189,8 @@ type Device struct {
 	Kind string `json:"kind"`
 	Here bool   `json:"here"`
 	Seen int64  `json:"seen"`
+	// Rings: notifications go to it.
+	Rings bool `json:"rings"`
 }
 
 // Passkey is one of the user's.

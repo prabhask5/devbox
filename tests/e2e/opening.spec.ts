@@ -74,7 +74,12 @@ async function seen(page: Page): Promise<string> {
 
 test("the first frame is the opening's green, before a file of the app has come", async ({
   page,
+  browserName,
 }) => {
+  test.skip(
+    browserName === "webkit",
+    "Playwright takes no picture in WebKit while a script is on its way; filmed on an iPhone",
+  );
   let goes = (): void => undefined;
   const held = new Promise<void>((r) => (goes = r));
   await page.route("**/assets/**", async (route) => {

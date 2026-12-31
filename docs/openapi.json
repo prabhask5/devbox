@@ -664,6 +664,9 @@
           "name": {
             "type": "string"
           },
+          "rings": {
+            "type": "boolean"
+          },
           "seen": {
             "type": "integer"
           }
@@ -674,6 +677,7 @@
           "id",
           "kind",
           "name",
+          "rings",
           "seen"
         ],
         "type": "object"
@@ -4581,6 +4585,32 @@
           }
         ],
         "summary": "Sends notifications to this browser."
+      }
+    },
+    "/api/v1/push/test": {
+      "post": {
+        "operationId": "postPushTest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Sends one to this browser, and answers whether its push service took it."
       }
     },
     "/api/v1/repos": {

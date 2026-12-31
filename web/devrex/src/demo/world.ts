@@ -335,7 +335,15 @@ export const settings = (): Settings => ({
     { id: "sentry", name: "Sentry", state: "out" },
   ],
   devices: [
-    { id: "d1", name: "Safari on iPhone", how: "Passcode", kind: "phone", here: true, seen: START },
+    {
+      id: "d1",
+      name: "Safari on iPhone",
+      how: "Passcode",
+      kind: "phone",
+      here: true,
+      seen: START,
+      rings: true,
+    },
     {
       id: "d2",
       name: "Chrome on MacBook",
@@ -1175,6 +1183,20 @@ export class World implements Backend {
       case "device-out":
         this.settings({
           devices: (this.store.state.settings?.devices ?? []).filter((d) => d.id !== a.id),
+        });
+        break;
+      case "pushes":
+        this.settings({
+          devices: (this.store.state.settings?.devices ?? []).map((d) =>
+            d.here ? { ...d, rings: a.on } : d,
+          ),
+        });
+        break;
+      case "push-test":
+        this.rings({
+          title: "Notifications work",
+          body: "This is how DevRex reaches this device.",
+          path: "/settings/notifications",
         });
         break;
       case "device-add":

@@ -24,3 +24,11 @@ export async function subscribe(http: Http): Promise<void> {
     }));
   await http.call("PUT", "push", now.toJSON());
 }
+
+/** No more of them to this browser, which forgets where they were sent. */
+export async function unsubscribe(http: Http): Promise<void> {
+  await http.call("DELETE", "push");
+  if (!("serviceWorker" in navigator)) return;
+  const worker = await navigator.serviceWorker.getRegistration();
+  await (await worker?.pushManager.getSubscription())?.unsubscribe().catch(() => false);
+}
