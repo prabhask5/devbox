@@ -436,15 +436,25 @@ html[style*="--screen"]:not([data-keys]) .app {
 }
 .fab.wakes {
   background: linear-gradient(#f9e3b3, #edc878);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.5),
+    inset 0 -3px 0 rgb(90 60 6 / 0.2),
+    0 16px 30px -12px rgb(4 6 16 / 0.8);
+}
+/* It calls: a ring as large as the key, that grows by 7px and goes back under it. */
+.fab.wakes::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -7px;
+  border-radius: 28px;
+  background: rgb(243 213 150 / 0.16);
+  transform: scale(0.816);
   animation: calls9 2.6s ease-in-out infinite;
 }
 @keyframes calls9 {
   50% {
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.5),
-      inset 0 -3px 0 rgb(90 60 6 / 0.2),
-      0 0 0 7px rgb(243 213 150 / 0.16),
-      0 16px 30px -12px rgb(4 6 16 / 0.8);
+    transform: none;
   }
 }
 .detail .tabs,

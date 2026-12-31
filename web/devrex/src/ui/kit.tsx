@@ -54,7 +54,7 @@ export function Choice<T extends string>({
       placed.current = true;
     }
   };
-  useLayoutEffect(place, [value, options.length]);
+  useLayoutEffect(place, [value, options.length, lit]);
   useSize(box, place);
   return (
     <span class={name} ref={box} data-fl={many ? "" : undefined}>
