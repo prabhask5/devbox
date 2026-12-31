@@ -151,7 +151,8 @@ function Messages({
       <div class="push">
         {sub !== undefined &&
         (s.state === "run"
-          ? items.every((i) => i.k === "you")
+          ? // (A second message, or an answer, is said to an agent that is there.)
+            items.length < 2 && items.every((i) => i.k === "you")
           : items.length === 0 && more.length === 0) ? (
           <First s={s} />
         ) : null}

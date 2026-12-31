@@ -958,6 +958,55 @@ html[data-keys] .ph .slips {
 .pk9 {
   margin-top: 16px;
 }
+/* a phone upright: the picture gives way, so that every key and the passkey under them are in sight.
+ * It asks for the room inside the page's edges: the camera and the home bar take some, and Safari's
+ * own bars take more. */
+.ph .door {
+  container: door / size;
+}
+@media (min-height: 531px) {
+  @container door (height < 684px) {
+    .door .dock {
+      zoom: 0.84;
+    }
+  }
+  @container door (height < 748px) {
+    .view9:has(+ .keypad .pk9) .dock {
+      zoom: 0.84;
+    }
+  }
+  @container door (height < 634px) {
+    .door .dock {
+      zoom: 0.68;
+    }
+  }
+  @container door (height < 698px) {
+    .view9:has(+ .keypad .pk9) .dock {
+      zoom: 0.68;
+    }
+  }
+  @container door (height < 584px) {
+    .door .dock {
+      zoom: 0.5;
+    }
+  }
+  @container door (height < 648px) {
+    .view9:has(+ .keypad .pk9) .dock {
+      zoom: 0.5;
+    }
+  }
+  @container door (height < 590px) {
+    .view9:has(+ .keypad .pk9) .dock {
+      zoom: 0.4;
+    }
+    .app .keys9 {
+      gap: 9px 18px;
+    }
+    .app .keys9 button {
+      height: 52px;
+    }
+  }
+}
 /* a phone on its side: the picture beside the keys, as on a computer, and every row of them in sight */
 @media (max-height: 530px) {
   .ph .door {
@@ -2014,8 +2063,15 @@ html[data-keys] .ph .slips {
 .app[data-night="0"] .sheet .refusal {
   color: #b3392c;
 }
+/* (The way in is dark by day too.) */
+.app[data-night="0"] .full .dots9 i {
+  box-shadow: inset 0 0 0 2px #8fe8cf;
+}
 .app[data-night="0"] .full .dots9 i.on {
   background: #8fe8cf;
+}
+.app .full .keys9 .bare:not(:active) {
+  color: #aab1d0;
 }
 .port9 {
   position: relative;

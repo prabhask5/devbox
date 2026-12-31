@@ -15,11 +15,16 @@ async function comes(page: Page, awake: boolean): Promise<void> {
   });
   await page.route("**/files.json", (r) => r.fulfill({ json: { files: [] } }));
   const value = await devrex(page.request, awake);
-  await page
-    .context()
-    .addCookies([
-      { name: "devbox_in", value, url: DEV, secure: true, httpOnly: true, sameSite: "Lax" },
-    ]);
+  await page.context().addCookies([
+    {
+      name: "devbox_in",
+      value,
+      url: DEV,
+      secure: true,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
 }
 
 test("every message and every full screen stands in the middle", async ({ page }) => {
@@ -68,6 +73,43 @@ test("on a phone's side every key of the passcode is in sight", async ({ page })
   const last = await page.getByRole("button", { name: "0", exact: true }).boundingBox();
   expect((last?.y ?? 999) + (last?.height ?? 0)).toBeLessThanOrEqual(390);
   expect(await page.evaluate(aside)).toEqual([]);
+});
+
+test("the way in shows its picture, every key and the passkey on every phone", async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) >= 900, "a computer has the room");
+  await comes(page, true);
+  await page.context().clearCookies();
+  await page.route("**/api/v1/me", async (route) => {
+    const r = await route.fetch();
+    const me = (await r.json()) as { gate: object };
+    await route.fulfill({
+      response: r,
+      json: { ...me, gate: { ...me.gate, passkey: true } },
+    });
+  });
+  // An iPhone in Safari with its bars, an SE there, one from the Home Screen without what the
+  // camera and the home bar take, a mini and a large one.
+  for (const [width, height] of [
+    [390, 664],
+    [375, 553],
+    [402, 780],
+    [375, 728],
+    [440, 860],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(DEV);
+    await expect(page.getByRole("button", { name: "Use a passkey" })).toBeVisible();
+    const [key, picture] = await Promise.all([
+      page.locator(".pk9").boundingBox(),
+      page.locator(".door .dock").boundingBox(),
+    ]);
+    expect(picture?.y ?? -1, `${String(height)}: the picture`).toBeGreaterThanOrEqual(0);
+    expect(
+      (key?.y ?? 999) + (key?.height ?? 0),
+      `${String(height)}: the passkey`,
+    ).toBeLessThanOrEqual(height);
+    expect(await page.evaluate(aside)).toEqual([]);
+  }
 });
 
 test("an artifact stands in the middle of its page, and nothing lies over the line under Home's title", async ({

@@ -8,11 +8,16 @@ async function comes(page: Page): Promise<void> {
     sessionStorage.setItem("devrex-opened", "1");
   });
   const value = await devrex(page.request);
-  await page
-    .context()
-    .addCookies([
-      { name: "devbox_in", value, url: DEV, secure: true, httpOnly: true, sameSite: "Lax" },
-    ]);
+  await page.context().addCookies([
+    {
+      name: "devbox_in",
+      value,
+      url: DEV,
+      secure: true,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
 }
 
 test("a message that is typed and not sent is there again after the app was closed, and gone once sent", async ({
@@ -55,7 +60,10 @@ test("out of sight the page keeps its light, and takes the phone's when it is se
   await expect(app).toHaveAttribute("data-night", "1");
   const hide = (to: "hidden" | "visible"): Promise<void> =>
     page.evaluate((state) => {
-      Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+      Object.defineProperty(document, "visibilityState", {
+        value: state,
+        configurable: true,
+      });
       document.dispatchEvent(new Event("visibilitychange"));
     }, to);
   await hide("hidden");
@@ -64,4 +72,13 @@ test("out of sight the page keeps its light, and takes the phone's when it is se
   await expect(app).toHaveAttribute("data-night", "1");
   await hide("visible");
   await expect(app).toHaveAttribute("data-night", "0");
+});
+
+test("an agent whose first word was a question is not on its way again once that is answered", async ({
+  page,
+}) => {
+  await page.goto(`${DEV}/demo/sessions/init`);
+  await page.locator(".msgs").getByRole("button", { name: "Fake pool" }).click();
+  await expect(page.locator(".msg", { hasText: "Fake pool" })).toBeVisible();
+  await expect(page.getByText("Codex is on its way")).toHaveCount(0);
 });
