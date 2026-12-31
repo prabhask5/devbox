@@ -699,7 +699,7 @@
   height: 208px;
   overflow: visible;
 }
-.gauge circle {
+.gauge > svg circle {
   fill: none;
   stroke-width: 13;
   stroke-linecap: round;

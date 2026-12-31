@@ -9,6 +9,8 @@ when = "asked"
 binaries = ["devbox", "devbox-gateway"]
 crates = ["devbox-core", "devbox-sync", "devbox-context", "devbox-cli"]
 installer = "install.sh"
+# It takes 40 minutes of whatever is given to it, and every night runs it.
+without = ["fuzz"]
 
 [release.files]
 "devbox-linux-{arch}" = "devbox"
