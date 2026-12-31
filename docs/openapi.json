@@ -1,0 +1,6307 @@
+{
+  "components": {
+    "responses": {
+      "Problem": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "error": {
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "sign-in",
+                        "asleep",
+                        "line",
+                        "gone",
+                        "refused",
+                        "wrong",
+                        "wait",
+                        "rex"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "description": "It did not work: a word to act on, and a sentence to show. 401 `sign-in`: the token or the sign-in is over. 429 `wait` and 503 `asleep` have Retry-After, in seconds."
+      }
+    },
+    "schemas": {
+      "Agent": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            },
+            "type": "array"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "signedIn": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "models",
+          "signedIn"
+        ],
+        "type": "object"
+      },
+      "ArtifactInfo": {
+        "properties": {
+          "by": {
+            "enum": [
+              "you",
+              "cc",
+              "cx",
+              "oc"
+            ],
+            "type": "string"
+          },
+          "changed": {
+            "type": "integer"
+          },
+          "comments": {
+            "type": "integer"
+          },
+          "deleted": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "top": {
+            "items": {
+              "$ref": "#/components/schemas/Block"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "by",
+          "changed",
+          "comments",
+          "id",
+          "pinned",
+          "repo",
+          "title",
+          "top"
+        ],
+        "type": "object"
+      },
+      "ArtifactList": {
+        "properties": {
+          "bin": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactInfo"
+            },
+            "type": "array"
+          },
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactInfo"
+            },
+            "type": "array"
+          },
+          "waiting": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bin",
+          "list"
+        ],
+        "type": "object"
+      },
+      "ArtifactNote": {
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "block": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reply": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "sent",
+              "done"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "words": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "block",
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ArtifactWhole": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/Block"
+            },
+            "type": "array"
+          },
+          "by": {
+            "enum": [
+              "you",
+              "cc",
+              "cx",
+              "oc"
+            ],
+            "type": "string"
+          },
+          "changed": {
+            "type": "integer"
+          },
+          "comments": {
+            "type": "integer"
+          },
+          "comments_": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactNote"
+            },
+            "type": "array"
+          },
+          "deleted": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kept": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "reading": {
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "sessions": {
+            "items": {
+              "properties": {
+                "about": {
+                  "type": "string"
+                },
+                "agent": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "about",
+                "agent",
+                "id",
+                "title"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "top": {
+            "items": {
+              "$ref": "#/components/schemas/Block"
+            },
+            "type": "array"
+          },
+          "versions": {
+            "items": {
+              "properties": {
+                "at": {
+                  "type": "integer"
+                },
+                "blob": {
+                  "type": "string"
+                },
+                "by": {
+                  "type": "string"
+                },
+                "n": {
+                  "type": "integer"
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "blob",
+                "by",
+                "n",
+                "note"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "writing": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "blocks",
+          "by",
+          "changed",
+          "comments",
+          "comments_",
+          "id",
+          "kept",
+          "markdown",
+          "pinned",
+          "reading",
+          "repo",
+          "sessions",
+          "title",
+          "top",
+          "versions"
+        ],
+        "type": "object"
+      },
+      "Ask": {
+        "properties": {
+          "at": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/Question"
+            },
+            "type": "array"
+          },
+          "stopped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "at",
+          "id",
+          "questions"
+        ],
+        "type": "object"
+      },
+      "Block": {
+        "properties": {
+          "alt": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "html": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "md": {
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "tone": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "src": {
+            "type": "string"
+          },
+          "t": {
+            "enum": [
+              "h1",
+              "h2",
+              "h3",
+              "p",
+              "li",
+              "quote",
+              "task",
+              "table",
+              "drawing",
+              "code",
+              "image",
+              "html",
+              "rule"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "t"
+        ],
+        "type": "object"
+      },
+      "Change": {
+        "properties": {
+          "k": {
+            "type": "string"
+          },
+          "n": {
+            "type": "integer"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "v": {}
+        },
+        "required": [
+          "k",
+          "n",
+          "names"
+        ],
+        "type": "object"
+      },
+      "Changed": {
+        "properties": {
+          "added": {
+            "type": "integer"
+          },
+          "fresh": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "fresh",
+          "path",
+          "removed"
+        ],
+        "type": "object"
+      },
+      "ChangesNow": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileDiff"
+            },
+            "type": "array"
+          },
+          "pushed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "files",
+          "pushed"
+        ],
+        "type": "object"
+      },
+      "Chat": {
+        "properties": {
+          "commands": {
+            "items": {
+              "$ref": "#/components/schemas/Command"
+            },
+            "type": "array"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/Changed"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": "array"
+          },
+          "machine": {
+            "$ref": "#/components/schemas/Machine"
+          },
+          "model": {
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            },
+            "type": "array"
+          },
+          "shots": {
+            "$ref": "#/components/schemas/ShotsNow"
+          },
+          "todos": {
+            "items": {
+              "$ref": "#/components/schemas/Todo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "commands",
+          "effort",
+          "files",
+          "items",
+          "model",
+          "models",
+          "todos"
+        ],
+        "type": "object"
+      },
+      "Choice": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "type": "object"
+      },
+      "ChosenModel": {
+        "properties": {
+          "effort": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "effort",
+          "model"
+        ],
+        "type": "object"
+      },
+      "Closing": {
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "commits": {
+            "type": "integer"
+          },
+          "files": {
+            "type": "integer"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "started": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "commits",
+          "files",
+          "started"
+        ],
+        "type": "object"
+      },
+      "Command": {
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "about",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ConnectionNow": {
+        "properties": {
+          "builtIn": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "in",
+              "out"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "Device": {
+        "properties": {
+          "here": {
+            "type": "boolean"
+          },
+          "how": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "here",
+          "how",
+          "id",
+          "kind",
+          "name",
+          "seen"
+        ],
+        "type": "object"
+      },
+      "Down": {
+        "properties": {
+          "again": {
+            "type": "boolean"
+          },
+          "left": {
+            "type": "integer"
+          },
+          "part": {
+            "type": "number"
+          },
+          "phase": {
+            "type": "integer"
+          },
+          "saved": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "upkeep": {
+            "type": "integer"
+          },
+          "usual": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "again",
+          "left",
+          "part",
+          "phase",
+          "saved",
+          "total"
+        ],
+        "type": "object"
+      },
+      "Ended": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "ended": {
+            "type": "integer"
+          },
+          "files": {
+            "type": "integer"
+          },
+          "gone": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "integer"
+          },
+          "took": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent",
+          "ended",
+          "files",
+          "id",
+          "summary",
+          "title",
+          "tokens",
+          "took"
+        ],
+        "type": "object"
+      },
+      "FileDiff": {
+        "properties": {
+          "added": {
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "lines",
+          "path",
+          "removed"
+        ],
+        "type": "object"
+      },
+      "Found": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "where": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "value",
+          "where"
+        ],
+        "type": "object"
+      },
+      "Gate": {
+        "properties": {
+          "digits": {
+            "type": "integer"
+          },
+          "is": {
+            "type": "string"
+          },
+          "passcode": {
+            "type": "boolean"
+          },
+          "passkey": {
+            "type": "boolean"
+          },
+          "wait": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "is"
+        ],
+        "type": "object"
+      },
+      "GiveAnswer": {
+        "properties": {
+          "answers": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "ask": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "answers",
+          "ask"
+        ],
+        "type": "object"
+      },
+      "GivenPasscode": {
+        "properties": {
+          "passcode": {
+            "type": "string"
+          },
+          "was": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "passcode"
+        ],
+        "type": "object"
+      },
+      "IdOf": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "Instance": {
+        "properties": {
+          "api_version": {
+            "type": "integer"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "power": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_version",
+          "configured",
+          "name",
+          "power",
+          "version"
+        ],
+        "type": "object"
+      },
+      "Item": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "artifact": {
+            "type": "string"
+          },
+          "ask": {
+            "$ref": "#/components/schemas/Ask"
+          },
+          "at": {
+            "type": "integer"
+          },
+          "changed": {
+            "type": "integer"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "first": {
+            "items": {
+              "$ref": "#/components/schemas/Shot"
+            },
+            "type": "array"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "k": {
+            "type": "string"
+          },
+          "quiet": {
+            "type": "boolean"
+          },
+          "streaming": {
+            "type": "boolean"
+          },
+          "subs": {
+            "items": {
+              "$ref": "#/components/schemas/Sub"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "texts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/Tool"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "k"
+        ],
+        "type": "object"
+      },
+      "LoadNow": {
+        "properties": {
+          "awake": {
+            "type": "string"
+          },
+          "cpu": {
+            "type": "number"
+          },
+          "cpus": {
+            "type": "integer"
+          },
+          "disk": {
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "used": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "used"
+            ],
+            "type": "object"
+          },
+          "history": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "keeping": {
+            "items": {
+              "properties": {
+                "agent": {
+                  "type": "boolean"
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kept": {
+                  "type": "boolean"
+                },
+                "leftover": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "bytes",
+                "id",
+                "leftover",
+                "name",
+                "why"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "memory": {
+            "properties": {
+              "parts": {
+                "items": {
+                  "properties": {
+                    "bytes": {
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "enum": [
+                        "session",
+                        "leftover",
+                        "system"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "bytes",
+                    "kind",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "parts",
+              "total"
+            ],
+            "type": "object"
+          },
+          "room": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu",
+          "cpus",
+          "disk",
+          "history",
+          "keeping",
+          "memory",
+          "room"
+        ],
+        "type": "object"
+      },
+      "LookOf": {
+        "properties": {
+          "look": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "look"
+        ],
+        "type": "object"
+      },
+      "Machine": {
+        "properties": {
+          "here": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          },
+          "system": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "state",
+          "system"
+        ],
+        "type": "object"
+      },
+      "Me": {
+        "properties": {
+          "choose": {
+            "type": "boolean"
+          },
+          "device": {
+            "type": "string"
+          },
+          "gate": {
+            "$ref": "#/components/schemas/Gate"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "Mismatch": {
+        "properties": {
+          "speaks": {
+            "type": "integer"
+          },
+          "tested": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "speaks",
+          "tested"
+        ],
+        "type": "object"
+      },
+      "Model": {
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "efforts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "about",
+          "efforts",
+          "name"
+        ],
+        "type": "object"
+      },
+      "NameOf": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "NewToken": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "made": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "made",
+          "name",
+          "start",
+          "token",
+          "url"
+        ],
+        "type": "object"
+      },
+      "Nothing": {
+        "properties": {},
+        "type": "object"
+      },
+      "Option": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "Passkey": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "made": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "made",
+          "name",
+          "seen"
+        ],
+        "type": "object"
+      },
+      "Power": {
+        "properties": {
+          "after": {
+            "type": "integer"
+          },
+          "down": {
+            "$ref": "#/components/schemas/Down"
+          },
+          "mismatch": {
+            "$ref": "#/components/schemas/Mismatch"
+          },
+          "since": {
+            "type": "integer"
+          },
+          "sleeps": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "wake": {
+            "$ref": "#/components/schemas/Wake"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "state"
+        ],
+        "type": "object"
+      },
+      "PowerNote": {
+        "properties": {
+          "at": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text",
+          "what",
+          "why"
+        ],
+        "type": "object"
+      },
+      "Question": {
+        "properties": {
+          "many": {
+            "type": "boolean"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "options",
+          "text"
+        ],
+        "type": "object"
+      },
+      "Ready": {
+        "properties": {
+          "again": {
+            "type": "boolean"
+          },
+          "line": {
+            "type": "string"
+          },
+          "n": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "again",
+          "line",
+          "n"
+        ],
+        "type": "object"
+      },
+      "RepoSync": {
+        "properties": {
+          "commits": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "part": {
+            "type": "number"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commits",
+          "name",
+          "part",
+          "state"
+        ],
+        "type": "object"
+      },
+      "ReposNow": {
+        "properties": {
+          "artifactsRepo": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "name",
+                  "waiting"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repos": {
+            "items": {
+              "properties": {
+                "kept": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifactsRepo",
+          "repos"
+        ],
+        "type": "object"
+      },
+      "Schedule": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "day": {
+            "type": "integer"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "next": {
+            "type": "integer"
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "repeat": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "at",
+          "id",
+          "on",
+          "repeat",
+          "text",
+          "title"
+        ],
+        "type": "object"
+      },
+      "SendMessage": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "plan": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
+      "Session": {
+        "properties": {
+          "activity": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "artifact": {
+            "type": "string"
+          },
+          "artifacts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ask": {
+            "$ref": "#/components/schemas/Ask"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "ended": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "place": {
+            "type": "string"
+          },
+          "preview": {
+            "items": {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "resumes": {
+            "type": "integer"
+          },
+          "started": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "activity",
+          "agent",
+          "artifacts",
+          "id",
+          "place",
+          "preview",
+          "started",
+          "state",
+          "status",
+          "title"
+        ],
+        "type": "object"
+      },
+      "SettingsAll": {
+        "properties": {
+          "digits": {
+            "type": "integer"
+          },
+          "efforts": {
+            "properties": {
+              "cc": {
+                "type": "string"
+              },
+              "cx": {
+                "type": "string"
+              },
+              "oc": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cc",
+              "cx",
+              "oc"
+            ],
+            "type": "object"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "look": {
+            "enum": [
+              "system",
+              "night",
+              "day"
+            ],
+            "type": "string"
+          },
+          "models": {
+            "properties": {
+              "cc": {
+                "type": "string"
+              },
+              "cx": {
+                "type": "string"
+              },
+              "oc": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cc",
+              "cx",
+              "oc"
+            ],
+            "type": "object"
+          },
+          "notify": {
+            "properties": {
+              "needs": {
+                "enum": [
+                  "now",
+                  "batched",
+                  "off"
+                ],
+                "type": "string"
+              },
+              "power": {
+                "enum": [
+                  "now",
+                  "batched",
+                  "off"
+                ],
+                "type": "string"
+              },
+              "system": {
+                "enum": [
+                  "now",
+                  "batched",
+                  "off"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "needs",
+              "power",
+              "system"
+            ],
+            "type": "object"
+          },
+          "passcode": {
+            "type": "boolean"
+          },
+          "start": {
+            "properties": {
+              "agent": {
+                "enum": [
+                  "last",
+                  "cc",
+                  "cx",
+                  "oc"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "agent"
+            ],
+            "type": "object"
+          },
+          "version": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "digits",
+          "efforts",
+          "keys",
+          "look",
+          "models",
+          "notify",
+          "passcode",
+          "start",
+          "version",
+          "zone"
+        ],
+        "type": "object"
+      },
+      "Shot": {
+        "properties": {
+          "before": {
+            "type": "string"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "night": {
+            "type": "boolean"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/ShotNote"
+            },
+            "type": "array"
+          },
+          "phone": {
+            "type": "boolean"
+          },
+          "src": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "id",
+          "name",
+          "night",
+          "notes",
+          "phone",
+          "src"
+        ],
+        "type": "object"
+      },
+      "ShotNote": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sent": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "sent",
+          "text",
+          "x",
+          "y"
+        ],
+        "type": "object"
+      },
+      "Shots": {
+        "properties": {
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/Shot"
+            },
+            "type": "array"
+          },
+          "taken": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "list",
+          "taken"
+        ],
+        "type": "object"
+      },
+      "ShotsNow": {
+        "properties": {
+          "changed": {
+            "type": "integer"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "first": {
+            "items": {
+              "$ref": "#/components/schemas/Shot"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "changed",
+          "count",
+          "first"
+        ],
+        "type": "object"
+      },
+      "SigningIn": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/Choice"
+            },
+            "type": "array"
+          },
+          "placeholder": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "step": {
+            "type": "string"
+          },
+          "takes": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "type": "object"
+      },
+      "Start": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "artifact": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "model": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "text"
+        ],
+        "type": "object"
+      },
+      "Stayed": {
+        "properties": {
+          "kept": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kept"
+        ],
+        "type": "object"
+      },
+      "Sub": {
+        "properties": {
+          "ended": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "now": {
+            "type": "string"
+          },
+          "since": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "now",
+          "since",
+          "title"
+        ],
+        "type": "object"
+      },
+      "TextOf": {
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "Todo": {
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "text"
+        ],
+        "type": "object"
+      },
+      "Token": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "made": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "made",
+          "name",
+          "start"
+        ],
+        "type": "object"
+      },
+      "Tool": {
+        "properties": {
+          "arg": {
+            "type": "string"
+          },
+          "artifact": {
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "failed": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ms": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "out": {
+            "type": "string"
+          },
+          "said": {
+            "type": "string"
+          },
+          "stopped": {
+            "type": "boolean"
+          },
+          "where": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "arg",
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "UrlOf": {
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "Wake": {
+        "properties": {
+          "began": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "each": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "error": {
+            "type": "string"
+          },
+          "part": {
+            "type": "number"
+          },
+          "phase": {
+            "type": "integer"
+          },
+          "repos": {
+            "items": {
+              "$ref": "#/components/schemas/RepoSync"
+            },
+            "type": "array"
+          },
+          "took": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "usual": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "began",
+          "each",
+          "part",
+          "phase",
+          "repos",
+          "took",
+          "usual"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "device": {
+        "in": "cookie",
+        "name": "devbox_in",
+        "type": "apiKey"
+      },
+      "token": {
+        "description": "From Settings, API tokens; it begins with dr_.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Everything DevRex shows and does. Times are milliseconds since 1970, sizes bytes. While devbox sleeps, what is in it answers 503 `asleep`, or a list as it stood, with when in `X-Devbox-As-Of`. It only ever grows: leave out what you do not know. docs/iphone-app.md says in which order a client uses it.",
+    "title": "DevRex"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/agents": {
+      "get": {
+        "operationId": "getAgents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Agent"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The agents: who is signed in, and what models each has."
+      }
+    },
+    "/api/v1/agents/{kind}/in": {
+      "delete": {
+        "operationId": "deleteAgentsKindIn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Calls it off."
+      },
+      "get": {
+        "operationId": "getAgentsKindIn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SigningIn"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The sign-in under way."
+      },
+      "post": {
+        "operationId": "postAgentsKindIn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SigningIn"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Begins signing in to an agent; how it goes on comes as a change of `agents`."
+      },
+      "put": {
+        "operationId": "putAgentsKindIn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextOf"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "What it waits for: the choice, the words, the key or the code."
+      }
+    },
+    "/api/v1/artifacts": {
+      "get": {
+        "operationId": "getArtifacts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactList"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The artifacts, and the bin."
+      },
+      "post": {
+        "operationId": "postArtifacts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdOf"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Starts one, by this name or as Untitled."
+      }
+    },
+    "/api/v1/artifacts/images/{name}": {
+      "get": {
+        "operationId": "getArtifactsImagesName",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "A picture in one."
+      }
+    },
+    "/api/v1/artifacts/{id}": {
+      "delete": {
+        "operationId": "deleteArtifactsId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Puts it in the bin, for 30 days."
+      },
+      "get": {
+        "operationId": "getArtifactsId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactWhole"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "One of them, whole."
+      },
+      "patch": {
+        "operationId": "patchArtifactsId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Renames or pins it."
+      }
+    },
+    "/api/v1/artifacts/{id}/blocks/{block}": {
+      "put": {
+        "operationId": "putArtifactsIdBlocksBlock",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "block",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "done": {
+                    "type": "boolean"
+                  },
+                  "markdown": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {},
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Changes one element: its markdown, or whether it is done."
+      }
+    },
+    "/api/v1/artifacts/{id}/blocks/{block}/hold": {
+      "delete": {
+        "operationId": "deleteArtifactsIdBlocksBlockHold",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "block",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Nobody does any more."
+      },
+      "post": {
+        "operationId": "postArtifactsIdBlocksBlockHold",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "block",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Somebody writes in it: an agent leaves it alone for a while."
+      }
+    },
+    "/api/v1/artifacts/{id}/comments": {
+      "post": {
+        "operationId": "postArtifactsIdComments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "A comment, not sent yet."
+      }
+    },
+    "/api/v1/artifacts/{id}/comments/send": {
+      "post": {
+        "operationId": "postArtifactsIdCommentsSend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "to"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdOf"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Sends what is not sent to a session."
+      }
+    },
+    "/api/v1/artifacts/{id}/comments/{comment}": {
+      "delete": {
+        "operationId": "deleteArtifactsIdCommentsComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Takes one back."
+      }
+    },
+    "/api/v1/artifacts/{id}/comments/{comment}/reply": {
+      "post": {
+        "operationId": "postArtifactsIdCommentsCommentReply",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextOf"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Answers what an agent said to it."
+      }
+    },
+    "/api/v1/artifacts/{id}/restore": {
+      "post": {
+        "operationId": "postArtifactsIdRestore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Takes it out again."
+      }
+    },
+    "/api/v1/artifacts/{id}/versions/{n}": {
+      "get": {
+        "operationId": "getArtifactsIdVersionsN",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "n",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactWhole"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "It as it was then."
+      }
+    },
+    "/api/v1/artifacts/{id}/versions/{n}/restore": {
+      "post": {
+        "operationId": "postArtifactsIdVersionsNRestore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "n",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Makes it so again, as a new version."
+      }
+    },
+    "/api/v1/auth/link/{key}": {
+      "get": {
+        "operationId": "getAuthLinkKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "What became of a link of the server's: new, open, used or gone."
+      },
+      "post": {
+        "operationId": "postAuthLinkKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Opens a link of the server's."
+      }
+    },
+    "/api/v1/auth/out": {
+      "post": {
+        "operationId": "postAuthOut",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Signs this device out."
+      }
+    },
+    "/api/v1/auth/out/everywhere": {
+      "post": {
+        "operationId": "postAuthOutEverywhere",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Signs every device out. Tokens go on working."
+      }
+    },
+    "/api/v1/auth/passcode": {
+      "post": {
+        "operationId": "postAuthPasscode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "passcode": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "passcode"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Signs in with the passcode."
+      },
+      "put": {
+        "operationId": "putAuthPasscode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GivenPasscode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Chooses the passcode, 6 to 12 digits; `was` is the one there is."
+      }
+    },
+    "/api/v1/auth/passcode/check": {
+      "post": {
+        "operationId": "postAuthPasscodeCheck",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "passcode": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "passcode"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Whether a passcode is the right one."
+      }
+    },
+    "/api/v1/auth/passcode/later": {
+      "post": {
+        "operationId": "postAuthPasscodeLater",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Not to be asked for a passcode again, where there is none."
+      }
+    },
+    "/api/v1/auth/passkey": {
+      "get": {
+        "operationId": "getAuthPasskey",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {},
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "A challenge for a passkey, and the ids there are."
+      },
+      "post": {
+        "operationId": "postAuthPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Signs in with a passkey's answer."
+      },
+      "put": {
+        "operationId": "putAuthPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Adds a passkey."
+      }
+    },
+    "/api/v1/auth/passkeys": {
+      "get": {
+        "operationId": "getAuthPasskeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Passkey"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The passkeys."
+      }
+    },
+    "/api/v1/auth/passkeys/{id}": {
+      "delete": {
+        "operationId": "deleteAuthPasskeysId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Removes a passkey."
+      }
+    },
+    "/api/v1/auth/ticket": {
+      "post": {
+        "operationId": "postAuthTicket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "next": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "next"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UrlOf"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "An address that signs this device in at the editor's."
+      }
+    },
+    "/api/v1/awake/stop-rest": {
+      "post": {
+        "operationId": "postAwakeStopRest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Ends everything that is left over."
+      }
+    },
+    "/api/v1/awake/{id}/keep": {
+      "post": {
+        "operationId": "postAwakeIdKeep",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Leaves it, and says no more about it."
+      }
+    },
+    "/api/v1/awake/{id}/stop": {
+      "post": {
+        "operationId": "postAwakeIdStop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Ends one thing that keeps it awake."
+      }
+    },
+    "/api/v1/connections": {
+      "get": {
+        "operationId": "getConnections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectionNow"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "What agents reach besides devbox."
+      },
+      "post": {
+        "operationId": "postConnections",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "address"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Adds an MCP server by its address."
+      }
+    },
+    "/api/v1/connections/back": {
+      "get": {
+        "operationId": "getConnectionsBack",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Where a connection's own sign-in comes back to."
+      }
+    },
+    "/api/v1/connections/{id}": {
+      "delete": {
+        "operationId": "deleteConnectionsId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Removes it."
+      }
+    },
+    "/api/v1/connections/{id}/in": {
+      "post": {
+        "operationId": "postConnectionsIdIn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UrlOf"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The page that signs in to it."
+      }
+    },
+    "/api/v1/connections/{id}/mcp": {
+      "post": {
+        "operationId": "postConnectionsIdMcp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "operationId": "getDevices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Device"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The devices that are signed in, this one first."
+      },
+      "post": {
+        "operationId": "postDevices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UrlOf"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "A link that lets one more device in, once, for ten minutes."
+      }
+    },
+    "/api/v1/devices/{id}": {
+      "delete": {
+        "operationId": "deleteDevicesId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Signs a device out."
+      }
+    },
+    "/api/v1/docs/images/{name}": {
+      "get": {
+        "operationId": "getDocsImagesName",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The same, under the address that older artifacts have."
+      }
+    },
+    "/api/v1/find": {
+      "get": {
+        "operationId": "getFind",
+        "parameters": [
+          {
+            "description": "what to look for",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "whose files",
+            "in": "query",
+            "name": "session",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Found"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Files, folders and artifacts by a part of their name."
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "How the gateway and devbox stand, for a monitor."
+      }
+    },
+    "/api/v1/history": {
+      "get": {
+        "operationId": "getHistory",
+        "parameters": [
+          {
+            "description": "words",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/Ended"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The closed sessions; with `q` only the ids of those that say it."
+      }
+    },
+    "/api/v1/instance": {
+      "get": {
+        "operationId": "getInstance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "What is at this address. Needs nothing."
+      }
+    },
+    "/api/v1/live": {
+      "get": {
+        "operationId": "getLive",
+        "parameters": [
+          {
+            "description": "the last number seen",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Change"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Server-sent events. `ready` at once (Ready), then a `change` (Change) for whatever changes, whose `names` are the paths to read again, and a comment every 20 seconds. After 45 seconds of silence, connect again, with the last `n` as `after`."
+      }
+    },
+    "/api/v1/live/{line}": {
+      "put": {
+        "operationId": "putLiveLine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookOf"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "What is on the client's screen (`/sessions/{id}`, `/`, or nothing): no notification is sent about that. `line` is what `ready` said."
+      }
+    },
+    "/api/v1/load": {
+      "get": {
+        "operationId": "getLoad",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoadNow"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "What devbox uses, and what keeps it awake."
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "getMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Who asks. With `gate` nobody is in, and it says what lets them."
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "getOpenapiJson",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {},
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "This description."
+      }
+    },
+    "/api/v1/power": {
+      "get": {
+        "operationId": "getPower",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Power"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Whether devbox is there, and what it does on the way. Needs nothing; signed in it says more."
+      }
+    },
+    "/api/v1/power/log": {
+      "get": {
+        "operationId": "getPowerLog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PowerNote"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Every sleep and wake kept, the newest first."
+      }
+    },
+    "/api/v1/power/sleep": {
+      "post": {
+        "operationId": "postPowerSleep",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Puts devbox to sleep."
+      }
+    },
+    "/api/v1/power/stay": {
+      "post": {
+        "operationId": "postPowerStay",
+        "parameters": [
+          {
+            "description": "only the sleep announced for this moment (`sleeps` of `GET power`)",
+            "in": "query",
+            "name": "sleeps",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stayed"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Calls off a sleep that was announced, and says whether it did."
+      }
+    },
+    "/api/v1/power/wake": {
+      "post": {
+        "operationId": "postPowerWake",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Wakes devbox. Only for a person's own press."
+      }
+    },
+    "/api/v1/push": {
+      "delete": {
+        "operationId": "deletePush",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Sends none to it any more."
+      },
+      "get": {
+        "operationId": "getPush",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "The key a browser subscribes to notifications with."
+      },
+      "put": {
+        "operationId": "putPush",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Sends notifications to this browser."
+      }
+    },
+    "/api/v1/repos": {
+      "get": {
+        "operationId": "getRepos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReposNow"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The repositories, and the artifacts' own."
+      }
+    },
+    "/api/v1/repos/sync": {
+      "post": {
+        "operationId": "postReposSync",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Brings every repository to where GitHub has it."
+      }
+    },
+    "/api/v1/repos/{repo}/branches": {
+      "get": {
+        "operationId": "getReposRepoBranches",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Its branches, the last worked on first."
+      }
+    },
+    "/api/v1/schedules": {
+      "get": {
+        "operationId": "getSchedules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Schedule"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The sessions that begin by themselves."
+      },
+      "post": {
+        "operationId": "postSchedules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schedule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Adds one."
+      }
+    },
+    "/api/v1/schedules/{id}": {
+      "delete": {
+        "operationId": "deleteSchedulesId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Removes one."
+      },
+      "put": {
+        "operationId": "putSchedulesId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schedule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Changes one."
+      }
+    },
+    "/api/v1/schedules/{id}/run": {
+      "post": {
+        "operationId": "postSchedulesIdRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Begins its session now."
+      }
+    },
+    "/api/v1/sessions": {
+      "get": {
+        "operationId": "getSessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Session"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The open sessions."
+      },
+      "post": {
+        "operationId": "postSessions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Start"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdOf"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Begins one."
+      }
+    },
+    "/api/v1/sessions/{id}": {
+      "delete": {
+        "operationId": "deleteSessionsId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Closes it, with everything it made; its card goes to `history`."
+      },
+      "get": {
+        "operationId": "getSessionsId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "One session."
+      },
+      "patch": {
+        "operationId": "patchSessionsId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Renames it."
+      }
+    },
+    "/api/v1/sessions/{id}/answer": {
+      "post": {
+        "operationId": "postSessionsIdAnswer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiveAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Answers what it asks: for each question the labels chosen, or own words."
+      }
+    },
+    "/api/v1/sessions/{id}/ask": {
+      "post": {
+        "operationId": "postSessionsIdAsk",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/sessions/{id}/changes": {
+      "get": {
+        "operationId": "getSessionsIdChanges",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangesNow"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "What it changed, file by file, and whether all of it is on GitHub."
+      }
+    },
+    "/api/v1/sessions/{id}/chat": {
+      "get": {
+        "operationId": "getSessionsIdChat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "A WebSocket."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "A WebSocket. First `{\"chat\": Chat}`, then `{\"item\": Item}` for a new or changed one, `{\"more\": {id, text}}` for words added to it, `{\"drop\": id}`, and `{\"meta\": …}` for the rest of Chat."
+      }
+    },
+    "/api/v1/sessions/{id}/closing": {
+      "get": {
+        "operationId": "getSessionsIdClosing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Closing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "What closing it would lose."
+      }
+    },
+    "/api/v1/sessions/{id}/hook": {
+      "post": {
+        "operationId": "postSessionsIdHook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/sessions/{id}/machine": {
+      "post": {
+        "operationId": "postSessionsIdMachine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/sessions/{id}/messages": {
+      "post": {
+        "operationId": "postSessionsIdMessages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Says something to its agent. `id` is the client's own, so that nothing is said twice."
+      }
+    },
+    "/api/v1/sessions/{id}/model": {
+      "post": {
+        "operationId": "postSessionsIdModel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChosenModel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Changes its model or its effort."
+      }
+    },
+    "/api/v1/sessions/{id}/needed": {
+      "post": {
+        "operationId": "postSessionsIdNeeded",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/sessions/{id}/resume": {
+      "post": {
+        "operationId": "postSessionsIdResume",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdOf"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Goes on with a session whose program ended, or one of `history`."
+      }
+    },
+    "/api/v1/sessions/{id}/screens": {
+      "get": {
+        "operationId": "getSessionsIdScreens",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shots"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The pictures of screens it took."
+      },
+      "post": {
+        "operationId": "postSessionsIdScreens",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Has its agent take them again."
+      }
+    },
+    "/api/v1/sessions/{id}/screens/send": {
+      "post": {
+        "operationId": "postSessionsIdScreensSend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Sends the comments on them to its agent."
+      }
+    },
+    "/api/v1/sessions/{id}/screens/{shot}/comments": {
+      "post": {
+        "operationId": "postSessionsIdScreensShotComments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "shot",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShotNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "A comment on a spot, in parts of the picture's width and height."
+      }
+    },
+    "/api/v1/sessions/{id}/shots": {
+      "post": {
+        "operationId": "postSessionsIdShots",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/sessions/{id}/stop": {
+      "post": {
+        "operationId": "postSessionsIdStop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Stops what its agent does now."
+      }
+    },
+    "/api/v1/sessions/{id}/subagents/{sub}": {
+      "get": {
+        "operationId": "getSessionsIdSubagentsSub",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sub",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Item"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The conversation of an agent its agent started."
+      }
+    },
+    "/api/v1/sessions/{id}/terminal": {
+      "get": {
+        "operationId": "getSessionsIdTerminal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "its width",
+            "in": "query",
+            "name": "cols",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "its height",
+            "in": "query",
+            "name": "rows",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "A WebSocket."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "A WebSocket. From devbox: a byte 1 and the whole screen, then a byte 0 and what is printed; `{\"ended\": true}` as text at its end. To devbox: keys as bytes, `{\"size\": [cols, rows]}` as text."
+      }
+    },
+    "/api/v1/sessions/{id}/thread": {
+      "get": {
+        "operationId": "getSessionsIdThread",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/sessions/{id}/wait": {
+      "post": {
+        "operationId": "postSessionsIdWait",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/sessions/{id}/wait/here": {
+      "post": {
+        "operationId": "postSessionsIdWaitHere",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Runs here what waits for a machine of GitHub's."
+      }
+    },
+    "/api/v1/sessions/{id}/wait/says": {
+      "post": {
+        "operationId": "postSessionsIdWaitSays",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/sessions/{id}/where": {
+      "post": {
+        "operationId": "postSessionsIdWhere",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Used by devbox's own commands inside a session."
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsAll"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The settings the gateway keeps."
+      },
+      "patch": {
+        "operationId": "patchSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Changes some of `notify`, `start`, `models`, `efforts`, `keys`, `look` and `zone`, each as a whole."
+      }
+    },
+    "/api/v1/shots/{id}/{name}": {
+      "get": {
+        "operationId": "getShotsIdName",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "A picture."
+      }
+    },
+    "/api/v1/tokens": {
+      "get": {
+        "operationId": "getTokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Token"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The tokens of this API."
+      },
+      "post": {
+        "operationId": "postTokens",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameOf"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewToken"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Makes a token. The answer is the only time it is shown."
+      }
+    },
+    "/api/v1/tokens/{id}": {
+      "delete": {
+        "operationId": "deleteTokensId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Nothing"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "device": []
+          }
+        ],
+        "summary": "Stops a token, and ends what it has open."
+      }
+    },
+    "/api/v1/uploads": {
+      "post": {
+        "operationId": "postUploads",
+        "parameters": [
+          {
+            "description": "the file's name",
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdOf"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Keeps a picture to send with a message; the body is the file."
+      }
+    },
+    "/api/v1/uploads/{id}": {
+      "get": {
+        "operationId": "getUploadsId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "One of them."
+      }
+    }
+  }
+}
