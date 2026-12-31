@@ -1,27 +1,50 @@
-# devbox
+# devbox, with DevRex
 
-Your own development machine, on your own server. It sleeps when you are away, wakes when you want it, and your coding agents work on it and reach you on your phone.
-
-devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) into a personal, always-reachable development machine: a virtual machine with your repositories, your editor and your agents. **DevRex**, its app, shows all of it in the browser and on your phone. While nobody uses it the machine is off, with its memory saved, and your server has that memory back.
+**Your own development machine on your own server, and DevRex, the app you use it through.** Coding agents, terminals and VS Code run on it, and you reach them from any browser and from your phone. It sleeps when you are away, gives your server its memory back, and wakes with everything where it was.
 
 <p align="center">
   <img src="docs/images/devrex.png" alt="DevRex on a computer: three agents ask something, and what runs now" width="74%">
   <img src="docs/images/devrex-phone.png" alt="DevRex on a phone: the chat with an agent at work" width="22%">
 </p>
 
-**Is it for you?** It is for one person with a Linux server, at home or rented, who wants an editor, repositories and coding agents on it and reachable from everywhere, without a machine that runs all day. One user, one devbox for each server.
+**[Try DevRex](https://dev.prabhas.io/demo)**: invented work, and nothing to install.
 
-**Look first, without installing anything:** DevRex has a demo with invented work, which needs no server ([how](docs/development.md#look-at-devrex)).
+devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) into a virtual machine with your repositories, your editor and your agents. It is for one person with a server, at home or rented, who wants to start an agent from the sofa and answer it from the bus, without a machine that runs all day. One user, one devbox for each server.
+
+- [What you get](#what-you-get)
+- [What you need](#what-you-need)
+- [Install](#install)
+- [The first run](#the-first-run)
+- [The commands](#the-commands)
+- [How it fits together](#how-it-fits-together)
+- [Guides](#guides)
 
 ## What you get
 
-- **A machine that sleeps.** After 5 quiet minutes it stops, with its memory saved. **Power up** brings it back in 10 to 45 seconds, with every program where it was: how long depends on how much memory was in use and on your disk. An agent at work, a running command or your typing keeps it awake; an open tab does not.
-- **Coding agents from anywhere.** Start Claude Code, Codex or OpenCode on a repository, follow it in a chat or in its real terminal, and answer when it asks. A notification says when one needs you. Each works alone, with its own copy of the repository, its own `localhost` and its own Docker, and leaves nothing behind once it is closed.
-- **[DevRex](docs/devrex.md) as an app** at `dev.<your-domain>`, also on your phone's Home Screen: agents, terminals, plans you write together with them, pictures of what they built, work on a schedule. There is an [API](docs/iphone-app.md) for all of it.
-- **VS Code in the browser** at `code.<your-domain>` ([code-server](https://github.com/coder/code-server)), with the same sign-in.
+**Agents, from anywhere**
+
+- **Claude Code, Codex and OpenCode**, each with your own subscription or key. Start one on a repository, follow it in a chat or in its real terminal, and change its model and effort.
+- **They don't meet.** Each session has its own copy of the repository on its own branch, its own `localhost` and its own Docker names, and leaves nothing behind once it is closed.
+- **You hear when one needs you**: on your phone, with a card to answer. Nothing is sent about what is on the screen in front of you.
+- **You see what it built**: every screen it changed, on a phone and a computer, by day and by night, beside how it was. Click a spot, write, and send your comments as one message.
+- **Plans you write together.** Ask for a plan, a design or notes, and it opens beside the chat as an artifact: you both write in it, you comment on a passage, and *Build it* starts the work. Every version is kept, and backed up to a private repository of yours.
+- **On a schedule**: once, daily, on weekdays or weekly. The devbox wakes for it and sleeps again after.
+- **With your tools.** Add an [MCP](https://modelcontextprotocol.io) server once, in Settings, and all three agents can use it, without ever seeing its key.
+- **Heavy work goes elsewhere.** A whole build, a test suite, an Android emulator or an iPhone's Simulator runs on [a machine of GitHub's or on your own Mac](docs/devrex.md#where-heavy-work-runs), with [standards](https://github.com/prabhask5/standards), so the devbox stays quick.
+
+**A machine that is there when you are**
+
+- **It sleeps.** After 5 quiet minutes it stops, with its memory saved. **Power up** brings it back in 10 to 45 seconds, with every program where it was: how long depends on how much memory was in use and on your disk. An agent at work, a running command or your typing keeps it awake; an open tab does not.
+- **VS Code in the browser** at `code.<your-domain>` ([code-server](https://github.com/coder/code-server)), and plain terminals in DevRex, with one sign-in.
 - **Your repositories, always current.** All your GitHub repositories are cloned and kept up to date. Local work is never lost: when an update would conflict, the repository is left exactly as it was, and you are told.
-- **Your own setup, declared.** Name a [dotfiles](docs/dotfiles.md) repository, and your tools, shell, editor and agent instructions are there again on every new devbox. devbox can also write your agents a [description of what you work on](docs/context.md).
+- **Your own setup, declared.** Name a [dotfiles](docs/dotfiles.md) repository, and your tools, shell, editor and agent instructions are there again on every new devbox. [Agent kits](docs/dotfiles.md#agent-kits) add shared rules and skills in a line. devbox can also write your agents a [description of what you work on](docs/context.md).
 - **One command, no file to edit.** `devbox up` asks for what it needs and sets everything up; `devbox down` takes it away again. It [updates itself](docs/updates.md) while nobody uses it, and goes back if an update fails.
+
+**[DevRex](docs/devrex.md), an app of its own**
+
+- At `dev.<your-domain>` in any browser, and on your phone's Home Screen. It shows how things stood also while the devbox sleeps, or with no signal.
+- Behind a passcode or a passkey of yours, with a lock for each device.
+- With [an API](docs/iphone-app.md) for everything it does, for an app or a script of yours.
 
 ## What you need
 
