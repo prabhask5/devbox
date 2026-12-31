@@ -2157,7 +2157,8 @@
   }
 }
 .sc.new::after,
-.row.new::after {
+.row.new::after,
+.srow.new::after {
   display: none;
 }
 .gone {
