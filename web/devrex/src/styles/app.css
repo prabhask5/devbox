@@ -4513,6 +4513,9 @@ ins .w {
   box-shadow: 0 24px 50px -18px rgba(0, 0, 0, 0.65);
   animation: zin 0.55s var(--sp) both;
 }
+.rail .zwarn {
+  left: calc(50% + 35px);
+}
 @keyframes zin {
   from {
     transform: translate(-50%, -70px);

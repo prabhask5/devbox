@@ -35,12 +35,15 @@ const dark = window.matchMedia("(prefers-color-scheme: dark)");
 function useMedia(m: MediaQueryList): boolean {
   const [is, set] = useState(m.matches);
   useEffect(() => {
+    // iOS shows a page it takes away by day and by night, to photograph both: what it says then is not so.
     const on = (): void => {
-      set(m.matches);
+      if (document.visibilityState === "visible") set(m.matches);
     };
     m.addEventListener("change", on);
+    document.addEventListener("visibilitychange", on);
     return () => {
       m.removeEventListener("change", on);
+      document.removeEventListener("visibilitychange", on);
     };
   }, [m]);
   return is;

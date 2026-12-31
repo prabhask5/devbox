@@ -13,6 +13,7 @@ import type { Picked } from "./model.tsx";
 import { Mood } from "./mood.tsx";
 import { Overlay } from "./kit.tsx";
 import { during } from "./busy.ts";
+import { useDraft } from "../draft.ts";
 
 const KINDS: AgentKind[] = ["cc", "cx", "oc", "tm"];
 const LAST = "devrex-last";
@@ -66,7 +67,8 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
     const a = settings?.start.agent;
     return a === undefined || a === "last" ? (last().agent ?? "cc") : a;
   });
-  const [text, type] = useState(
+  const [text, type] = useDraft(
+    o.text === undefined && artifact === undefined ? "new" : undefined,
     o.text ??
       (artifact === undefined ? "" : `Read the ${artifact.title}, then build the first step.`),
   );
@@ -133,6 +135,8 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
       })
       .then(
         ({ id }) => {
+          // It is sent: what stands there next time is not this.
+          type("");
           // From an artifact the user goes with it; otherwise it lands in the list.
           if (id !== undefined && artifact !== undefined) go(`/sessions/${id}`);
         },

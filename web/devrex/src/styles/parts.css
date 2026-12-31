@@ -476,8 +476,15 @@ html[data-keys] .fade {
 .slips {
   pointer-events: none;
 }
-.app:not(.ph) .slips {
-  left: 218px;
+/* in the middle of what is beside the sidebar, and of the whole window where a screen lies over all of it */
+html:has(.app > .side) .app:not(.ph) .slips {
+  left: calc(218px + 16px);
+}
+html:has(.app.rail > .side) .app:not(.ph) .slips {
+  left: calc(70px + 16px);
+}
+html:has(.app > .side):has(.full) .app:not(.ph) .slips {
+  left: 16px;
 }
 .ph .slips {
   bottom: calc(var(--foot) + 62px + 12px);
@@ -950,6 +957,40 @@ html[data-keys] .ph .slips {
 }
 .pk9 {
   margin-top: 16px;
+}
+/* a phone on its side: the picture beside the keys, as on a computer, and every row of them in sight */
+@media (max-height: 530px) {
+  .ph .door {
+    grid-template-columns: 250px 270px;
+    grid-template-rows: 1fr;
+    align-items: center;
+    justify-content: center;
+    gap: 54px;
+    padding-block: 8px;
+  }
+  .ph .door .dock {
+    zoom: 0.74;
+  }
+  .ph .door.right::after {
+    left: calc(50% - 160px);
+    top: 50%;
+  }
+  .ph .door .keys9 {
+    gap: 7px 18px;
+  }
+  .app.ph .door .keys9 button {
+    height: 50px;
+    border-radius: 17px;
+  }
+  .ph .door .refusal {
+    margin: 5px 0 8px;
+  }
+  .ph .door .pk9 {
+    margin-top: 8px;
+  }
+  .ph .full:not(.door) > .dock {
+    zoom: 0.56;
+  }
 }
 .full .pk9 {
   width: 270px;

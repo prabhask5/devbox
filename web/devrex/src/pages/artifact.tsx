@@ -7,6 +7,7 @@ import { AGENT, plural } from "../text.ts";
 import type { Author, Block as BlockData, Comment, Artifact } from "../types.ts";
 import { Avatar, ICON, Tick } from "../ui/icons.tsx";
 import { Menu } from "../ui/kit.tsx";
+import { useDraft } from "../draft.ts";
 
 // One artifact: the rendered page, which is also where it is edited and commented on. The markdown file
 // on devbox is the truth; each element here is a part of it.
@@ -463,6 +464,7 @@ function Page({
             )}
             {is === undefined ? null : is.write ? (
               <Write
+                of={`comment ${artifact.id} ${b.id}`}
                 close={() => {
                   choose(undefined);
                 }}
@@ -546,6 +548,16 @@ function Marked({ b, words }: { b: BlockData & { md: string }; words: string }):
   return <span class="tx">{text}</span>;
 }
 
+/** A field as high as its text. It is measured at no height, which makes the page shorter for that moment: the page
+ * stays where it is scrolled to. */
+function tall(t: HTMLTextAreaElement): void {
+  const page = t.closest(".pg");
+  const at = page?.scrollTop ?? 0;
+  t.style.height = "0";
+  t.style.height = `${String(t.scrollHeight)}px`;
+  if (page !== null && page.scrollTop !== at) page.scrollTop = at;
+}
+
 /** An element as its markdown, in its own shape; it is saved as it is typed. */
 /** How often devbox hears that somebody is still in an element: it forgets one it hears nothing of. */
 const HOLD = 10_000;
@@ -570,8 +582,7 @@ function Editing({
   useLayoutEffect(() => {
     const t = area.current;
     if (t === null) return;
-    t.style.height = "0";
-    t.style.height = `${String(t.scrollHeight)}px`;
+    tall(t);
   }, [text, kind]);
   const keep = (): void => {
     if (saved.current === now.current) return;
@@ -619,16 +630,31 @@ function Editing({
   );
 }
 
-function Write({ add, close }: { add: (text: string) => void; close: () => void }): JSX.Element {
-  const [text, type] = useState("");
+function Write({
+  of,
+  add,
+  close,
+}: {
+  /** What it is about: what is typed is kept with it. */
+  of: string;
+  add: (text: string) => void;
+  close: () => void;
+}): JSX.Element {
+  const [text, type] = useDraft(of);
   const box = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     area.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, []);
+  const drop = (): void => {
+    type("");
+    close();
+  };
   const done = (): void => {
-    if (text.trim() !== "") add(text.trim());
+    if (text.trim() === "") return;
+    type("");
+    add(text.trim());
   };
   return (
     <div
@@ -646,19 +672,18 @@ function Write({ add, close }: { add: (text: string) => void; close: () => void 
         aria-label="Comment"
         onInput={(e) => {
           type(e.currentTarget.value);
-          e.currentTarget.style.height = "auto";
-          e.currentTarget.style.height = `${String(e.currentTarget.scrollHeight)}px`;
+          tall(e.currentTarget);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) done();
           if (e.key === "Escape") {
             e.stopPropagation();
-            close();
+            drop();
           }
         }}
       />
       <div class="bt">
-        <button type="button" class="btn" onClick={close}>
+        <button type="button" class="btn" onClick={drop}>
           Cancel
         </button>
         <button type="button" class="btn p" disabled={text.trim() === ""} onClick={done}>

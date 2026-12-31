@@ -14,7 +14,7 @@ test("the app's styles have no selector for the demo", () => {
 });
 
 test("nothing of the app asks whether it is the demo, but for where it starts and what it keeps", () => {
-  const may = new Set(["main.tsx", "viewport.ts", "lock.ts", "opening.ts"]);
+  const may = new Set(["main.tsx", "viewport.ts", "lock.ts", "draft.ts", "opening.ts"]);
   const asks = files.filter((f) =>
     f.endsWith(".tsx") || f.endsWith(".ts")
       ? !may.has(f) &&

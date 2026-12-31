@@ -15,6 +15,7 @@ import { subscribe } from "./push.ts";
 import { lookForNew, seen } from "./worker.ts";
 import { keepLook } from "../viewport.ts";
 import { Wire } from "./wire.ts";
+import { dropDrafts } from "../draft.ts";
 
 interface Me {
   gate?: Gate;
@@ -243,6 +244,7 @@ export class Devbox implements Backend {
     this.line.stop();
     await forget();
     dropLock();
+    dropDrafts();
     this.kept.clear();
     this.store.reset({ ...EMPTY, power: this.store.state.power, gate, seen: Date.now() });
     void this.watchPower();
