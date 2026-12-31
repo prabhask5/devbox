@@ -84,7 +84,7 @@ async function lends(demo: Page, live: Page): Promise<void> {
   });
 }
 
-/** How many pixels of two pictures differ by more than what antialiasing does. */
+/** How many pixels of two pictures differ by more than what the smoothing of an edge does. */
 const differs = (
   page: Page,
   a: Buffer,
@@ -108,15 +108,27 @@ const differs = (
       let n = 0;
       let top = -1;
       let bottom = 0;
-      for (let i = 0; i < x.data.length; i += 4) {
-        const d = Math.max(
-          Math.abs((x.data[i] ?? 0) - (y.data[i] ?? 0)),
-          Math.abs((x.data[i + 1] ?? 0) - (y.data[i + 1] ?? 0)),
-          Math.abs((x.data[i + 2] ?? 0) - (y.data[i + 2] ?? 0)),
+      const { width, height } = x;
+      const apart = (i: number, k: number): number =>
+        Math.max(
+          Math.abs((x.data[i] ?? 0) - (y.data[k] ?? 0)),
+          Math.abs((x.data[i + 1] ?? 0) - (y.data[k + 1] ?? 0)),
+          Math.abs((x.data[i + 2] ?? 0) - (y.data[k + 2] ?? 0)),
         );
-        if (d <= 24) continue;
+      // The same letter may be smoothed half a pixel to the side: what is right beside it counts as it.
+      const beside = (i: number): boolean => {
+        const at = i / 4;
+        for (const dy of [-1, 0, 1])
+          for (const dx of [-1, 0, 1]) {
+            const k = at + dy * width + dx;
+            if (k >= 0 && k < width * height && apart(i, k * 4) <= 40) return true;
+          }
+        return false;
+      };
+      for (let i = 0; i < x.data.length; i += 4) {
+        if (apart(i, i) <= 24 || beside(i)) continue;
         n++;
-        const row = Math.floor(i / 4 / x.width);
+        const row = Math.floor(i / 4 / width);
         if (top < 0) top = row;
         bottom = row;
       }
