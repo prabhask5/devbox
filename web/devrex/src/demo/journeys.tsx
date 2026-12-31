@@ -124,7 +124,7 @@ export const journeys = (): Journey[] => {
           part: "The opening",
           says: "The eye of its icon goes on, and one goes in. A tap skips it.",
           do: does(() => {
-            plays();
+            void plays();
           }),
           until: () => document.querySelector(".opening9") === null,
         },

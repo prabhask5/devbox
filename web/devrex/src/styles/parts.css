@@ -2313,6 +2313,10 @@ html[data-opening] body {
   height: var(--screen, 100%);
   cursor: pointer;
 }
+/* (Until its thread has drawn, the ground it begins with.) */
+.opening9:not([data-drawn]) {
+  background: #8fe8cf;
+}
 
 /* ---- an artifact on a phone: it goes on to the bottom of the screen, under what floats there */
 .ph .vp .dp {
