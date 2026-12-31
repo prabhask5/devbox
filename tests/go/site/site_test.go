@@ -1,9 +1,9 @@
 package site_test
 
 import (
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
-	"compress/gzip"
 	"encoding/json"
 	"image/png"
 	"io"
