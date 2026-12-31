@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -197,6 +198,25 @@ func TestTheDescriptionHasEveryRoute(t *testing.T) {
 	}
 	if d.Info.Version != "2.0.0" || !strings.HasPrefix(d.OpenAPI, "3.1") {
 		t.Errorf("%+v", d.Info)
+	}
+	// The same as a file, without the version: a change to the API is seen in the pull request that makes it.
+	var all map[string]any
+	if err := json.Unmarshal(data, &all); err != nil {
+		t.Fatal(err)
+	}
+	delete(all["info"].(map[string]any), "version")
+	now, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const file = "../../../docs/openapi.json"
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile(file, append(now, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if was, err := os.ReadFile(file); err != nil || string(was) != string(now)+"\n" {
+		t.Errorf("docs/openapi.json is not what the API is now (%v): UPDATE_GOLDEN=1 go test ./tests/go/api -run '^TestTheDescriptionHasEveryRoute$', and read what changed for the apps that use it", err)
 	}
 	for _, ref := range refs(data) {
 		if d.Components.Schemas[ref] == nil {

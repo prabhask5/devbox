@@ -1,6 +1,6 @@
 # What an iPhone app needs
 
-The address of your DevRex and an API token, and nothing else. Everything below is under `https://dev.<domain>/api/v1`; every route with its shapes is at `/api/v1/openapi.json`. A sign-in in front of DevRex has to leave out `/api` only (and `/demo`, if you want it).
+The address of your DevRex and an API token, and nothing else. Everything below is under `https://dev.<domain>/api/v1`; every route with its shapes is at `/api/v1/openapi.json`, and in [openapi.json](openapi.json) here. A sign-in in front of DevRex has to leave out `/api` only (and `/demo`, if you want it).
 
 ## Connect
 
