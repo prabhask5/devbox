@@ -2461,6 +2461,12 @@ html[data-keys] .ph .term .xt {
     display: none;
   }
 }
+/* nor has a narrow window, beside the line under the title */
+@media (max-width: 1010px) {
+  .app:not(.ph) .nd > .perch9 {
+    display: none;
+  }
+}
 .perch9 .mz {
   position: absolute;
   left: -26px;

@@ -3454,7 +3454,8 @@ ins .w {
 }
 .app:not(.ph) .wide .artifact {
   width: 560px;
-  margin: 0 0 0 40px;
+  /* in the middle of its page, as far as the comments still have their place beside it */
+  margin: 0 0 0 max(40px, min(calc(50% - 280px), calc(100% - 826px)));
   font-size: 15px;
   padding-top: 24px;
 }

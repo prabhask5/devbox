@@ -69,3 +69,46 @@ test("on a phone's side every key of the passcode is in sight", async ({ page })
   expect((last?.y ?? 999) + (last?.height ?? 0)).toBeLessThanOrEqual(390);
   expect(await page.evaluate(aside)).toEqual([]);
 });
+
+test("an artifact stands in the middle of its page, and nothing lies over the line under Home's title", async ({
+  browser,
+}, info) => {
+  test.skip(info.project.name !== "chromium", "a computer's page");
+  for (const width of [920, 1100, 1440, 1920]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 860 },
+      ignoreHTTPSErrors: true,
+    });
+    await page.goto(`${DEV}/demo/artifacts/passkey`);
+    const text = page.locator(".wide .artifact");
+    await expect(text).toBeVisible();
+    const off = await text.evaluate((e) => {
+      const own = e.getBoundingClientRect();
+      const card = e.parentElement?.getBoundingClientRect() ?? own;
+      return {
+        aside: Math.abs(own.left + own.width / 2 - card.left - card.width / 2),
+        room: card.right - own.right,
+        wide: card.width,
+      };
+    });
+    // Its comments stand at its right, 242 px wide with the gap: a page that has the room has both.
+    if (off.wide > 1100) expect(off.aside, `at ${String(width)}`).toBeLessThan(2);
+    expect(off.room, `at ${String(width)}`).toBeGreaterThan(off.wide > 900 ? 241 : 0);
+    await page.goto(`${DEV}/demo`);
+    await expect(page.locator(".hs").first()).toBeVisible();
+    const over = await page.evaluate(() => {
+      const line = document.querySelector(".hs");
+      const words = document.createRange();
+      if (line === null) return "no line";
+      words.selectNodeContents(line);
+      const a = words.getBoundingClientRect();
+      const b = document.querySelector(".perch9")?.getBoundingClientRect();
+      return b !== undefined && b.width > 0 && b.left < a.right && b.top < a.bottom;
+    });
+    expect(over, `at ${String(width)}`).toBe(false);
+    await page.goto(`${DEV}/demo/nowhere`);
+    await expect(page.getByText("No such page")).toBeVisible();
+    await expect(page.locator("[aria-current=page]")).toHaveCount(0);
+    await page.close();
+  }
+});
