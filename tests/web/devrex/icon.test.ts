@@ -129,7 +129,7 @@ test("there are the two drawings, what is made of them, and nothing that no page
       (c) => ({ "#17a887": "#8fe8cf", "#0f8a70": "#5cc9ab" })[c] ?? "#b8fff0",
     ),
   );
-  const [mark, opening] = [text("src/ui/icons.tsx"), text("src/opening.ts")];
+  const [mark, opening] = [text("src/ui/icons.tsx"), text("src/opening-draw.ts")];
   for (const d of paths(day)) {
     expect(mark).toContain(d);
     for (const one of d.split(/(?=M)/)) expect(opening).toContain(one);

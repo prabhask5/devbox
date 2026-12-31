@@ -19,17 +19,18 @@ const to = api === "" ? twin(location.pathname, demoOn()) : undefined;
 if (to !== undefined) location.replace(to + location.search + location.hash);
 else if (root !== null && api === "" && isDemo(location.pathname)) {
   enterDemo();
-  opens("/demo");
+  const open = opens("/demo");
   launchImage("/demo");
-  void import("./demo/Demo.tsx").then(({ default: start }) => {
-    start(root);
-  });
+  void open
+    .then(() => import("./demo/Demo.tsx"))
+    .then(({ default: start }) => {
+      start(root);
+    });
 } else if (root !== null) {
-  if (api === "") {
-    opens("");
-    launchImage("");
-  }
-  void Promise.all([import("./pages/front.tsx"), asked()]).then(([{ Front }, at]) => {
+  const open = api === "" ? opens("") : undefined;
+  if (api === "") launchImage("");
+  const front = Promise.resolve(open).then(() => import("./pages/front.tsx"));
+  void Promise.all([front, asked()]).then(([{ Front }, at]) => {
     render(<Front api={at} beside={api !== ""} />, root);
   });
 }
