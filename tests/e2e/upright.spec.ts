@@ -22,7 +22,7 @@ test("no finger zooms, wherever it lands", async ({ page, request }) => {
   }
   const manifest = await page.locator('link[rel="manifest"]').getAttribute("href");
   const answer = await request.get(new URL(manifest ?? "", page.url()).href);
-  expect((await answer.json()).orientation).toBe("portrait");
+  expect(await answer.json()).toMatchObject({ orientation: "portrait" });
 });
 
 test("a phone on its side is asked to be turned, and finds the app as it was", async ({ page }) => {

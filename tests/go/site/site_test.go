@@ -1,6 +1,8 @@
 package site_test
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"compress/gzip"
 	"encoding/json"
 	"image/png"
@@ -39,8 +41,17 @@ func TestThePageLoadsItsOwnFilesAndNothingElse(t *testing.T) {
 	if index.Header().Get("Cache-Control") != "no-cache" {
 		t.Error("a browser would keep the page of an older release")
 	}
-	if strings.Contains(index.Body.String(), "https://") || strings.Contains(index.Body.String(), "<script>") {
-		t.Errorf("the page asks elsewhere, or has a script of its own: %s", index.Body)
+	// One script is in the page itself, for the first frame, and the policy lets in that one by its hash.
+	own := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindAllStringSubmatch(index.Body.String(), -1)
+	if len(own) != 1 {
+		t.Fatalf("the page has %d scripts of its own", len(own))
+	}
+	sum := sha256.Sum256([]byte(own[0][1]))
+	if want := "script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"; !strings.Contains(policy, want) {
+		t.Errorf("the policy lacks %q: %s", want, policy)
+	}
+	if strings.Contains(index.Body.String(), "https://") {
+		t.Errorf("the page asks elsewhere: %s", index.Body)
 	}
 	found := script.FindStringSubmatch(index.Body.String())
 	if found == nil {

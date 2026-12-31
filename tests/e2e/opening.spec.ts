@@ -26,9 +26,7 @@ async function took(page: Page, busy: number): Promise<number> {
     timeout: 15_000,
   });
   await expect(page.locator("#app .app").first()).toBeVisible();
-  return await page.evaluate(
-    () => (window as unknown as { took: number }).took,
-  );
+  return await page.evaluate(() => (window as unknown as { took: number }).took);
 }
 
 test("the opening goes on while the page is busy", async ({ page }) => {
@@ -36,21 +34,14 @@ test("the opening goes on while the page is busy", async ({ page }) => {
   expect(await took(page, 1500)).toBeLessThan(3600);
 });
 
-test("a browser that draws on no other thread has the opening too", async ({
-  page,
-}) => {
+test("a browser that draws on no other thread has the opening too", async ({ page }) => {
   await page.addInitScript(() => {
-    Reflect.deleteProperty(
-      HTMLCanvasElement.prototype,
-      "transferControlToOffscreen",
-    );
+    Reflect.deleteProperty(HTMLCanvasElement.prototype, "transferControlToOffscreen");
   });
   expect(await took(page, 0)).toBeGreaterThan(2000);
 });
 
-test("an opening whose thread does not come is drawn by the page", async ({
-  page,
-}) => {
+test("an opening whose thread does not come is drawn by the page", async ({ page }) => {
   await page.route("**/opening.worker-*.js", (r) => r.abort());
   expect(await took(page, 0)).toBeGreaterThan(2000);
 });
@@ -61,9 +52,7 @@ async function seen(page: Page): Promise<string> {
   const beside = await page.context().newPage();
   const colour = await beside.evaluate(async (png) => {
     const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
-    const map = await createImageBitmap(
-      new Blob([bytes], { type: "image/png" }),
-    );
+    const map = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
     const pen = new OffscreenCanvas(1, 1).getContext("2d");
     pen?.drawImage(map, map.width / 2, map.height / 2, 1, 1, 0, 0, 1, 1);
     return pen?.getImageData(0, 0, 1, 1).data.slice(0, 3).join() ?? "";
@@ -97,8 +86,6 @@ test("the first frame is the opening's green, before a file of the app has come"
   await expect(page.locator("canvas.opening9")).toHaveCount(0);
   // Loaded again, it does not open, and begins in the night it is.
   await page.reload();
-  expect(
-    await page.evaluate(() => document.documentElement.dataset.night),
-  ).toBe("1");
+  expect(await page.evaluate(() => document.documentElement.dataset.night)).toBe("1");
   await expect(page.locator("canvas.opening9")).toHaveCount(0);
 });
