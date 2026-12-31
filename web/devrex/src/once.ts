@@ -12,6 +12,10 @@ const KEY = "button, a, label, input, select, summary, [role=button], [role=opti
 const named = (e: Element | null): string =>
   e === null ? "" : (e.getAttribute("aria-label") ?? e.textContent);
 
+/** The labels that pass their presses on to this field. */
+const labels = (e: Element | null): Element[] =>
+  e !== null && "labels" in e ? [...((e as HTMLInputElement).labels ?? [])] : [];
+
 /** For 350 ms after a press, a second one at the same spot does nothing where another thing to press has
  * come there meanwhile: *Delete* twice would take the next artifact too, *Stop* twice would send what is
  * written. What was drawn again under its own name is the same thing, and what is pressed by a program or
@@ -23,6 +27,10 @@ export function pressedOnce(): void {
     (e) => {
       if (!e.isTrusted || e.detail === 0 || !(e.target instanceof Element)) return;
       const what = e.target.closest(KEY);
+      // The browser passes a press on a label on to the label's field, as a click of its own at the same
+      // spot. That is still the first press, so it neither stops here nor counts as the last one.
+      if (had?.what != null && e.timeStamp - had.at < 350 && labels(what).includes(had.what))
+        return;
       const now = { at: e.timeStamp, x: e.clientX, y: e.clientY, what, name: named(what) };
       const second =
         had !== undefined &&
