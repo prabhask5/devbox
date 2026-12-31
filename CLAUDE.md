@@ -19,7 +19,7 @@ Not in scope: several users, several VMs per host (instance names are configurab
 
 ## 2. How the work goes
 
-A release is asked for (§ 7), and hosts install it the next morning. Anybody may ask at any time, so `main` is always releasable. Nothing in development touches a real server, and moi (`../moi`) is only read, for the `devbox-core` API it uses; a change moi needs is its own pull request there, after devbox's crates are published.
+A release is asked for (§ 7), and hosts install it the next morning. Anybody may ask at any time, so `main` is always releasable. Nothing in development touches a real server, and [moi](https://github.com/prabhask5/moi) uses the `devbox-core` API: a change it needs is its own pull request there, after devbox's crates are published.
 
 The user-facing docs (`README.md`, `docs/`) describe what the tree does now, and the hygiene check refuses milestone names and provisional wording in them. What is not built yet is an issue, not a paragraph.
 
@@ -54,11 +54,7 @@ pnpm -C web run build:app    # after changing web/devrex: rebuilds the committed
 UPDATE_GOLDEN=1 cargo test -p devbox-tests --test suite <file>::<test> -- --exact   # rewrites the golden files that test compares with; review the diff
 ```
 
-How a change goes:
-
-1. Read the file in `docs/architecture/` of what you touch (ARCHITECTURE.md is their index: "ARCHITECTURE.md § Sync" is `docs/architecture/sync.md`). Decide what the behaviour should be before writing code; design to the measured facts in its § Outside programs, as measured.
-2. Write the test first, in `tests/`, against the fakes. Then make it pass.
-3. Update `README.md`, `docs/` and ARCHITECTURE.md for what changed, and this file for what the next developer must know.
+"ARCHITECTURE.md § Sync" is `docs/architecture/sync.md`: ARCHITECTURE.md is the index of these files. Design to the measured facts in its § Outside programs, as measured.
 
 Rules:
 
@@ -87,7 +83,7 @@ Rules:
 - **A sleep is its table.** ARCHITECTURE.md § Sleep and wake has every state of a sleep against every event, and each cell is one generated test (`tests/go/gateway/lifecycle_test.go`): what an event does in a state is changed in its cell, in the same change. Before the save the user calls a sleep off at once, the maintenance included, which is never interrupted; the save cannot be stopped, so whatever arrives during it is answered at once with the wake that follows; an idle sleep warns a minute before, on every terminal and the page, and the user's own never does. No surface may go quiet during a sleep: a new one gets a column of that section's first table.
 - **An agent's own word comes before the evidence.** Its hooks (`devbox session hook`) say working or waiting, an agent whose session-start hook ran and that said nothing since has had no turn and waits (written only where nothing was said of that process before: the hook runs again when a session is compacted, mid-turn), and a working holds until a waiting, however long the model thinks without printing (a time limit on a working would put the VM to sleep under an agent mid-turn); only an hour with no sign of life at all (reads, writes, CPU, tools) takes its `Stop` as lost, with one push. Without hooks, what it wrote, read (its model's stream), its tools and its CPU decide, never the terminal's modification time, which an idle Claude Code's redraws touch for ever. Whatever keeps the VM awake says which evidence it was.
 - **No answer is never "idle".** Whatever decides to sleep needs a positive answer that nothing runs; an error, a timeout or an empty reply keeps the VM awake. (Otherwise one missed `devbox busy`, while the VM is out of memory, puts it to sleep under an agent.)
-- **What DevRex has in common with its user's other apps is not decided here.** This app follows [Apps for one person](https://github.com/prabhask5/standards/blob/main/docs/one-person-apps.md): the passcode and its page, the lock, Settings, tokens and the API's shape, messages, being offline, opening, the demo's bar. A change to one of them is made there first.
+- **What every app for one person has in common is not decided here.** DevRex follows [Apps for one person](https://github.com/prabhask5/standards/blob/main/docs/one-person-apps.md): the passcode and its page, the lock, Settings, tokens and the API's shape, messages, being offline, opening, the demo's bar. A change to one of them is made there first.
 - **The look and motion of DevRex are designed**, not improvised: a change to them is called out in the pull request, with pictures of before and after.
 - **The demo is the live app.** Nothing of a page moves, shrinks, is reworded, hidden or added because it is the demo: no component asks whether it is, no style of the app names it, and only the data, where it is kept and that nothing reaches the server differ. The demo's own things (the sign, the list of journeys, the bar) lie over the page and all go into one dot in its right margin, 42% down, where no page but a terminal on a phone puts anything to read or press. It opens in its viewer's night or day and keeps it on every frame, but for a journey about that, which gives it back. Where a page can't have this, it is a question for the user, with a picture, never an exception made here (ARCHITECTURE.md § DevRex, *Demo mode*; `tests/e2e/demo-page.spec.ts`; `twin.spec.ts` gives the live app what the demo shows and lays every page of the two over each other).
 - **A new screen, message, state or movement of DevRex gets into one of the demo's journeys** in the same change (`web/devrex/src/demo/journeys.tsx`), and its length is measured again: the demo is how a person sees all of DevRex, and `tests/e2e/journeys.spec.ts` fails on a sentence, a scene or a movement that no journey shows (ARCHITECTURE.md § DevRex, *Demo mode*).
@@ -148,6 +144,6 @@ standards release minor        # or patch, major, pre; or the Run workflow butto
 ```
 
 - **A merge releases nothing.** What was merged since the last release goes out with the next one, once every test passed: the binaries, `install.sh`, and on crates.io each of the four crates whose files changed since it was last published (or that needs one that did). The host's `devbox-update.timer` installs it once nothing runs in the VM.
-- **A release that is bad** is withdrawn on the dashboard, which makes the one before it the latest again, and mended by merging its fix (or its revert) and asking for a patch. `main` is always releasable, so nothing is ever built on top of an old tag. A pre-release (*pre* on the dashboard) is one no server installs and which publishes no crate.
+- **A release that is bad** is withdrawn (`standards` has a dashboard for it), which makes the one before it the latest again, and mended by merging its fix (or its revert) and asking for a patch. `main` is always releasable, so nothing is ever built on top of an old tag. A pre-release (`standards release pre`) is one no server installs and which publishes no crate.
 - crates.io keeps a version for ever. Publishing needs `CARGO_REGISTRY_TOKEN` in the `crates-io` environment.
 - **Order with moi**: devbox's release first, then moi takes the crates it published.

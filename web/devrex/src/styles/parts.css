@@ -1300,9 +1300,37 @@ html[data-keys] .ph .slips {
   color: #7d87ab;
   font: 550 13px var(--ft);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   transition: color 0.3s;
+}
+.nm9 {
+  min-width: 0;
+  overflow: hidden;
+}
+/* a name longer than its badge goes by in it, twice, so that it comes round without a seam */
+.nm9.long {
+  margin-right: -7px;
+  -webkit-mask: linear-gradient(90deg, transparent, #000 5px calc(100% - 12px), transparent);
+  mask: linear-gradient(90deg, transparent, #000 5px calc(100% - 12px), transparent);
+}
+.nm9.long > span {
+  display: inline-block;
+  will-change: transform;
+  animation: news9 var(--turn) 0.9s linear infinite;
+}
+.nm9.long > span > span {
+  display: inline-block;
+  padding: 0 23px 0 5px;
+}
+@keyframes news9 {
+  to {
+    transform: translateX(-50%);
+  }
+}
+/* With less movement the badge is as long as its name. */
+@media (prefers-reduced-motion: reduce) {
+  .app .rps li .in > b {
+    max-width: none;
+  }
 }
 .rps li i {
   flex: none;

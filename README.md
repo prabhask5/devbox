@@ -1,46 +1,39 @@
 # devbox
 
-Your own development machine on your own server: it sleeps when you are away, wakes when you arrive, and your coding agents keep running and reach your phone.
+Your own development machine, on your own server. It sleeps when you are away, wakes when you want it, and your coding agents work on it and reach you on your phone.
 
-devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) into a devbox: a personal, always-reachable development machine. DevRex, its app, has your agents, terminals and artifacts in the browser and on your phone; there is VS Code in the browser, and nothing running while you are not there.
-
-**Who it is for:** one person with a Linux server at home or rented, who wants their editor, their repositories and their coding agents on it, reachable from a laptop and a phone, without keeping a machine running all day. It is for one user and one devbox per server.
+devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) into a personal, always-reachable development machine: a virtual machine with your repositories, your editor and your agents. **DevRex**, its app, shows all of it in the browser and on your phone. While nobody uses it the machine is off, with its memory saved, and your server has that memory back.
 
 <p align="center">
-  <img src="docs/images/devrex.png" alt="DevRex on a computer: an agent's session with its chat, its steps and the screens it changed" width="72%">
-  <img src="docs/images/devrex-phone.png" alt="DevRex on a phone" width="20%">
+  <img src="docs/images/devrex.png" alt="DevRex on a computer: three agents ask something, and what runs now" width="74%">
+  <img src="docs/images/devrex-phone.png" alt="DevRex on a phone: the chat with an agent at work" width="22%">
 </p>
+
+**Is it for you?** It is for one person with a Linux server, at home or rented, who wants an editor, repositories and coding agents on it and reachable from everywhere, without a machine that runs all day. One user, one devbox for each server.
+
+**Look first, without installing anything:** DevRex has a demo with invented work, which needs no server ([how](docs/development.md#look-at-devrex)).
 
 ## What you get
 
-- **A devbox that sleeps when idle and wakes when you arrive.** After 5 quiet minutes the devbox is stopped with its memory saved. **Power up** in DevRex wakes it in about ten seconds, and everything is where it was; a page that opens or reloads does not wake it. An agent at work, a running command or your typing keeps it awake; an agent waiting for your answer, an open tab or an open app with nothing running, does not. `devbox sleep` puts it to sleep now, and `devbox status --why` says why it slept or woke.
-- **[DevRex](docs/devrex.md), your devbox as an app**, at `dev.<your-domain>`, in any browser and installed on your phone. Start Claude Code, Codex or OpenCode on a repository, follow it in a chat or in its real terminal, answer when it asks, look at pictures of what it built, write plans together, start work on a schedule. A notification says when an agent needs you, and when the devbox sleeps or wakes.
-- **Agents that work alone and finish the job.** Each session has its own copy of the repository, its own `localhost`, its own Docker. `git` and `gh` are signed in, browsers, an Android emulator and an iPhone Simulator are there to try things in, and builds and test suites run on machines of GitHub's, so the devbox stays small and quick. They check their own work and show you pictures.
+- **A machine that sleeps.** After 5 quiet minutes it stops, with its memory saved. **Power up** brings it back in 10 to 45 seconds, with every program where it was: how long depends on how much memory was in use and on your disk. An agent at work, a running command or your typing keeps it awake; an open tab does not.
+- **Coding agents from anywhere.** Start Claude Code, Codex or OpenCode on a repository, follow it in a chat or in its real terminal, and answer when it asks. A notification says when one needs you. Each works alone, with its own copy of the repository, its own `localhost` and its own Docker, and leaves nothing behind once it is closed.
+- **[DevRex](docs/devrex.md) as an app** at `dev.<your-domain>`, also on your phone's Home Screen: agents, terminals, plans you write together with them, pictures of what they built, work on a schedule. There is an [API](docs/iphone-app.md) for all of it.
 - **VS Code in the browser** at `code.<your-domain>` ([code-server](https://github.com/coder/code-server)), with the same sign-in.
-- **Sessions that leave nothing behind.** What a session made (its copy, temporary files, containers, volumes, images) is removed once it is closed; caches stay under limits; what grows anywhere else is listed and never deleted. In your own checkouts, uncommitted and unpushed work is never touched.
-- **`qa` and the skills agents test with**, and instructions that tell them what this machine has, before your own.
-- **Every repository current on every wake**, and every hour it is awake. All your GitHub repositories are cloned and kept up to date. Local work is never lost: when an update would conflict, the repository is left exactly as it was and you are told.
-- **Agent kits and a declarative setup**: shared agent instructions, skills and hooks from a kit's repository, in layers under your own; tools through mise and rustup, and Claude Code settings, named in your dotfiles; `devbox dotfiles check` says what is wrong with them ([dotfiles](docs/dotfiles.md)).
-- **Context for your agents**: how you work and what you are working on, refreshed from your repositories and written into your dotfiles, which every agent reads.
-- **Updates on their own**, while the devbox is idle, with a health check and a way back.
-- **One command, and no file to edit.** `devbox up` asks for what it needs (your domain, your user, your dotfiles), creates the devbox and installs everything; `devbox down` removes what it made, and keeps the devbox unless you say otherwise.
+- **Your repositories, always current.** All your GitHub repositories are cloned and kept up to date. Local work is never lost: when an update would conflict, the repository is left exactly as it was, and you are told.
+- **Your own setup, declared.** Name a [dotfiles](docs/dotfiles.md) repository, and your tools, shell, editor and agent instructions are there again on every new devbox. devbox can also write your agents a [description of what you work on](docs/context.md).
+- **One command, no file to edit.** `devbox up` asks for what it needs and sets everything up; `devbox down` takes it away again. It [updates itself](docs/updates.md) while nobody uses it, and goes back if an update fails.
 
-## How it fits together
+## What you need
 
-```
-DevRex  ── dev.<domain> ─── HTTPS ─▶ Traefik ─▶ devbox-gateway ──┬─▶ devrexd: sessions, files ┐
-editor  ── code.<domain> ── HTTPS ─▶            (on the server)  └─▶ code-server              ┘ the devbox
-                                                 wake · sleep                                   (sleeps when idle)
-```
+| | |
+|---|---|
+| **A Linux server** | with systemd, hardware virtualization (KVM) and [Incus 6.0 or newer](https://linuxcontainers.org/incus/docs/main/installing/), amd64 or arm64. The devbox takes 3 CPUs, 5 GiB of memory and 60 GiB of disk of it, unless you say otherwise |
+| **A domain** | with DNS records for `dev.<domain>` and `code.<domain>` that lead to the server |
+| **A reverse proxy with HTTPS** | [Traefik](https://traefik.io) is set up for you, in Docker or not. With another one, `devbox up --routing none` says what to route where |
+| **A GitHub account** | your repositories come from it, and your agents push to it, with a token that `devbox up` asks for |
+| **An account for each agent** | Claude Code, Codex and OpenCode are used with your own subscription or key. None is needed for the rest |
 
-- **devbox-gateway** (Go) is the only way in: it serves DevRex, proxies the editor, wakes the devbox when you ask and puts it to sleep when nobody uses it.
-- **devbox** (Rust) is the command: `devbox up` and friends on the server; `devbox sync`, `context`, `busy`, `awake`, `wake`, `maintain` and `clean` in the devbox; `devbox sleep` and `devbox status` on either. Its libraries are on crates.io, and [moi](https://github.com/prabhask5/moi) embeds them.
-
-## Requirements
-
-- A Linux server with systemd and Incus 6.0 or newer, with hardware virtualization (KVM). By default the devbox's VM has 3 CPUs, 5 GiB of memory and 60 GiB of disk.
-- [Traefik](https://traefik.io) with HTTPS, and DNS records for `dev.<domain>` and `code.<domain>` that lead to it.
-- A current browser, and for the phone Safari on an iPhone or Chrome on Android.
+In the devbox it installs, among others, code-server, Docker, the agents, and [Rex](https://www.superlogical.com/), which keeps the terminals. Claude Code and Rex cost nothing to install, but are not open source. What is reachable from the internet, and how it is protected: [security](docs/security.md).
 
 ## Install
 
@@ -50,7 +43,13 @@ On the server:
 curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
 ```
 
-The script checks the release against its checksums and installs `devbox` and the gateway under `/usr/local`, which is why it runs as root. Then run `devbox up`: it asks for what it needs and sets everything up.
+[The script](install.sh) downloads the latest [release](https://github.com/prabhask5/devbox/releases), checks it against its checksums and installs `devbox` and its gateway under `/usr/local`, which is why it runs as root. The same script comes with every release on GitHub:
+
+```bash
+curl -fsSL https://github.com/prabhask5/devbox/releases/latest/download/install.sh | sudo sh
+```
+
+Then run `devbox up`.
 
 ## The first run
 
@@ -88,33 +87,46 @@ On a terminal, devbox shows what it is doing as it does it: a spinner, a progres
 
 `devbox --help` lists the commands and `devbox <command> --help` has every option.
 
+## How it fits together
+
+```
+DevRex  ── dev.<domain> ─── HTTPS ─▶ your proxy ─▶ devbox-gateway ──┬─▶ sessions, files  ┐
+editor  ── code.<domain> ── HTTPS ─▶               (on the server)  └─▶ code-server      ┘ the devbox
+                                                    wake · sleep                           (sleeps when idle)
+```
+
+- **devbox-gateway** (Go) is the only way in. It serves DevRex, passes the editor on, wakes the devbox when you ask and puts it to sleep when nobody uses it.
+- **devbox** (Rust) is the command, on the server and in the devbox. Its libraries are on crates.io, for programs that want to [embed them](docs/embedding.md), as the server manager [moi](https://github.com/prabhask5/moi) does.
+
+[ARCHITECTURE.md](ARCHITECTURE.md) explains every part and why it is built that way.
+
 ## Guides
 
-[docs/](docs/) has the guides: [DevRex](docs/devrex.md), [configuration](docs/configuration.md), [sleeping and waking](docs/sleep-and-wake.md), [repository sync](docs/sync.md), [context](docs/context.md), [dotfiles](docs/dotfiles.md), [updates](docs/updates.md), [security](docs/security.md), [embedding the crates](docs/embedding.md). How it works, and what Rex and Incus were measured to do: [ARCHITECTURE.md](ARCHITECTURE.md).
+| | |
+|---|---|
+| [DevRex](docs/devrex.md) | signing in, your phone, sessions, artifacts, notifications |
+| [Commands and configuration](docs/configuration.md) | every command, option and file |
+| [Sleeping and waking](docs/sleep-and-wake.md) | what keeps it awake, and what to point a monitor at |
+| [Repository sync](docs/sync.md), [context](docs/context.md), [dotfiles](docs/dotfiles.md) | your repositories, what agents know of your work, your own setup |
+| [Updates](docs/updates.md), [security](docs/security.md) | how it stays current; what is exposed, and how it is protected |
+| [The API](docs/iphone-app.md), [the crates](docs/embedding.md) | for an app or a script; for a program that embeds devbox |
 
 ## Development
 
-```bash
-go test ./...                       # Go
-cargo test --workspace              # Rust
-pnpm -C web test                    # TypeScript; `pnpm -C web e2e` for the browser scenarios
-standards check                     # what CI would run for your change (docs/development.md)
-```
+[docs/development.md](docs/development.md) gets you from a clone to DevRex on your own computer in two commands, with no server, and has every command for building and testing. Tests never touch the machine they run on.
 
 ```
 cmd/devbox-gateway/   the gateway
 internal/             its packages
 crates/               the devbox command and its libraries; crates/devbox-core/vm/ is what goes into the devbox
-web/devrex/           DevRex, devbox's own app (Preact), embedded in the gateway
+web/devrex/           DevRex (Preact), embedded in the gateway
 tests/                every test, the fakes and the fixtures
 docs/                 the guides
 ```
 
-[CLAUDE.md](CLAUDE.md) holds the rules, [ARCHITECTURE.md](ARCHITECTURE.md) how each part works, [docs/development.md](docs/development.md) the commands. Tests never touch the machine they run on.
-
 ## Contributing and security
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change. To report a vulnerability, see [SECURITY.md](SECURITY.md): please do not open a public issue for one.
+Bugs and ideas are welcome as [issues](https://github.com/prabhask5/devbox/issues), and [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change. To report a vulnerability, see [SECURITY.md](SECURITY.md): please do not open a public issue for one.
 
 ## License
 

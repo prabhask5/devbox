@@ -1,6 +1,8 @@
 {
   "name": "@devbox/devrex",
   "private": true,
+  "description": "DevRex: a devbox in the browser and on a phone",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

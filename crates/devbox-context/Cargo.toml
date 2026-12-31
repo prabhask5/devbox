@@ -7,6 +7,9 @@ edition.workspace = true
 rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["agents", "context", "git", "devbox"]
+categories = ["development-tools"]
 
 [lints]
 workspace = true

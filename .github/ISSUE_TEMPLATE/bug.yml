@@ -1,0 +1,33 @@
+name: Something is wrong
+description: devbox did something it should not, or did not do what its guides say
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The command you ran or the page you were on, and what it said. Leave out tokens and your domain.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What `devbox doctor` says
+      description: Run it on the server. It names no secret.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From `devbox --version`
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server
+      description: The distribution, the version of Incus, and what stands in front of it (Traefik, another proxy, Cloudflare Access)
+  - type: input
+    id: device
+    attributes:
+      label: Browser or phone
+      description: When it is about DevRex

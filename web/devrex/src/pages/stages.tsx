@@ -264,6 +264,35 @@ export function PowerUp({
   );
 }
 
+/** Pixels a second a long name goes by with: read as it passes. */
+const PACE = 42;
+/** Between a long name and its next time round, as in parts.css. */
+const GAP = 28;
+
+/** A name that is longer than its badge goes by in it, like the news under a picture, and comes round
+ * again. The badge keeps its size, and what moves is one transform. */
+function Name({ children }: { children: string }): JSX.Element {
+  const box = useRef<HTMLSpanElement>(null);
+  const [turn, turns] = useState(0);
+  useLayoutEffect(() => {
+    const [b, one] = [box.current, box.current?.querySelector("span > span")];
+    if (b === null || !(one instanceof HTMLElement) || reduced()) return;
+    turns(one.offsetWidth > b.clientWidth + 1 ? (one.offsetWidth + GAP) / PACE : 0);
+  }, [children]);
+  const long = turn > 0;
+  return (
+    <span
+      ref={box}
+      class={`nm9 ${long ? "long" : ""}`}
+      style={long ? { "--turn": `${turn.toFixed(2)}s` } : {}}
+    >
+      <span>
+        <span>{children}</span>
+        {long ? <span aria-hidden="true">{children}</span> : null}
+      </span>
+    </span>
+  );
+}
 /** One repository's badge. It keeps its size through all of it: the commits that came are a bubble on
  * its corner, so that no badge moves when another is done. */
 function Badge({ repo: r, i }: { repo: RepoSync; i: number }): JSX.Element {
@@ -297,7 +326,7 @@ function Badge({ repo: r, i }: { repo: RepoSync; i: number }): JSX.Element {
               <Tick />
             )}
           </i>
-          {r.name}
+          <Name>{r.name}</Name>
         </b>
       </span>
       {r.state === "ok" && r.commits > 0 ? <em>+{r.commits}</em> : null}
