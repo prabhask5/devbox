@@ -371,6 +371,8 @@ export const settings = (): Settings => ({
     { name: "devbox", state: "2 new commits, 3 min ago" },
     { name: "feed", state: "Current, 3 min ago" },
     { name: "stellar", state: "Your changes were kept: 1 file differs", kept: true },
+    // (Longer than a badge of the boot screen.)
+    { name: "neighbourhood-weather-station", state: "All current" },
     ...[
       "moi",
       "dotfiles",
@@ -383,7 +385,6 @@ export const settings = (): Settings => ({
       "photos",
       "tiles",
       "keyboard",
-      "weather",
       "radio",
       "garden",
       "blog",

@@ -46,6 +46,50 @@ test("every repository has a badge, which keeps its place while several sync at 
   expect(seen.end).toBe("18 of 18: 18 repos synced, 27 new commits");
 });
 
+test("a name longer than its badge goes by in it from end to end, and the others stand still", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await syncs(page);
+  const long = page.locator(".nm9.long");
+  await expect(long).toHaveCount(1);
+  await expect(long).toHaveText(/^(neighbourhood-weather-station){2}$/);
+  await expect(page.locator(".nm9", { hasText: "dotfiles" })).toHaveCSS("overflow", "hidden");
+  const seen = await long.evaluate((box) => {
+    const run = box.firstElementChild;
+    const [one, two] = run?.children ?? [];
+    const news = run?.getAnimations()[0];
+    if (one === undefined || two === undefined || news === undefined) throw new Error("no news");
+    news.pause();
+    const edge = box.getBoundingClientRect();
+    const turn = Number(news.effect?.getComputedTiming().duration);
+    const wait = Number(news.effect?.getComputedTiming().delay);
+    const at = (part: number): { begins: number; ends: number; next: number } => {
+      news.currentTime = wait + turn * part;
+      return {
+        begins: one.getBoundingClientRect().left - edge.left,
+        ends: one.getBoundingClientRect().right - edge.right,
+        next: two.getBoundingClientRect().left - edge.left,
+      };
+    };
+    return { first: at(0), last: at(0.9999), turn };
+  });
+  // It begins with its first letter, its last one comes into the badge, and the next round begins where this one did.
+  expect(Math.abs(seen.first.begins)).toBeLessThan(1);
+  expect(seen.first.ends).toBeGreaterThan(20);
+  expect(seen.last.ends).toBeLessThan(0);
+  expect(Math.abs(seen.last.next)).toBeLessThan(1);
+  expect(seen.turn).toBeGreaterThan(3000);
+});
+
+test("with less movement a long name has a badge as long as it is", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await syncs(page);
+  const name = page.locator(".nm9", { hasText: "neighbourhood-weather-station" });
+  expect(await name.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+});
+
 test("on a low screen the badges go by, and nothing lies over anything else", async ({ page }) => {
   test.setTimeout(60_000);
   const wide = page.viewportSize()?.width ?? 0;
