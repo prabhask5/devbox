@@ -2,7 +2,6 @@ import { render } from "preact";
 import { enterDemo, demoOn, isDemo, twin } from "./demo/on.ts";
 import { pressedOnce } from "./once.ts";
 import { opens } from "./opening.ts";
-import { watchPresses } from "./ui/busy.ts";
 import "./styles/fonts.css";
 import "./styles/app.css";
 import "./styles/real.css";
@@ -14,7 +13,6 @@ paintFirst();
 roomForKeyboard();
 wholeScreen();
 pressedOnce();
-watchPresses();
 // At the editor's address this page stands in for the editor, and there is no demo.
 const api = document.querySelector<HTMLMetaElement>('meta[name="devrex-api"]')?.content ?? "";
 const to = api === "" ? twin(location.pathname, demoOn()) : undefined;

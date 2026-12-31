@@ -27,7 +27,7 @@ import { Eyes } from "./ui/eyes.tsx";
 import { Overlay } from "./ui/kit.tsx";
 import { Away, Palette, Sidebar, Tabs, Warning, depth, detail } from "./ui/shell.tsx";
 import { Slips, say } from "./ui/slip.tsx";
-import { acting } from "./ui/busy.ts";
+import { acting, watchPresses } from "./ui/busy.ts";
 
 const narrow = window.matchMedia("(max-width: 899px)");
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -87,6 +87,8 @@ export interface Props {
   now?: () => number;
   onUi?: (ui: Ui) => void;
 }
+
+watchPresses();
 
 export function App({ store, backend, base, now = Date.now, onUi }: Props): JSX.Element {
   const phone = useMedia(narrow);
