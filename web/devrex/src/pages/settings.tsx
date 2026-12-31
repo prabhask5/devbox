@@ -289,7 +289,7 @@ function Rings({ all }: { all: All }): JSX.Element {
         />
       </Row>
       {on ? (
-        <Row title="Try it" about="One comes at once, whatever is chosen below.">
+        <Row title="Send a test" about="One comes at once, whatever is chosen below.">
           <Does
             class="btn"
             does={() =>
@@ -298,7 +298,7 @@ function Rings({ all }: { all: All }): JSX.Element {
               })
             }
           >
-            Send a test
+            Send
           </Does>
         </Row>
       ) : null}

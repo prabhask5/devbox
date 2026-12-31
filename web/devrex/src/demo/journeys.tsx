@@ -1544,7 +1544,7 @@ export const journeys = (): Journey[] => {
           do: [
             row("Notifications"),
             { wait: 900 },
-            tap("Send a test"),
+            tap(its(".srow", "Send a test", "Send")),
             { wait: 2200 },
             does((w) => {
               w.rings(undefined);
