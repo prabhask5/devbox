@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A vulnerability
+    url: https://github.com/prabhask5/devbox/security/advisories/new
+    about: Please report it privately, not as an issue.
+  - name: The guides
+    url: https://github.com/prabhask5/devbox/tree/main/docs
+    about: Setup, DevRex, sleeping and waking, dotfiles, updates, security.

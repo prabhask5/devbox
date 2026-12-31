@@ -1,10 +1,13 @@
 {
   "name": "devbox-e2e",
   "private": true,
+  "description": "The browser scenarios of DevRex",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "icons": "node icons.ts",
     "lengths": "node lengths.ts",
+    "pictures": "node pictures.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

@@ -1,6 +1,8 @@
 {
   "name": "devbox-web",
   "private": true,
+  "description": "The workspace of DevRex, its tests and its tools",
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "engines": {
