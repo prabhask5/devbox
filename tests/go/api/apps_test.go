@@ -85,7 +85,7 @@ func TestAnIPhoneAppRegistersAndGoesWithItsToken(t *testing.T) {
 	if w.phones("1") != 2 || b.rings(id) != true {
 		t.Errorf("%d registrations, and it rings: %v", w.phones("1"), b.rings(id))
 	}
-	key := at[strings.Index(at, "/hooks"):]
+	key := strings.TrimPrefix(at, "https://"+relay.Host)
 	for _, wrong := range []map[string]any{
 		{"endpoint": "https://web.push.apple.com/x"},
 		{"endpoint": "http://" + relay.Host + key},

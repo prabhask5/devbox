@@ -293,7 +293,7 @@ func (a *API) getMe(w http.ResponseWriter, r *http.Request) {
 			me.Choose = choose
 		}
 	} else if bearer(r) != "" {
-		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, "This token is no good any more. Make another in Settings, API tokens.")
+		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, tokenIsOver)
 		return
 	} else {
 		gate, err := a.gate(r)
@@ -659,7 +659,16 @@ func (a *API) SignOut(w http.ResponseWriter, r *http.Request) {
 	clearCookie(w, cookieIn)
 }
 
+// signOut signs out whoever asks. An app is signed in by its token: that one is stopped.
 func (a *API) signOut(w http.ResponseWriter, r *http.Request, v *visitor) {
+	if v.isProgram() {
+		if err := a.stop(r.Context(), strings.TrimPrefix(v.device, tokenID)); err != nil {
+			a.failed(w, r, err)
+			return
+		}
+		devapi.Write(w, http.StatusOK, struct{}{})
+		return
+	}
 	if err := a.remove(r.Context(), v.device); err != nil {
 		a.failed(w, r, err)
 		return
@@ -669,7 +678,7 @@ func (a *API) signOut(w http.ResponseWriter, r *http.Request, v *visitor) {
 }
 
 // signOutAll signs every device out, this one too. Tokens go on working.
-func (a *API) signOutAll(w http.ResponseWriter, r *http.Request, _ *visitor) {
+func (a *API) signOutAll(w http.ResponseWriter, r *http.Request, v *visitor) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT id FROM devices`)
 	if err != nil {
 		a.failed(w, r, err)
@@ -695,6 +704,8 @@ func (a *API) signOutAll(w http.ResponseWriter, r *http.Request, _ *visitor) {
 			return
 		}
 	}
-	clearCookie(w, cookieIn)
+	if !v.isProgram() {
+		clearCookie(w, cookieIn)
+	}
 	devapi.Write(w, http.StatusOK, struct{}{})
 }

@@ -68,39 +68,78 @@ func waitAfter(wrong int) time.Duration {
 	return wait
 }
 
-// right looks at a passcode, and answers itself for one that is not right. One is looked at at a
-// time: each takes 64 MiB.
-func (a *API) right(w http.ResponseWriter, r *http.Request, given string) bool {
+// tried is what became of a passcode that somebody gave.
+type tried struct {
+	right  bool
+	looked bool          // it was looked at: while everybody waits, none is
+	none   bool          // there is none that it could be
+	over   bool          // whoever sent it was let out meanwhile: it says nothing of the passcode
+	wait   time.Duration // before another is looked at
+}
+
+// attempt is who gives one.
+type attempt struct {
+	still func() bool // whether they are still in; nil: nobody in particular
+	token bool        // it came with a token, which is told where there is no passcode
+}
+
+// try looks at a passcode, and counts one that is wrong. One is looked at at a time: each takes
+// 64 MiB, and many at once are no more tries than one after another. That takes time, so whether
+// who gave it may still ask is looked at when its turn has come, and again when it was looked at.
+func (a *API) try(ctx context.Context, given string, by attempt) (tried, error) {
 	a.tries.Verifying.Lock()
 	defer a.tries.Verifying.Unlock()
-	is, err := a.passcode(r.Context())
+	over := func() bool { return by.still != nil && !by.still() }
+	if over() {
+		return tried{over: true}, nil
+	}
+	is, err := a.passcode(ctx)
 	if err != nil {
-		a.failed(w, r, err)
-		return false
+		return tried{}, err
+	}
+	if by.token && is.hash == "" {
+		return tried{none: true}, nil
 	}
 	now := a.now()
 	if wait := is.waits(now); wait > 0 {
-		devapi.RefuseFor(w, http.StatusTooManyRequests, devapi.CodeWait, "Too many wrong tries. It waits a while.", wait)
-		return false
+		return tried{wait: wait}, nil
 	}
-	if good, _ := password.Verify(is.hash, given); is.hash == "" || !good {
+	good, _ := password.Verify(is.hash, given)
+	if over() {
+		return tried{over: true}, nil
+	}
+	if is.hash == "" || !good {
 		wait := waitAfter(is.wrong + 1)
-		if _, err := a.db.ExecContext(r.Context(), `UPDATE pin SET wrong = wrong + 1, locked = ?`, now.Add(wait).UnixMilli()); err != nil {
-			a.failed(w, r, err)
-			return false
-		}
-		if wait > 0 {
-			devapi.RefuseFor(w, http.StatusUnauthorized, devapi.CodeRefused, "Not that one.", wait)
-		} else {
-			devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeRefused, "Not that one.")
-		}
-		return false
+		_, err := a.db.ExecContext(ctx, `UPDATE pin SET wrong = wrong + 1, locked = ?`, now.Add(wait).UnixMilli())
+		return tried{looked: true, wait: wait}, err
 	}
-	if _, err := a.db.ExecContext(r.Context(), `UPDATE pin SET wrong = 0, locked = 0`); err != nil {
+	_, err = a.db.ExecContext(ctx, `UPDATE pin SET wrong = 0, locked = 0`)
+	return tried{right: err == nil, looked: true}, err
+}
+
+// right looks at a browser's passcode, and answers itself for one that is not right. `in`: for
+// somebody who is signed in, and has to be still.
+func (a *API) right(w http.ResponseWriter, r *http.Request, given string, in bool) bool {
+	var by attempt
+	if in {
+		by.still = func() bool { return a.visitor(r) != nil }
+	}
+	is, err := a.try(r.Context(), given, by)
+	switch {
+	case err != nil:
 		a.failed(w, r, err)
-		return false
+	case is.over:
+		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, signInFirst)
+	case is.right:
+		return true
+	case !is.looked:
+		devapi.RefuseFor(w, http.StatusTooManyRequests, devapi.CodeWait, "Too many wrong tries. It waits a while.", is.wait)
+	case is.wait > 0:
+		devapi.RefuseFor(w, http.StatusUnauthorized, devapi.CodeRefused, "Not that one.", is.wait)
+	default:
+		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeRefused, "Not that one.")
 	}
-	return true
+	return false
 }
 
 type givenPasscode struct {
@@ -111,27 +150,38 @@ type givenPasscode struct {
 // usePasscode signs in with it.
 func (a *API) usePasscode(w http.ResponseWriter, r *http.Request) {
 	body, ok := read[givenPasscode](w, r)
-	if ok && a.right(w, r, body.Passcode) {
+	if ok && a.right(w, r, body.Passcode, false) {
 		a.enter(w, r, browser(r.UserAgent())+", passcode", nil)
 	}
 }
 
 // checkPasscode looks at it for somebody who is in: before it is changed, and for the lock of a
 // device whose passcode was changed on another.
-func (a *API) checkPasscode(w http.ResponseWriter, r *http.Request, _ *visitor) {
+func (a *API) checkPasscode(w http.ResponseWriter, r *http.Request, v *visitor) {
+	if v.isProgram() { // it was looked at, as the token's proof
+		devapi.Write(w, http.StatusOK, struct{}{})
+		return
+	}
 	body, ok := read[givenPasscode](w, r)
-	if ok && a.right(w, r, body.Passcode) {
+	if ok && a.right(w, r, body.Passcode, true) {
 		devapi.Write(w, http.StatusOK, struct{}{})
 	}
 }
 
 // setPasscode chooses it: with a link of the server's, which signs in as well, or signed in, with
-// the one there is.
+// the one there is. A token sends that one as its proof, and changes it for nobody but who knows it.
 func (a *API) setPasscode(w http.ResponseWriter, r *http.Request) {
 	link, v := a.linkIn(r), a.visitor(r)
-	if link == "" && v != nil && v.isProgram() {
-		devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, notForTokens)
-		return
+	token := bearer(r) != ""
+	if token {
+		if v == nil {
+			devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, tokenIsOver)
+			return
+		}
+		if !a.proven(w, r) {
+			return
+		}
+		link = "" // (a token signs nobody in)
 	}
 	if link == "" && v == nil {
 		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, "The link is over. Run `devbox passcode` on your server for a new one.")
@@ -145,13 +195,13 @@ func (a *API) setPasscode(w http.ResponseWriter, r *http.Request) {
 		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, "A passcode is 6 to 12 digits.")
 		return
 	}
-	if link == "" {
+	if link == "" && !token {
 		is, err := a.passcode(r.Context())
 		if err != nil {
 			a.failed(w, r, err)
 			return
 		}
-		if is.hash != "" && !a.right(w, r, body.Was) {
+		if is.hash != "" && !a.right(w, r, body.Was, true) {
 			return
 		}
 	}

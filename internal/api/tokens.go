@@ -11,7 +11,8 @@ import (
 )
 
 // A token of the API is for a program of the user's: the iPhone app, a script. It does not run
-// out, and can do what the app does but let somebody in, or change who may.
+// out, and can do what the app does. To let somebody in, or change who may, it needs the passcode
+// with that very request (proof.go).
 const (
 	tokenStart = "dr_"    // how every one begins
 	tokenID    = "token." // how its visitor's id does
@@ -35,7 +36,7 @@ func (a *API) program(ctx context.Context, key string) *visitor {
 	return v
 }
 
-func (a *API) getTokens(w http.ResponseWriter, r *http.Request, _ *visitor) {
+func (a *API) getTokens(w http.ResponseWriter, r *http.Request, v *visitor) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT id, name, start, made, seen, EXISTS (SELECT 1 FROM app_phones WHERE app = api_tokens.id AND kind = 'device') FROM api_tokens ORDER BY made DESC`)
 	if err != nil {
 		a.failed(w, r, err)
@@ -49,6 +50,7 @@ func (a *API) getTokens(w http.ResponseWriter, r *http.Request, _ *visitor) {
 			a.failed(w, r, err)
 			return
 		}
+		t.This = v.device == tokenID+t.ID
 		list = append(list, t)
 	}
 	if err := rows.Err(); err != nil {
@@ -91,14 +93,10 @@ func (a *API) makeToken(w http.ResponseWriter, r *http.Request, _ *visitor) {
 
 // stopToken ends one, and what it has open.
 func (a *API) stopToken(w http.ResponseWriter, r *http.Request, _ *visitor) {
-	id := r.PathValue("id")
-	if _, err := a.db.ExecContext(r.Context(), `DELETE FROM api_tokens WHERE id = ?`, id); err != nil {
+	if err := a.stop(r.Context(), r.PathValue("id")); err != nil {
 		a.failed(w, r, err)
 		return
 	}
-	a.in.forget()
-	a.endAll(tokenID + id)
-	a.Say("token", nil)
 	devapi.Write(w, http.StatusOK, struct{}{})
 }
 

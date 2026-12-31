@@ -5,10 +5,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"database/sql"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -294,36 +296,86 @@ func (a *API) Place(host string) (p Place, code, ok bool) {
 // Route is a path of the API: its method and the rest of it after /api/v1/, and who it answers.
 type Route struct {
 	Pattern string
-	Who     string // Anyone, SignedIn or DeviceOnly
+	Who     string // Anyone, SignedIn, Proven or DeviceOnly
 }
 
 // Who may ask for a route.
 const (
 	Anyone     = "anyone"
-	SignedIn   = "signed in" // a device, or a program with a token
-	DeviceOnly = "a device"  // never a token: who may come in, and what lets them
+	SignedIn   = "signed in"                              // a device, or a program with a token
+	Proven     = "a device, or a token with the passcode" // who may come in (proof.go)
+	DeviceOnly = "a device"                               // never a token: it is about the browser itself
 )
 
-const notForTokens = "A token can't do that. Do it in DevRex, in Settings."
+const (
+	notForTokens = "A token can't do that. Do it in DevRex, in Settings."
+	tokenIsOver  = "This token is no good any more. Make another in Settings, API tokens."
+)
 
 // Routes are the gateway's own, for the API's description.
 func (a *API) Routes() []Route { return a.all }
+
+const signInFirst = "Sign in first."
+
+// whole takes the body of a request in, for as long as one may take, and says whether there was one.
+// What is wrong with it is the route's to find when it reads it.
+func (a *API) whole(w http.ResponseWriter, r *http.Request) bool {
+	return a.takeIn(w, r, http.MaxBytesReader(w, r.Body, bodyLimit), a.o.Timings.Body)
+}
+
+// wholeForBox is the same for what devrexd reads as JSON, which may be longer. A file goes through as it
+// arrives, and so does what is longer still.
+func (a *API) wholeForBox(w http.ResponseWriter, r *http.Request) bool {
+	return httpx.IsJSON(r) && a.takeIn(w, r, io.LimitReader(r.Body, boxLimit), 4*a.o.Timings.Body)
+}
+
+func (a *API) takeIn(w http.ResponseWriter, r *http.Request, from io.Reader, within time.Duration) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		return false
+	}
+	c := http.NewResponseController(w)
+	_ = c.SetReadDeadline(time.Now().Add(within))
+	data, err := io.ReadAll(from)
+	var rest io.Reader = r.Body
+	if err != nil {
+		rest = broken{err} // and the time stays over: the server would wait for the rest before it answers
+	} else {
+		_ = c.SetReadDeadline(time.Time{})
+	}
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(data), rest), r.Body}
+	return true
+}
+
+// broken is the end of a body that did not arrive.
+type broken struct{ error }
+
+func (b broken) Read([]byte) (int, error) { return 0, b.error }
 
 // routes ties each path to what answers it.
 func (a *API) routes() {
 	m := http.NewServeMux()
 	open := func(pattern string, h http.HandlerFunc) {
 		a.all = append(a.all, Route{pattern, Anyone})
-		m.HandleFunc(at(pattern), h)
+		m.HandleFunc(at(pattern), func(w http.ResponseWriter, r *http.Request) {
+			a.whole(w, r)
+			h(w, r)
+		})
 	}
-	with := func(pattern, who string, h func(http.ResponseWriter, *http.Request, *visitor)) {
+	// `take` waits for the whole request before anything is done. Whoever was let out meanwhile is out.
+	with := func(pattern, who string, take func(http.ResponseWriter, *http.Request) bool, h func(http.ResponseWriter, *http.Request, *visitor)) {
 		a.all = append(a.all, Route{pattern, who})
 		m.HandleFunc(at(pattern), func(w http.ResponseWriter, r *http.Request) {
 			v := a.visitor(r)
+			if v != nil && take(w, r) {
+				v = a.visitor(r)
+			}
 			if v == nil {
-				text := "Sign in first."
+				text := signInFirst
 				if bearer(r) != "" {
-					text = "This token is no good any more. Make another in Settings, API tokens."
+					text = tokenIsOver
 				}
 				devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, text)
 				return
@@ -332,15 +384,21 @@ func (a *API) routes() {
 				devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, notForTokens)
 				return
 			}
+			if who == Proven && v.isProgram() && !a.proven(w, r) {
+				return
+			}
 			a.seen(w, r, v)
 			h(w, r, v)
 		})
 	}
 	in := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
-		with(pattern, SignedIn, h)
+		with(pattern, SignedIn, a.whole, h)
 	}
 	own := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
-		with(pattern, DeviceOnly, h)
+		with(pattern, DeviceOnly, a.whole, h)
+	}
+	proof := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
+		with(pattern, Proven, a.whole, h)
 	}
 
 	open("GET instance", a.getInstance)
@@ -348,24 +406,24 @@ func (a *API) routes() {
 	open("GET me", a.getMe)
 	open("POST auth/passcode", a.usePasscode)
 	open("PUT auth/passcode", a.setPasscode)
-	own("POST auth/passcode/check", a.checkPasscode)
+	proof("POST auth/passcode/check", a.checkPasscode)
 	own("POST auth/passcode/later", a.notNow)
 	open("GET auth/passkey", a.askPasskey)
 	open("POST auth/passkey", a.usePasskey)
 	own("PUT auth/passkey", a.makePasskey)
 	in("GET auth/passkeys", a.getPasskeys)
-	own("DELETE auth/passkeys/{id}", a.dropPasskey)
+	proof("DELETE auth/passkeys/{id}", a.dropPasskey)
 	open("GET auth/link/{key}", a.linkState)
 	open("POST auth/link/{key}", a.openLink)
 	own("POST auth/ticket", a.makeTicket)
-	own("POST auth/out", a.signOut)
-	own("POST auth/out/everywhere", a.signOutAll)
+	proof("POST auth/out", a.signOut)
+	proof("POST auth/out/everywhere", a.signOutAll)
 	in("GET devices", a.getDevices)
-	own("POST devices", a.addDevice)
-	own("DELETE devices/{id}", a.dropDevice)
+	proof("POST devices", a.addDevice)
+	proof("DELETE devices/{id}", a.dropDevice)
 	in("GET tokens", a.getTokens)
-	own("POST tokens", a.makeToken)
-	own("DELETE tokens/{id}", a.stopToken)
+	proof("POST tokens", a.makeToken)
+	proof("DELETE tokens/{id}", a.stopToken)
 
 	if a.o.Health != nil {
 		open("GET health", a.o.Health.ServeHTTP)
@@ -395,10 +453,10 @@ func (a *API) routes() {
 	in("DELETE schedules/{id}", a.dropSchedule)
 	in("POST schedules/{id}/run", a.runSchedule)
 
-	// Everything else that devrexd knows.
+	// Everything else that devrexd knows. Pictures go through it too, as they arrive.
 	for _, part := range boxParts {
-		in(part, a.box.serve)
-		in(part+"/{rest...}", a.box.serve)
+		with(part, SignedIn, a.wholeForBox, a.box.serve)
+		with(part+"/{rest...}", SignedIn, a.wholeForBox, a.box.serve)
 	}
 	a.all = slices.DeleteFunc(a.all, func(r Route) bool { return !strings.Contains(r.Pattern, " ") })
 	m.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
@@ -416,7 +474,10 @@ func at(pattern string) string {
 	return method + " " + devapi.Version + "/" + path
 }
 
-const bodyLimit = 1 << 20
+const (
+	bodyLimit = 1 << 20
+	boxLimit  = 4 << 20 // what devrexd reads
+)
 
 // editors says whether the editor's pages may ask for something, at DevRex's address or at their
 // own: what the boot screen and the warning of a sleep need, and no more. Any page may run at the

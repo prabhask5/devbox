@@ -86,13 +86,39 @@ Every failure is `{"error": {"code": "…", "message": "…"}}`: a word to act o
 | `sign-in` | 401 | the token is not known or was stopped: ask for another |
 | `refused` | 401, 403, 409 | it is not to be: the message says why, and trying again changes nothing |
 | `wrong` | 400 | the request is not what this route takes |
+| `needs_proof` | 403 | it takes the passcode: ask for it, and send the same again with it ([below](#what-takes-the-passcode)) |
+| `wrong_passcode` | 403 | not that one. The token is still good: ask again |
+| `no_passcode` | 409 | there is none yet: it is chosen in DevRex first |
 | `gone` | 404 | it is not there, or not any longer |
-| `wait` | 429 | wait as long as `Retry-After` says |
+| `wait` | 429 | wait as long as `Retry-After` says. For a passcode, `wrong` says whether this one was looked at and was wrong, or was not looked at |
 | `asleep` | 503 | devbox sleeps: show what you have, and offer to wake it |
 | `line` | 502 | devbox did not answer: try again later, as with no answer |
 
 Nothing that changes something is kept for later: with no signal, show that it was not done and offer to try again.
 
+## What takes the passcode
+
+Who may come in is no token's to say by itself: a token may lie in a script. With DevRex's passcode, typed each time and sent with that very request, it can:
+
+```json
+{"name": "Watch", "proof": {"passcode": "135790"}}
+```
+
+| | |
+|---|---|
+| `POST tokens`, `DELETE tokens/{id}` | make or stop a token. Your own has `this` in `GET tokens` |
+| `POST devices`, `DELETE devices/{id}` | a link that lets one more device in, or sign one out |
+| `DELETE auth/passkeys/{id}` | remove a passkey |
+| `PUT auth/passcode` | change the passcode: the new one is `passcode`, the one there is goes into `proof`. Nobody is signed out |
+| `POST auth/passcode/check` | whether it is the right one: the proof alone |
+| `POST auth/out` | sign out: it stops your token |
+| `POST auth/out/everywhere` | sign out every browser. Tokens go on working |
+
+- It goes into the body and nowhere else, also with `DELETE`. Never keep it, and never send such a request a second time by yourself: a second one makes a second token.
+- `digits` of `GET settings` is how many digits to draw.
+- Wrong ones count together with everybody's. After five, none is looked at for 30 seconds, then for twice as long each time, up to an hour. What needs no passcode goes on meanwhile.
+- `proof` in `GET instance` says that this DevRex takes it. Without it, it is an older one, which refuses these to every token.
+
 ## What a token may not do
 
-Sign in or out, choose or change the passcode, add or remove a passkey, let a device in or out, make or stop a token, open the editor, or take a browser's notifications. Those are done in DevRex.
+With the passcode either: sign a browser in, add a passkey, open the editor, or take a browser's notifications (`refused`). Those are done in DevRex.

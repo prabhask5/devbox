@@ -18,21 +18,23 @@ const Version = "/api/v1"
 // Problem is every answer that is not what was asked for: a code for programs, a sentence for a
 // person. On the wire it is {"error": {"code": …, "message": …}}.
 type Problem struct {
-	Code string
-	Text string
+	Code  string
+	Text  string
+	Wrong *bool // with CodeWait, for a token's passcode: whether it was looked at, and wrong
 }
 
 type wire struct {
 	Error struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
+		Wrong   *bool  `json:"wrong,omitempty"`
 	} `json:"error"`
 }
 
 // MarshalJSON writes the one shape every error has.
 func (p Problem) MarshalJSON() ([]byte, error) {
 	var w wire
-	w.Error.Code, w.Error.Message = p.Code, p.Text
+	w.Error.Code, w.Error.Message, w.Error.Wrong = p.Code, p.Text, p.Wrong
 	return json.Marshal(w)
 }
 
@@ -42,7 +44,7 @@ func (p *Problem) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
-	p.Code, p.Text = w.Error.Code, w.Error.Message
+	p.Code, p.Text, p.Wrong = w.Error.Code, w.Error.Message, w.Error.Wrong
 	return nil
 }
 
@@ -64,6 +66,11 @@ const (
 	CodeWrong   = "wrong"   // the request does not make sense
 	CodeWait    = "wait"    // too many wrong tries: Retry-After says how long
 	CodeRex     = "rex"     // Rex speaks an API devbox was not tested with
+
+	// A token's, which may do some things only with the passcode in that very request.
+	CodeNeedsProof    = "needs_proof"
+	CodeWrongPasscode = "wrong_passcode"
+	CodeNoPasscode    = "no_passcode"
 )
 
 // Write answers with JSON.
@@ -94,6 +101,12 @@ func Refuse(w http.ResponseWriter, status int, code, text string) {
 func RefuseFor(w http.ResponseWriter, status int, code, text string, after time.Duration) {
 	w.Header().Set("Retry-After", strconv.Itoa(max(1, int((after+time.Second-1)/time.Second))))
 	Refuse(w, status, code, text)
+}
+
+// Waits refuses a token's passcode while everybody waits, and says whether this one was looked at.
+func Waits(w http.ResponseWriter, text string, wait time.Duration, wrong bool) {
+	w.Header().Set("Retry-After", strconv.Itoa(max(1, int((wait+time.Second-1)/time.Second))))
+	Write(w, http.StatusTooManyRequests, Problem{Code: CodeWait, Text: text, Wrong: &wrong})
 }
 
 // Power is whether devbox is there, and what it does on the way.
@@ -174,12 +187,13 @@ type Me struct {
 
 // Instance is what anybody may know of this DevRex.
 type Instance struct {
-	Name       string `json:"name"`
-	Version    string `json:"version"`
-	APIVersion int    `json:"api_version"`
-	Configured bool   `json:"configured"` // somebody can sign in
-	Power      string `json:"power"`      // whether devbox is there: Power's state
-	PushKey    string `json:"push_key"`   // what an iPhone app names to its relay: only who signs with it reaches the phone
+	Name       string   `json:"name"`
+	Version    string   `json:"version"`
+	APIVersion int      `json:"api_version"`
+	Configured bool     `json:"configured"` // somebody can sign in
+	Power      string   `json:"power"`      // whether devbox is there: Power's state
+	PushKey    string   `json:"push_key"`   // what an iPhone app names to its relay: only who signs with it reaches the phone
+	Proof      []string `json:"proof"`      // what a token may send for what it may not do alone
 }
 
 // Device is one that is signed in.
@@ -210,6 +224,7 @@ type Token struct {
 	Made  int64  `json:"made"`
 	Seen  int64  `json:"seen,omitempty"` // when it was last used; 0: never
 	Rings bool   `json:"rings"`          // notifications go to the iPhone of its app
+	This  bool   `json:"this"`           // whoever asks
 }
 
 // NewToken is one that was just made: the only time all of it is shown.
