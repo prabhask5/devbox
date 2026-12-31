@@ -62,9 +62,34 @@ func TestNotificationsReachTheDevicesThatTakeThem(t *testing.T) {
 	w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: "Fix the login", Body: "Done", Path: "/sessions/s1"})
 	eventually(t, "it, in the background", func() bool { return len(w.services.Got(onPhone)) == 3 })
 
+	// One to see that they come goes to the device that asks, and to no other.
+	macs := len(w.services.Got(onMac))
+	p.want(200, "POST", "push/test", nil)
+	if got := w.services.Got(onPhone); got[len(got)-1] != "Notifications work | This is how DevRex reaches this device. | /settings/notifications" {
+		t.Errorf("the test: %v", got)
+	}
+	if n := len(w.services.Got(onMac)); n != macs {
+		t.Errorf("the test went to another device too: %d", n-macs)
+	}
+	rings := func(b *browser) bool {
+		for _, d := range b.want(200, "GET", "devices", nil)["list"].([]any) {
+			if d := d.(map[string]any); d["here"] == true {
+				return d["rings"].(bool)
+			}
+		}
+		return false
+	}
+	if !rings(b) {
+		t.Error("the Mac takes notifications, and its list of devices says no")
+	}
+
 	// The Mac takes none from here on, so that the service's answers are to the phone. It
 	// stumbles: once more. The address is gone: never again.
 	b.want(200, "DELETE", "push", nil)
+	b.want(409, "POST", "push/test", nil)
+	if rings(b) {
+		t.Error("the Mac takes none, and its list of devices says it does")
+	}
 	w.services.Answer(503)
 	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "again", Body: "x", Path: "/"})
 	eventually(t, "the second try", func() bool { return slices.Contains(w.services.Got(onPhone), "again | x | /") })
@@ -73,7 +98,7 @@ func TestNotificationsReachTheDevicesThatTakeThem(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "after", Body: "x", Path: "/"})
 	time.Sleep(50 * time.Millisecond)
-	if got := w.services.Got(onPhone); len(got) != 4 {
+	if got := w.services.Got(onPhone); len(got) != 5 {
 		t.Errorf("after it was gone: %v", got)
 	}
 }
@@ -125,6 +150,22 @@ func TestEachKindFollowsItsSettingAtEveryHour(t *testing.T) {
 }
 
 // takes has a device take notifications at an address.
+// A test that its push service does not take says so, and a device it no longer knows is off from then on.
+func TestATestNotificationSaysWhatBecameOfIt(t *testing.T) {
+	w := start(t)
+	p := w.browser(ios)
+	p.arrive("KEY")
+	p.takes(onPhone)
+	w.services.Answer(503, 503, 503)
+	p.want(502, "POST", "push/test", nil)
+	w.services.Answer(410)
+	p.want(409, "POST", "push/test", nil)
+	p.want(409, "POST", "push/test", nil)
+	if got := w.services.Got(onPhone); len(got) != 0 {
+		t.Errorf("what came all the same: %v", got)
+	}
+}
+
 func (b *browser) takes(url string) {
 	b.w.t.Helper()
 	server := b.want(200, "GET", "push", nil)["key"].(string)

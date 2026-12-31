@@ -31,7 +31,10 @@ export function Choice<T extends string>({
   const thumb = useRef<HTMLElement>(null);
   const placed = useRef(false);
   // Many choices do not fit a phone: the row scrolls, and the one chosen comes into view.
-  const many = options.length > 5;
+  // It goes on scrolling when one goes: a row of keys doesn't turn into another kind of row in the hand.
+  const scrolls = useRef(false);
+  scrolls.current ||= options.length > 5;
+  const many = scrolls.current;
   const place = (): void => {
     const on = box.current?.querySelector<HTMLElement>("[aria-pressed=true]");
     const i = thumb.current;
@@ -51,7 +54,7 @@ export function Choice<T extends string>({
       placed.current = true;
     }
   };
-  useLayoutEffect(place, [value]);
+  useLayoutEffect(place, [value, options.length, lit]);
   useSize(box, place);
   return (
     <span class={name} ref={box} data-fl={many ? "" : undefined}>

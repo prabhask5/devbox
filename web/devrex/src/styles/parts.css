@@ -436,15 +436,25 @@ html[style*="--screen"]:not([data-keys]) .app {
 }
 .fab.wakes {
   background: linear-gradient(#f9e3b3, #edc878);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.5),
+    inset 0 -3px 0 rgb(90 60 6 / 0.2),
+    0 16px 30px -12px rgb(4 6 16 / 0.8);
+}
+/* It calls: a ring as large as the key, that grows by 7px and goes back under it. */
+.fab.wakes::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -7px;
+  border-radius: 28px;
+  background: rgb(243 213 150 / 0.16);
+  transform: scale(0.816);
   animation: calls9 2.6s ease-in-out infinite;
 }
 @keyframes calls9 {
   50% {
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.5),
-      inset 0 -3px 0 rgb(90 60 6 / 0.2),
-      0 0 0 7px rgb(243 213 150 / 0.16),
-      0 16px 30px -12px rgb(4 6 16 / 0.8);
+    transform: none;
   }
 }
 .detail .tabs,
@@ -471,6 +481,9 @@ html[data-keys] .fade {
   bottom: 24px;
   display: grid;
   justify-items: center;
+  /* It goes above a sheet and the box that is written in (slip.tsx), and no higher than this. */
+  scroll-padding-top: calc(var(--top) + 8px);
+  transition: transform 0.35s var(--sp);
 }
 .app.over > .slips,
 .slips {
@@ -492,9 +505,6 @@ html:has(.app > .side):has(.full) .app:not(.ph) .slips {
 html:has(.app.detail) .ph .slips,
 html:has(.full) .ph .slips {
   bottom: calc(var(--sab) + 14px);
-}
-html:has(.app.detail .comp) .ph .slips {
-  bottom: calc(var(--sab) + 128px);
 }
 html:has(.app.detail :is(.vp.dv, .rdc)) .ph .slips {
   bottom: calc(var(--foot) + 70px);
@@ -831,7 +841,7 @@ html[data-keys] .ph .slips {
   display: grid;
   justify-items: center;
   width: 100%;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   user-select: none;
 }
 .dots9 {
@@ -2136,6 +2146,10 @@ html[data-keys] .ph .slips {
 .st9 .search {
   margin-bottom: 10px;
 }
+/* (Nothing is above it in there that it could be drawn up to.) */
+.sheet .ways9 > .sub2 {
+  margin: 10px 0 14px;
+}
 .ways9 {
   max-height: 46vh;
   overflow-y: auto;
@@ -2322,13 +2336,8 @@ html[data-keys] .ph .slips {
   height: 90%;
   aspect-ratio: 380/356;
 }
-/* From an iPhone's launch picture on, all that is seen until it has played is its green. */
-@media (display-mode: standalone) {
-  html:not([data-night]),
-  html:not([data-night]) body {
-    background: #8fe8cf;
-  }
-}
+/* From an iPhone's launch picture on, all that is seen until it has played is its green (index.html
+   paints it with the page's first bytes). */
 html[data-opening],
 html[data-opening] body {
   background: #8fe8cf;
@@ -2688,4 +2697,9 @@ html[data-keys] .ph .term .xt {
 .search > .eyes {
   width: 22px;
   flex: none;
+}
+
+/* a second line that is one short word looks like a mistake */
+.app :is(.srow, .nt, .need, .hc, .slip, .empty, .sheet, .srch) :is(p, small, .sub2) {
+  text-wrap: pretty;
 }

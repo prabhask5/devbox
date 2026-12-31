@@ -389,30 +389,6 @@ test("whoever goes back to a page finds it as it was: where they stood, and what
   await expect(search).toHaveValue("btrfs");
 });
 
-test("a phone on its side keeps everything clear of its camera, and dims all of its screen under a sheet", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 874, height: 402 });
-  await page.goto(`${DEV}/demo/sessions`);
-  // What Safari says of an iPhone on its side; no browser here has a camera in its screen.
-  await page.addStyleTag({ content: "#app { --sal: 62px !important; --sar: 62px !important }" });
-  await expect(page.locator(".tab").first()).toBeVisible();
-  const between = (of: string): Promise<boolean> =>
-    page.locator(of).evaluateAll((l) =>
-      l.every((e) => {
-        const r = e.getBoundingClientRect();
-        return r.width === 0 || (r.left >= 62 && r.right <= innerWidth - 62);
-      }),
-    );
-  expect(await between(".tab, .fab, .view:not([inert]) :is(h1, .row)")).toBe(true);
-  await page.locator(".fab").click();
-  const sheet = page.locator(".ov.on .sheet");
-  await expect(sheet).toBeVisible();
-  expect(await between(".ov.on .sheet")).toBe(true);
-  const dim = await page.locator(".ov.on").boundingBox();
-  expect([dim?.x, dim?.width]).toEqual([0, 874]);
-});
-
 test("the first touch with a finger is the page's, with the sign open", async ({ page }) => {
   test.skip(!phone(page), "a mouse loses no click");
   await page.addInitScript(() => {

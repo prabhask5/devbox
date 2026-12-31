@@ -254,6 +254,36 @@ func (a *API) dropPush(w http.ResponseWriter, r *http.Request, v *visitor) {
 	devapi.Write(w, http.StatusOK, struct{}{})
 }
 
+// testPush sends one to the device that asks, whatever the settings say of the kinds, and waits for what
+// its push service answers.
+func (a *API) testPush(w http.ResponseWriter, r *http.Request, v *visitor) {
+	var data string
+	if err := a.db.QueryRowContext(r.Context(), `SELECT push FROM devices WHERE id = ?`, v.device).Scan(&data); err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	var s subscription
+	if data == "" || json.Unmarshal([]byte(data), &s) != nil {
+		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, "Notifications are off on this device.")
+		return
+	}
+	n := Notice{Kind: NoticeNeeds, Title: "Notifications work", Body: "This is how DevRex reaches this device.", Path: "/settings/notifications", Tag: "test"}
+	err := a.deliver(r.Context(), s, n, func() bool { return true })
+	switch {
+	case errors.Is(err, errPushGone):
+		if _, err := a.db.ExecContext(r.Context(), `UPDATE devices SET push = '' WHERE id = ?`, v.device); err != nil {
+			a.failed(w, r, err)
+			return
+		}
+		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, "The push service no longer knows this device. Switch notifications on again.")
+	case err != nil:
+		a.log.Warn("the test notification was not sent", "device", v.device, "error", err)
+		devapi.Refuse(w, http.StatusBadGateway, devapi.CodeRefused, "The push service did not take it. Try again in a moment.")
+	default:
+		devapi.Write(w, http.StatusOK, struct{}{})
+	}
+}
+
 // Notify sends a notification as the settings say: at once, with others of its kind, or not at
 // all. One about what somebody has open on a screen is not sent.
 func (a *API) Notify(n Notice) {

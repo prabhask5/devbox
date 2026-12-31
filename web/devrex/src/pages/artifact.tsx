@@ -744,7 +744,7 @@ function Note({ c, artifact }: { c: Comment; artifact: Artifact }): JSX.Element 
         </small>
       ) : null}
       {c.answer === undefined || c.state === "sent" ? null : (
-        <div class="repb">
+        <div class="ans8">
           <Avatar kind={artifact.sessions[0]?.agent ?? "cc"} small />
           <span>{c.answer}</span>
         </div>

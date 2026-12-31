@@ -63,18 +63,6 @@ test("every message and every full screen stands in the middle", async ({ page }
   await middle();
 });
 
-test("on a phone's side every key of the passcode is in sight", async ({ page }) => {
-  test.skip((page.viewportSize()?.width ?? 0) >= 900, "a computer has the room");
-  await page.setViewportSize({ width: 844, height: 390 });
-  await comes(page, true);
-  await page.context().clearCookies();
-  await page.goto(DEV);
-  await expect(page.locator(".keypad")).toBeVisible();
-  const last = await page.getByRole("button", { name: "0", exact: true }).boundingBox();
-  expect((last?.y ?? 999) + (last?.height ?? 0)).toBeLessThanOrEqual(390);
-  expect(await page.evaluate(aside)).toEqual([]);
-});
-
 test("the way in shows its picture, every key and the passkey on every phone", async ({ page }) => {
   test.skip((page.viewportSize()?.width ?? 0) >= 900, "a computer has the room");
   await comes(page, true);

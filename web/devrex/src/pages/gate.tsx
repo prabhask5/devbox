@@ -192,7 +192,7 @@ function First({ later = false }: { later?: boolean }): JSX.Element {
             type="button"
             class="btn p"
             onClick={() => {
-              backend.act({ do: "pushes" }).then(end, () => {
+              backend.act({ do: "pushes", on: true }).then(end, () => {
                 refused();
                 end();
               });

@@ -356,6 +356,7 @@ func (a *API) routes() {
 	own("GET push", a.getPush)
 	own("PUT push", a.setPush)
 	own("DELETE push", a.dropPush)
+	own("POST push/test", a.testPush)
 
 	in("GET schedules", a.getSchedules)
 	in("POST schedules", a.putSchedule)

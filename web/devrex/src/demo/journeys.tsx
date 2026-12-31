@@ -1543,6 +1543,12 @@ export const journeys = (): Journey[] => {
           says: "What rings, and how soon: an agent, a sleep, devbox itself.",
           do: [
             row("Notifications"),
+            { wait: 900 },
+            tap(its(".srow", "Send a test", "Send")),
+            { wait: 2200 },
+            does((w) => {
+              w.rings(undefined);
+            }),
             { wait: 500 },
             ...(narrow
               ? [
@@ -1555,6 +1561,16 @@ export const journeys = (): Journey[] => {
                   { wait: 900 },
                   tap(its(".srow", "Sleep and wake", "Off")),
                 ]),
+          ],
+        },
+        {
+          says: "Or none at all here, with one switch.",
+          do: [
+            { wait: 500 },
+            tap("Notifications on this device"),
+            { wait: 1900 },
+            tap("Notifications on this device"),
+            { wait: 1200 },
           ],
         },
         {

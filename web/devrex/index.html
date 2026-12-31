@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#0e1225" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#eceef6" media="(prefers-color-scheme: light)" />
     <meta name="color-scheme" content="dark light" />
@@ -15,8 +18,58 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <title>DevRex</title>
+    <!-- The first frame, before a file of the app is there. A colour and nothing else: iOS takes its picture
+         of the launch away as soon as a page has something in it, and does not wait until that is shown. What
+         is not painted by then is a black screen between two green ones, or a white one. And Safari holds
+         back what it paints until a page has 200 letters: `.first` has them, in no colour. main.tsx takes
+         them out. -->
+    <style>
+      html {
+        background: #0e1225;
+      }
+      html[data-night="0"] {
+        background: #eceef6;
+      }
+      html[data-opening] {
+        background: #8fe8cf;
+      }
+      .first {
+        position: fixed;
+        inset: 0 auto auto 0;
+        font-size: 1px;
+        color: transparent;
+      }
+    </style>
   </head>
   <body>
+    <script>
+      // Night or day (viewport.ts), and whether it opens (opening.ts, which goes on from here).
+      (() => {
+        const root = document.documentElement;
+        const demo = /^\/demo(\/|$)/.test(location.pathname);
+        const mm = (q) => matchMedia(q).matches;
+        let look = null;
+        let again = true;
+        try {
+          look =
+            (demo && sessionStorage.getItem("devrex-look-demo")) ||
+            localStorage.getItem("devrex-look");
+          again = sessionStorage.getItem("devrex-opened") !== null;
+        } catch {}
+        const day = look === "day" || (look !== "night" && !mm("(prefers-color-scheme: dark)"));
+        root.dataset.night = day ? "0" : "1";
+        const page = document.querySelector('meta[name="devrex-api"]');
+        if (again || page?.content !== "" || document.hidden) return;
+        sessionStorage.setItem("devrex-opened", "1");
+        const first = location.pathname.replace(/\/$/, "") === (demo ? "/demo" : "");
+        const starts = mm("(display-mode: standalone)") || (first && document.referrer === "");
+        if (!starts || mm("(prefers-reduced-motion: reduce)")) return;
+        root.dataset.opening = "";
+      })();
+    </script>
+    <i class="first" aria-hidden="true"
+      >....................................................................................................................................................................................................................................................................</i
+    >
     <div id="app"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

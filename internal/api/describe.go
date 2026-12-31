@@ -273,9 +273,10 @@ var described = map[string]operation{
 	"GET settings":   {about: "The settings the gateway keeps.", out: settingsAll{}},
 	"PATCH settings": {about: "Changes some of `notify`, `start`, `models`, `efforts`, `keys`, `look` and `zone`, each as a whole.", in: map[string]any{}, out: nothing{}},
 
-	"GET push":    {about: "The key a browser subscribes to notifications with.", out: map[string]string{}},
-	"PUT push":    {about: "Sends notifications to this browser.", in: map[string]any{}, out: nothing{}},
-	"DELETE push": {about: "Sends none to it any more.", out: nothing{}},
+	"GET push":       {about: "The key a browser subscribes to notifications with.", out: map[string]string{}},
+	"PUT push":       {about: "Sends notifications to this browser.", in: map[string]any{}, out: nothing{}},
+	"DELETE push":    {about: "Sends none to it any more.", out: nothing{}},
+	"POST push/test": {about: "Sends one to this browser, and answers whether its push service took it.", out: nothing{}},
 
 	"GET schedules":           {about: "The sessions that begin by themselves.", out: []devapi.Schedule{}},
 	"POST schedules":          {about: "Adds one.", in: devapi.Schedule{}, out: devapi.Schedule{}},

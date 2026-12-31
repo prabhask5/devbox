@@ -45,7 +45,9 @@ export type Act =
   | { do: "agent-in"; kind: Bot }
   | { do: "agent-answer"; kind: Bot; text: string }
   | { do: "agent-cancel"; kind: Bot }
-  | { do: "pushes" }
+  /** Whether this device gets notifications. */
+  | { do: "pushes"; on: boolean }
+  | { do: "push-test" }
   | { do: "set"; key: string; value: unknown }
   | { do: "artifact-new" }
   | { do: "artifact-title"; artifact: string; title: string }

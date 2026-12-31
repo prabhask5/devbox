@@ -231,6 +231,8 @@ export interface Device {
   kind: "phone" | "tablet" | "computer";
   here: boolean;
   seen: number;
+  /** Notifications go to it. */
+  rings?: boolean;
 }
 
 interface Passkey {

@@ -8,7 +8,9 @@ package site
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"fmt"
 	"html"
 	"image"
@@ -27,16 +29,18 @@ import (
 var built embed.FS
 
 // policy lets the page load only its own files and talk only to its own address. Styles may be
-// inline because the app moves things by setting them. It stands in no other page.
-const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
+// inline because the app moves things by setting them. The one inline script, which paints the first
+// frame, is let in by its hash ({first}). It stands in no other page.
+const policy = "default-src 'none'; script-src 'self' {first}; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
 	"img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; " +
 	"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // Handler serves the app.
 type Handler struct {
-	files fs.FS
-	mu    sync.Mutex
-	small map[string][]byte // the files that compress, compressed when first asked for
+	files  fs.FS
+	policy string
+	mu     sync.Mutex
+	small  map[string][]byte // the files that compress, compressed when first asked for
 }
 
 // New returns the handler of the embedded app.
@@ -45,7 +49,11 @@ func New() *Handler {
 	if err != nil {
 		panic(err) // the directory is embedded above
 	}
-	return &Handler{files: files, small: map[string][]byte{}}
+	page, err := fs.ReadFile(files, "index.html")
+	if err != nil {
+		panic(err) // as above
+	}
+	return &Handler{files: files, policy: strings.Replace(policy, "{first}", first(page), 1), small: map[string][]byte{}}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +87,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case name == "index.html":
-		header.Set("Content-Security-Policy", policy)
+		header.Set("Content-Security-Policy", h.policy)
 		header.Set("Cache-Control", "no-cache")
 	case strings.HasPrefix(name, "assets/"):
 		header.Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -162,6 +170,14 @@ func launch(w http.ResponseWriter, size string) {
 // slot is where the page learns which address its API is at, when that is not its own.
 const slot = `<meta name="devrex-api" content=""`
 
+// first names the page's inline script by its hash.
+func first(page []byte) string {
+	_, rest, _ := bytes.Cut(page, []byte("<script>"))
+	script, _, _ := bytes.Cut(rest, []byte("</script>"))
+	sum := sha256.Sum256(script)
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+}
+
 // ServeAt answers a page load at another address (the editor's, while the editor can't show) with
 // the app, which asks everything of the API at api ("https://dev.example.com").
 func (h *Handler) ServeAt(w http.ResponseWriter, api string) {
@@ -174,7 +190,7 @@ func (h *Handler) ServeAt(w http.ResponseWriter, api string) {
 	header := w.Header()
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Referrer-Policy", "same-origin")
-	header.Set("Content-Security-Policy", strings.Replace(policy, "connect-src 'self'", "connect-src 'self' "+api+" "+socket, 1))
+	header.Set("Content-Security-Policy", strings.Replace(h.policy, "connect-src 'self'", "connect-src 'self' "+api+" "+socket, 1))
 	header.Set("Cache-Control", "no-store")
 	header.Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(bytes.Replace(at("/", body), []byte(slot), []byte(slot[:len(slot)-1]+html.EscapeString(api)+`"`), 1))
