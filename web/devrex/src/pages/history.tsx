@@ -2,7 +2,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useKept, useNow, usePart, useUi } from "../context.ts";
 import { useFlip } from "../motion.ts";
-import { day, plural, span, tokens } from "../text.ts";
+import { day, plain, plural, span, tokens } from "../text.ts";
 import { Empty } from "../ui/empty.tsx";
 import { Avatar, ICON } from "../ui/icons.tsx";
 import { Block, Does, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
@@ -74,7 +74,7 @@ function Ended(): JSX.Element {
     }
     let on = true;
     seek(true);
-    backend.read<string[]>(`history?q=${encodeURIComponent(words.trim())}`).then(
+    backend.read<string[]>(`history?q=${encodeURIComponent(plain(words))}`).then(
       (ids) => {
         if (!on) return;
         seek(false);

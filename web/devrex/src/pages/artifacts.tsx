@@ -4,7 +4,7 @@ import { useKept, useNow, usePart, useUi } from "../context.ts";
 import { useFlip, usePresence } from "../motion.ts";
 import type { Presence } from "../motion.ts";
 import { useLive } from "../store.ts";
-import { ago, plural, when } from "../text.ts";
+import { ago, plain, plural, when } from "../text.ts";
 import type { Artifact, ArtifactInfo, ArtifactList } from "../types.ts";
 import { Empty } from "../ui/empty.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
@@ -185,10 +185,10 @@ function List({ artifacts }: { artifacts: ArtifactList }): JSX.Element {
   const [gone, hide] = useState<string[]>([]);
   const box = useRef<HTMLDivElement>(null);
   const repos = ["All", ...new Set(artifacts.list.map((d) => d.repo).filter((r) => r !== ""))];
-  const q = words.trim().toLowerCase();
+  const q = plain(words).toLowerCase();
   const list = artifacts.list
     .filter((d) => !gone.includes(d.id) && (repo === "All" || d.repo === repo))
-    .filter((d) => q === "" || d.title.toLowerCase().includes(q));
+    .filter((d) => q === "" || plain(d.title).toLowerCase().includes(q));
   const quiet = repo + q;
   const pinned = usePresence(
     list.filter((d) => d.pinned),

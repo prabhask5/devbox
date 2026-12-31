@@ -23,7 +23,8 @@ function owner(path: string): string {
   if (path.startsWith("/artifacts")) return "/artifacts";
   if (path === "/history") return "/history";
   if (path.startsWith("/settings")) return "/settings";
-  return "/";
+  // Nowhere: no place of the menu is open.
+  return path === "/" || path.startsWith("/devbox") ? "/" : "";
 }
 /** Pages that the phone pushes over the list they come from, without the bar. */
 export const detail = (path: string): boolean => /^\/(sessions|artifacts|settings)\/.+/.test(path);
@@ -53,7 +54,9 @@ export function Sidebar({ path }: { path: string }): JSX.Element {
         <kbd>⌘K</kbd>
       </button>
       <div class="navs">
-        <span class="ind" style={{ transform: `translateY(${String(at * 42)}px)` }} />
+        {at < 0 ? null : (
+          <span class="ind" style={{ transform: `translateY(${String(at * 42)}px)` }} />
+        )}
         {NAV.map((n, i) => (
           <a
             key={n.path}
@@ -117,10 +120,10 @@ export function Tabs({ path }: { path: string }): JSX.Element {
       <div class="fade" />
       <nav
         class={`tabs ${way === "" ? "" : `shifts ${way}`}`}
-        style={css({ "--n": NAV.length, "--at": at })}
+        style={css({ "--n": NAV.length, "--at": Math.max(0, at) })}
         aria-label="DevRex"
       >
-        <span class="visor">
+        <span class="visor" style={at < 0 ? { opacity: 0 } : {}}>
           <Eyes mood={way === "" ? "calm" : "wide"} />
         </span>
         {NAV.map((n, i) => (

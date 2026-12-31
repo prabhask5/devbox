@@ -7,6 +7,7 @@ import { ICON } from "../ui/icons.tsx";
 import { Mood } from "../ui/mood.tsx";
 import { Eyes } from "../ui/eyes.tsx";
 import { during } from "../ui/busy.ts";
+import { useDraft } from "../draft.ts";
 
 type Menu = "plus" | "at" | "slash";
 interface Row {
@@ -62,7 +63,7 @@ export function Composer({
   sent: (id: string, text: string) => () => void;
 }): JSX.Element {
   const { backend, toast, refused } = useUi();
-  const [text, type] = useState("");
+  const [text, type] = useDraft(`chat ${s.id}`);
   const [images, attach] = useState<{ src: string; id?: string }[]>([]);
   const [menu, open] = useState<Menu>();
   const [plan, planning] = useState(false);

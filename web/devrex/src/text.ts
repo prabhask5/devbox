@@ -31,6 +31,13 @@ export function short(ms: number): string {
 
 const midnight = (t: number): number => new Date(t).setHours(0, 0, 0, 0);
 
+/** Words to look for, as a computer types them: an iPhone makes quotation marks curly. */
+export const plain = (words: string): string =>
+  words
+    .trim()
+    .replace(/[\u201c\u201d\u201e]/g, '"')
+    .replace(/[\u2018\u2019]/g, "'");
+
 /** The day something happened, seen from `now`: "Today", "Yesterday", "Tuesday", "20 Dec". */
 export function day(t: number, now: number): string {
   const days = Math.round((midnight(now) - midnight(t)) / DAY);

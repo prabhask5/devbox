@@ -2,7 +2,6 @@ import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { usePart, useUi } from "../context.ts";
 import { Mech } from "../mech/Mech.tsx";
-import { Eyes } from "./eyes.tsx";
 import { after, later, stagger, useRoll, useSize } from "../motion.ts";
 import { Empty } from "./empty.tsx";
 import { ICON } from "./icons.tsx";
@@ -231,31 +230,27 @@ const Back = ({
 
 export const Section = ({ children }: Kids): JSX.Element => <h2 class="sec it">{children}</h2>;
 
-/** A button for what takes a moment: DevRex's eyes are at work in it from when that is felt, and it is pressed once. */
+/** A button for what takes a moment: it is pressed once. That it is at work is shown on it (busy.ts), as wide as it was. */
 export function Does({
   class: name,
   icon,
   does,
   children,
 }: Kids & { class: string; icon?: JSX.Element; does: () => Promise<unknown> }): JSX.Element {
-  const [at, set] = useState<"" | "asked" | "works">("");
+  const [asked, ask] = useState(false);
   return (
     <button
       type="button"
       class={name}
-      disabled={at !== ""}
+      disabled={asked}
       onClick={() => {
-        set("asked");
-        const stop = later(200, () => {
-          set("works");
-        });
+        ask(true);
         void does().finally(() => {
-          stop();
-          set("");
+          ask(false);
         });
       }}
     >
-      {at === "works" ? <Eyes mood="work" /> : icon}
+      {icon}
       {children}
     </button>
   );

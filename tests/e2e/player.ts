@@ -80,3 +80,44 @@ export function underDot(): string[] {
   }
   return is;
 }
+
+/** What stands beside the middle it belongs to: what DevRex says, a warning, a sheet, and all a full screen is made
+ * of. The middle is the window's where a screen or a sheet lies over all of it, else that of what is beside the
+ * sidebar. It runs in the page. */
+export function aside(): string[] {
+  const seen = (e: Element): boolean =>
+    e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+    e.getBoundingClientRect().width > 0;
+  const middle = (e: Element): number => {
+    const r = e.getBoundingClientRect();
+    return r.left + r.width / 2;
+  };
+  const all = (of: string): Element[] => [...document.querySelectorAll(`#app ${of}`)].filter(seen);
+  const over = all(".full").length > 0;
+  const main = document.querySelector("#app .main");
+  const side = document.querySelector("#app .side");
+  const page = over || side === null || main === null ? innerWidth / 2 : middle(main);
+  const out: string[] = [];
+  const say = (what: string, at: number, of: number, most = 1.5): void => {
+    if (Math.abs(at - of) > most)
+      out.push(`${what}, ${String(Math.round(at - of))} beside the middle`);
+  };
+  for (const e of all(":is(.slip, .zwarn)")) say(e.className, middle(e), page);
+  for (const full of all(".full")) {
+    const parts = [...full.children].filter((e) => {
+      const { position, display } = getComputedStyle(e);
+      return position !== "absolute" && display !== "none" && e.getBoundingClientRect().width > 0;
+    });
+    // The picture and the keys of a way in stand side by side: their two columns are in the middle, and what is in
+    // each is as wide as it is.
+    const rects = parts.map((e) => e.getBoundingClientRect());
+    const [one, two] = rects;
+    if (one !== undefined && two !== undefined && one.right <= two.left) {
+      const left = Math.min(...rects.map((r) => r.left));
+      const right = Math.max(...rects.map((r) => r.right));
+      say(parts.map((e) => e.className).join(" and "), (left + right) / 2, innerWidth / 2, 16);
+    } else
+      for (const e of parts) if (seen(e)) say(e.className || e.tagName, middle(e), innerWidth / 2);
+  }
+  return out;
+}
