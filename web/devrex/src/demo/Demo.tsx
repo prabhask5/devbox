@@ -22,12 +22,15 @@ import type { Card as Says } from "./player.ts";
 import { Dot, Sign, useAsked, useSign } from "./sign.tsx";
 import { World, now } from "./world.ts";
 import type { Push } from "./world.ts";
+import type { State } from "../store.ts";
 
 declare global {
   interface Window {
     /** The player, and how fast it goes: for the tests, and for lengths.ts. */
     journeys?: Player;
     journeysPace?: (to: number) => void;
+    /** What it shows, for the test that has the live app show the same (twin.spec.ts). */
+    demoWorld?: { state: () => State; read: (path: string) => Promise<unknown> };
   }
 }
 
@@ -126,6 +129,10 @@ function Demo(): JSX.Element {
   useEffect(() => {
     window.journeys = play;
     window.journeysPace = setPace;
+    window.demoWorld = {
+      state: () => w.store.state,
+      read: (path) => w.read(path),
+    };
   }, []);
   // What is typed meanwhile is not for the page: the space bar is a touch, and nothing else counts.
   useEffect(() => {

@@ -734,36 +734,40 @@ export class Devbox implements Backend {
         return call("POST", `sessions/${a.session}/screens`);
       case "spot": {
         const { id, x, y, text } = a;
-        const done = await call("POST", `sessions/${a.session}/screens/${a.shot}/comments`, {
-          id,
-          x,
-          y,
-          text,
-        });
-        void this.fetch(`sessions/${a.session}/screens`);
-        return done;
+        return this.then(
+          call("POST", `sessions/${a.session}/screens/${a.shot}/comments`, { id, x, y, text }),
+          `sessions/${a.session}/screens`,
+        );
       }
       case "spots-send":
         return call("POST", `sessions/${a.session}/screens/send`);
       case "schedule": {
         const { id, ...rest } = a.schedule;
         const schedule = { ...rest, zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
-        const done = await (id === undefined
-          ? call("POST", "schedules", schedule)
-          : call("PUT", `schedules/${id}`, schedule));
-        void this.fetch("schedules");
-        return done;
+        const had = store.state.schedules;
+        return this.then(
+          id === undefined
+            ? call("POST", "schedules", schedule)
+            : call("PUT", `schedules/${id}`, schedule, () => {
+                if (had !== undefined)
+                  store.set({ schedules: had.map((s) => (s.id === id ? { ...s, ...rest } : s)) });
+                return () => {
+                  if (had !== undefined) store.set({ schedules: had });
+                };
+              }),
+          "schedules",
+        );
       }
       case "schedule-run":
         return call("POST", `schedules/${a.id}/run`);
       case "schedule-drop":
-        return call("DELETE", `schedules/${a.id}`);
+        return this.then(call("DELETE", `schedules/${a.id}`), "schedules");
       case "stop":
-        return this.thenLoad(call("POST", `awake/${a.keeper}/stop`));
+        return this.then(call("POST", `awake/${a.keeper}/stop`), "load");
       case "stop-rest":
-        return this.thenLoad(call("POST", "awake/stop-rest"));
+        return this.then(call("POST", "awake/stop-rest"), "load");
       case "keep":
-        return this.thenLoad(call("POST", `awake/${a.keeper}/keep`));
+        return this.then(call("POST", `awake/${a.keeper}/keep`), "load");
       case "sleep":
         return call("POST", "power/sleep");
       case "wake":
@@ -818,12 +822,11 @@ export class Devbox implements Backend {
         await http.call("POST", "auth/passcode/later");
         return {};
       case "passkey-make":
-        await makePasskey(http);
-        return {};
+        return this.then(makePasskey(http), "auth/passkeys");
       case "passkey-drop":
-        return call("DELETE", `auth/passkeys/${a.id}`);
+        return this.then(call("DELETE", `auth/passkeys/${a.id}`), "auth/passkeys");
       case "device-out":
-        return call("DELETE", `devices/${a.id}`);
+        return this.then(call("DELETE", `devices/${a.id}`), "devices");
       case "device-add":
         return (await http.call("POST", "devices")) as Done;
       case "token-make": {
@@ -831,10 +834,11 @@ export class Devbox implements Backend {
           token: string;
           url: string;
         };
+        await this.fetch("tokens");
         return { id: made.token, url: made.url };
       }
       case "token-stop":
-        return call("DELETE", `tokens/${a.id}`);
+        return this.then(call("DELETE", `tokens/${a.id}`), "tokens");
       case "agent-in":
         return call("POST", `agents/${a.kind}/in`);
       case "agent-answer":
@@ -870,24 +874,40 @@ export class Devbox implements Backend {
       case "artifact-restore":
         return call("POST", `artifacts/${a.artifact}/restore`);
       case "artifact-version":
-        return call("POST", `artifacts/${a.artifact}/versions/${String(a.version)}/restore`);
+        return this.then(
+          call("POST", `artifacts/${a.artifact}/versions/${String(a.version)}/restore`),
+          `artifacts/${a.artifact}`,
+        );
       case "comment": {
         const { do: _, artifact, ...comment } = a;
-        return call("POST", `artifacts/${artifact}/comments`, comment);
+        return this.then(
+          call("POST", `artifacts/${artifact}/comments`, comment),
+          `artifacts/${artifact}`,
+        );
       }
       case "comment-drop":
-        return call("DELETE", `artifacts/${a.artifact}/comments/${a.id}`);
+        return this.then(
+          call("DELETE", `artifacts/${a.artifact}/comments/${a.id}`),
+          `artifacts/${a.artifact}`,
+        );
       case "comment-reply":
-        return call("POST", `artifacts/${a.artifact}/comments/${a.id}/reply`, { text: a.text });
+        return this.then(
+          call("POST", `artifacts/${a.artifact}/comments/${a.id}/reply`, { text: a.text }),
+          `artifacts/${a.artifact}`,
+        );
       case "comments-send":
-        return call("POST", `artifacts/${a.artifact}/comments/send`, { to: a.to });
+        return this.then(
+          call("POST", `artifacts/${a.artifact}/comments/send`, { to: a.to }),
+          `artifacts/${a.artifact}`,
+        );
     }
   }
 
-  private async thenLoad(done: Promise<Done>): Promise<Done> {
-    const v = await done;
-    void this.fetch("load");
-    return v;
+  /** Done is what the page shows: what it lists is read again before it hears so, and not after. */
+  private async then(done: Promise<unknown>, ...lists: string[]): Promise<Done> {
+    const v = (await done) as Done | undefined;
+    await Promise.all(lists.map((path) => this.fetch(path)));
+    return v ?? {};
   }
 
   showDemo(): void {
@@ -919,10 +939,13 @@ export class Devbox implements Backend {
         await http.call("PATCH", "settings", { [part]: value });
         return {};
       case "connection":
-        if (name === "remove") await http.call("DELETE", `connections/${id}`);
+        if (name === "remove")
+          return this.then(http.call("DELETE", `connections/${id}`), "connections");
         else if (name === "signin") return open(await http.call("POST", `connections/${id}/in`));
-        else return open(await http.call("POST", "connections", { address: value }));
-        return {};
+        else {
+          const made = open(await http.call("POST", "connections", { address: value }));
+          return made.id === undefined ? this.then(Promise.resolve(made), "connections") : made;
+        }
       case "sync":
         await http.call("POST", "repos/sync");
         void this.fetch("repos");

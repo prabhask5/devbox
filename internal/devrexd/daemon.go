@@ -89,6 +89,7 @@ type Daemon struct {
 	signs       map[string]*signing // the sign-ins to agents under way, by the agent
 	trees       sync.Map            // a repository's directory: *sync.Mutex, for its branches and copies
 	order       []string
+	leaving     []*leaving // the closed sessions whose things are still being taken away
 	wg          sync.WaitGroup
 
 	docker    *dockers

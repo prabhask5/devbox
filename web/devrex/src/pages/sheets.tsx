@@ -269,7 +269,13 @@ function CloseSheet({ s, close }: { s: Session; close: () => void }): JSX.Elemen
             );
           }}
         >
-          {busy ? <Eyes mood="work" /> : lost ? "Close and lose them" : "Close"}
+          {busy || (what === undefined && !bad) ? (
+            <Eyes mood="work" />
+          ) : lost ? (
+            "Close and lose them"
+          ) : (
+            "Close"
+          )}
         </button>
       </div>
     </>

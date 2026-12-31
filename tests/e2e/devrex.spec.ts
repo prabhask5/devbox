@@ -558,6 +558,8 @@ test("the pictures an agent took are looked at, commented on and sent back", asy
   const pin = await page.locator(".cpin").boundingBox();
   const all = await page.locator(".ba").boundingBox();
   expect(Math.abs((pin?.y ?? 0) - (all?.y ?? 0) - 90)).toBeLessThan(40);
+  // Send comes where Add was: a second press there counts once the first is over (once.ts).
+  await page.waitForTimeout(400);
   await page.getByRole("button", { name: /^Send/ }).click();
   await page.goto(page.url().replace(/\/screens.*/, ""));
   await expect(page.getByText("Lighter it is", { exact: true })).toBeVisible();

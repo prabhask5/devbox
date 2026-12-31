@@ -5,6 +5,8 @@ import { AGENT } from "../text.ts";
 import type { Chat, Found, Session } from "../types.ts";
 import { ICON } from "../ui/icons.tsx";
 import { Mood } from "../ui/mood.tsx";
+import { Eyes } from "../ui/eyes.tsx";
+import { during } from "../ui/busy.ts";
 
 type Menu = "plus" | "at" | "slash";
 interface Row {
@@ -65,6 +67,7 @@ export function Composer({
   const [menu, open] = useState<Menu>();
   const [plan, planning] = useState(false);
   const [found, find] = useState<Found[]>([]);
+  const [seeks, seek] = useState(false);
   const [at, point] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -73,14 +76,19 @@ export function Composer({
   useEffect(() => {
     if (menu !== "at") return;
     let on = true;
+    seek(true);
     backend
       .read<Found[]>(`find?session=${encodeURIComponent(s.id)}&q=${encodeURIComponent(word.word)}`)
       .then(
         (list) => {
-          if (on) find(list);
+          if (!on) return;
+          seek(false);
+          find(list);
         },
         () => {
-          if (on) find([]);
+          if (!on) return;
+          seek(false);
+          find([]);
         },
       );
     return () => {
@@ -125,7 +133,7 @@ export function Composer({
   const add = (files: Iterable<File>): void => {
     for (const f of files) {
       if (!f.type.startsWith("image/")) {
-        void backend.upload(f).then(
+        void during(backend.upload(f), `Taking ${f.name}`).then(
           (id) => {
             type((t) => `${t}${t === "" || t.endsWith(" ") ? "" : " "}@${id} `);
           },
@@ -305,6 +313,10 @@ export function Composer({
             </button>
           ))}
         </div>
+      ) : menu === "at" && seeks ? (
+        <div class="cmenu nar seeks">
+          <Eyes mood="work" />
+        </div>
       ) : null}
       {images.length === 0 ? null : (
         <div class="atts">
@@ -401,11 +413,11 @@ export function Composer({
           {ICON.plan}Plan
         </button>
         {waits ? (
-          <button type="submit" class="ib p" aria-label="Send" disabled={dead}>
+          <button key="send" type="submit" class="ib p" aria-label="Send" disabled={dead}>
             {ICON.up}
           </button>
         ) : (
-          <button type="button" class="ib" aria-label="Stop" onClick={stop}>
+          <button key="stop" type="button" class="ib" aria-label="Stop" onClick={stop}>
             {ICON.stop}
           </button>
         )}

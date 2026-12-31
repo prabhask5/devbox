@@ -565,7 +565,8 @@ button.srow,
   max-width: 100%;
 }
 /* However long a model is called, what sends stays whole; on a phone the bars alone say the effort. */
-.comp .r > .ib {
+.comp .r > .ib,
+.comp .r > .chip {
   flex: none;
 }
 .comp .r .menuw {
