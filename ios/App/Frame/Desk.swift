@@ -103,10 +103,23 @@ final class Desk {
 
   /// What was asked for from outside while the app was locked: it opens once the lock did.
   @ObservationIgnored private var waits: String?
+  @ObservationIgnored private var beginsNext = false
   func unlocked() {
+    if beginsNext {
+      beginsNext = false
+      begins()
+    }
     guard let path = waits else { return }
     waits = nil
     open(path: path)
+  }
+  /// *New session* of the icon's menu: once the lock is open and the film is over.
+  func beginsSoon() {
+    guard !lock.isLocked else { return beginsNext = true }
+    Task {
+      try? await Task.sleep(for: .milliseconds(700))
+      if dev.stage == .open { begins() }
+    }
   }
   /// From a notification, a widget, a link, or the icon.
   func open(path: String) {

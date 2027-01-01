@@ -5,7 +5,7 @@ import Foundation
 /// its name must match to the letter.
 nonisolated struct DevRexActivityAttributes: ActivityAttributes, Sendable {
   struct ContentState: Codable, Hashable, Sendable {
-    /// A session's `run`, `need`, `idle`, `fail`, `stop`, `ended`; for devbox `wake`, `down`, `done`, `failed`.
+    /// A session's `run`, `need`, `sleep`, and its end: `idle`, `fail`, `stop`, `ended`; for devbox `running`, `failed`, `done`.
     var state: String
     var title: String
     var text: String
@@ -22,7 +22,7 @@ nonisolated struct DevRexActivityAttributes: ActivityAttributes, Sendable {
       case startedAt = "started_at"
       case endsAt = "ends_at"
     }
-    var isOver: Bool { !["run", "need", "wake", "down"].contains(state) }
+    var isOver: Bool { !["run", "need", "sleep", "running"].contains(state) }
   }
   /// `session`, or `power` for a wake or a sleep.
   var what: String

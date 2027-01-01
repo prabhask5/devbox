@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Standards
 import SwiftUI
 
 /// What is chosen on this iPhone, and kept on it alone.
@@ -28,7 +29,13 @@ final class Choices {
   var wasAsked: Bool { didSet { kept?.set(wasAsked, forKey: "rings.asked") } }
   var agentsInIsland: Bool { didSet { kept?.set(agentsInIsland, forKey: "island.agents") } }
   var powerInIsland: Bool { didSet { kept?.set(powerInIsland, forKey: "island.power") } }
-  var showsQuestion: Bool { didSet { kept?.set(showsQuestion, forKey: "lockscreen.question") } }
+  var showsQuestion: Bool {
+    didSet {
+      kept?.set(showsQuestion, forKey: "lockscreen.question")
+      // (the notification service shows it or not)
+      if kept != nil { Standards.shared.set(showsQuestion, for: "question.shown") }
+    }
+  }
   var hasStick: Bool { didSet { kept?.set(hasStick, forKey: "keys.stick") } }
   /// The terminal's letters, in points.
   var letters: Double { didSet { kept?.set(letters, forKey: "terminal.size") } }
