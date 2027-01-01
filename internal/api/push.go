@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/devapi"
@@ -290,7 +291,7 @@ func (a *API) testPush(w http.ResponseWriter, r *http.Request, v *visitor) {
 		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, notOn)
 		return
 	}
-	err := a.deliver(r.Context(), s, theTest, always)
+	err := a.deliver(r.Context(), s, theTest, word{counts: always})
 	switch {
 	case errors.Is(err, errPushGone):
 		if _, err := a.db.ExecContext(r.Context(), `UPDATE devices SET push = '' WHERE id = ?`, v.device); err != nil {
@@ -348,20 +349,58 @@ func (a *API) Withdraw() {
 	}
 }
 
-// send sends n in the background. Those about sleep and wake go one after another, and one that
-// is not the last word any more is given up: a sleep that is tried once more after a push
-// service stumbled would otherwise take the place of the wake after it.
+// send sends n in the background. One that is not the last word on its subject any more is given
+// up: a sleep or a question that is tried once more after a push service stumbled would otherwise
+// take the place of the newer one. Those about sleep and wake go one after another as well.
 func (a *API) send(n Notice) {
 	if n.Kind != NoticePower {
-		a.behind(func() { a.push(n, func() bool { return true }) })
+		is := a.lastWord(n.Tag)
+		a.behind(func() { a.push(n, is) })
 		return
 	}
 	is := a.powerSaid.Load()
 	a.behind(func() {
 		a.powerSends.Lock()
 		defer a.powerSends.Unlock()
-		a.push(n, func() bool { return a.powerSaid.Load() == is })
+		a.push(n, word{counts: func() bool { return a.powerSaid.Load() == is }})
 	})
+}
+
+// word is what is sent about something: counts says whether it is still the last, and with a turn
+// no try of an older one is on its way while a newer one is sent.
+type word struct {
+	counts func() bool
+	turn   *sync.Mutex
+}
+
+// said is what was sent about one tag: how many, and whose turn it is.
+type said struct {
+	n    int
+	turn sync.Mutex
+}
+
+// lastWord makes what is sent now the last word of its tag.
+func (a *API) lastWord(tag string) word {
+	if tag == "" {
+		return word{counts: always}
+	}
+	a.saying.Lock()
+	defer a.saying.Unlock()
+	if a.said == nil {
+		a.said = map[string]*said{}
+	}
+	about := a.said[tag]
+	if about == nil {
+		about = &said{}
+		a.said[tag] = about
+	}
+	about.n++
+	is := about.n
+	return word{turn: &about.turn, counts: func() bool {
+		a.saying.Lock()
+		defer a.saying.Unlock()
+		return about.n == is
+	}}
 }
 
 // behind runs a push in the background. What is told while the server stops (a wake that ends then) is
@@ -453,7 +492,7 @@ func summary(kind string, list []Notice) Notice {
 }
 
 // push sends a notification to every device that takes them, while it counts.
-func (a *API) push(n Notice, counts func() bool) {
+func (a *API) push(n Notice, is word) {
 	ctx, done := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer done()
 	type to struct {
@@ -466,7 +505,7 @@ func (a *API) push(n Notice, counts func() bool) {
 		knows = append(slices.Clone(knows), a.showing("/devbox")...)
 	}
 	n.Knows, n.Later = nil, nil
-	a.ringApps(ctx, n, knows, counts) // before the browsers' rows are open: two lists at once wait for each other's connection
+	a.ringApps(ctx, n, knows, is.counts) // before the browsers' rows are open: two lists at once wait for each other's connection
 	rows, err := a.db.QueryContext(ctx, `SELECT id, push FROM devices WHERE push <> ''`)
 	if err != nil {
 		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
@@ -485,7 +524,7 @@ func (a *API) push(n Notice, counts func() bool) {
 		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
 	}
 	for _, t := range all {
-		err := a.deliver(ctx, t.s, n, counts)
+		err := a.deliver(ctx, t.s, n, is)
 		switch {
 		case errors.Is(err, errOver):
 			a.log.Info("a notification was not sent: something newer is", "title", n.Title)
@@ -508,7 +547,24 @@ var (
 	errOver     = errors.New("it is not the last word any more")
 )
 
-func (a *API) deliver(ctx context.Context, s subscription, n Notice, counts func() bool) error {
+// tell asks the push service once, where it is still the last word.
+func (a *API) tell(req *http.Request, is word) (*http.Response, error) {
+	if is.turn != nil {
+		is.turn.Lock()
+		defer is.turn.Unlock()
+	}
+	if !is.counts() {
+		return nil, errOver
+	}
+	resp, err := a.web.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	return resp, resp.Body.Close()
+}
+
+func (a *API) deliver(ctx context.Context, s subscription, n Notice, is word) error {
 	text, err := json.Marshal(n)
 	if err != nil {
 		return err
@@ -525,9 +581,6 @@ func (a *API) deliver(ctx context.Context, s subscription, n Notice, counts func
 				return ctx.Err()
 			case <-time.After(time.Duration(try) * a.o.Timings.Push):
 			}
-		}
-		if !counts() {
-			return errOver
 		}
 		body, err := s.seal(text)
 		if err != nil {
@@ -558,13 +611,14 @@ func (a *API) deliver(ctx context.Context, s subscription, n Notice, counts func
 		if n.Tag != "" {
 			req.Header.Set("Topic", topicOf(n.Tag))
 		}
-		resp, err := a.web.Do(req)
+		resp, err := a.tell(req, is)
+		if errors.Is(err, errOver) {
+			return err
+		}
 		if err != nil {
 			last = err
 			continue
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		_ = resp.Body.Close()
 		switch {
 		case resp.StatusCode/100 == 2:
 			return nil

@@ -46,6 +46,13 @@ func (p *Services) Answer(codes ...int) {
 	p.answers = codes
 }
 
+// Left is how many of those answers were not given yet.
+func (p *Services) Left() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.answers)
+}
+
 type device struct {
 	key    *ecdh.PrivateKey
 	secret []byte
