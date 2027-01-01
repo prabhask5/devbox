@@ -216,8 +216,6 @@ public struct Item: Hashable, Sendable, Identifiable {
     case ended(Agent, at: Date?, output: String)
     /// What the user said about an artifact.
     case comments(artifact: String, [String])
-    /// Older ones that are not shown.
-    case more(Int)
   }
   public var id: String
   public var what: What
