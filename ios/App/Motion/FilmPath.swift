@@ -35,7 +35,9 @@ nonisolated enum FilmPath {
     let long = c.t - b.t
     let u = clamp((t - b.t) / long)
     func smoothly(_ way: KeyPath<Stop, V3>) -> V3 {
-      func speed(_ from: V3, _ to: V3, _ time: Float) -> V3 { (to - from) * (long / max(0.05, time)) }
+      func speed(_ from: V3, _ to: V3, _ time: Float) -> V3 {
+        (to - from) * (long / max(0.05, time))
+      }
       let m1 = i == 0 ? V3() : speed(a[keyPath: way], c[keyPath: way], c.t - a.t)
       let m2 = i > 5 ? V3() : speed(b[keyPath: way], d[keyPath: way], d.t - b.t)
       let u2 = u * u

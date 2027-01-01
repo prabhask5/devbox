@@ -91,7 +91,8 @@ enum RexPicture {
       pixelFormat: RexStage.format, width: w, height: h, mipmapped: false)
     (d.usage, d.storageMode) = (.renderTarget, .shared)
     guard w > 0, h > 0, let picture = stage.device.makeTexture(descriptor: d),
-      let colour = stage.sheet(RexStage.format, w, h), let depth = stage.sheet(RexStage.depth, w, h),
+      let colour = stage.sheet(RexStage.format, w, h),
+      let depth = stage.sheet(RexStage.depth, w, h),
       let slots = stage.device.makeBuffer(length: RexStage.slots * MemoryLayout<Slot>.stride),
       let flying = stage.device.makeBuffer(length: Speck.most * MemoryLayout<Speck>.stride),
       let buffer = stage.queue.makeCommandBuffer()
@@ -110,7 +111,8 @@ enum RexPicture {
     var bytes = [UInt8](repeating: 0, count: w * h * 4)
     picture.getBytes(
       &bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-    let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    let info =
+      CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
     guard let data = CGDataProvider(data: Data(bytes) as CFData),
       let space = CGColorSpace(name: CGColorSpace.sRGB),
       let image = CGImage(

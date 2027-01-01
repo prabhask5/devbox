@@ -83,7 +83,9 @@ nonisolated func gait(_ p: inout Pose, _ t: Float) {
   let land = mod(t / Gait.step - 0.24 + 100, 1) * tau
   let over = sin(ph + 0.5)
   let way = cos(ph + 0.4)
-  (p.hx, p.hr, p.hyaw, p.cyaw, p.cr) = (0.17 * over, -0.075 * over, 0.17 * way, -0.24 * way, 0.05 * over)
+  (p.hx, p.hr, p.hyaw, p.cyaw, p.cr) = (
+    0.17 * over, -0.075 * over, 0.17 * way, -0.24 * way, 0.05 * over
+  )
   (p.hy, p.hp, p.cp, p.np) = (-0.13 - 0.055 * cos(land), 0.2, 0.12, 0.1)
   (p.p, p.yaw, p.r) = (-0.26 + 0.04 * cos(land + 0.8), 0.06 * way, -0.03 * over)
   p.ty = -0.34 * cos(ph + 0.1)
@@ -93,11 +95,16 @@ nonisolated func gait(_ p: inout Pose, _ t: Float) {
 
 /// A moment in a state: a foot that lands, a clang, steam, a spark.
 nonisolated struct Moment: Sendable {
-  enum Kind: Sendable { case foot(Side), knock, clang, spark, tick, steam }
+  enum Kind: Sendable {
+    case foot(Side)
+    case knock, clang, spark, tick, steam
+  }
   let at: Float
   let kind: Kind
   let hard: Float
-  init(_ at: Float, _ kind: Kind, _ hard: Float = 1) { (self.at, self.kind, self.hard) = (at, kind, hard) }
+  init(_ at: Float, _ kind: Kind, _ hard: Float = 1) {
+    (self.at, self.kind, self.hard) = (at, kind, hard)
+  }
 }
 
 nonisolated struct Habit: Sendable {
@@ -235,12 +242,14 @@ nonisolated extension RexState {
         moments: [m(0.67, .tick)] + (0..<6).map { m(0.92 + Float($0) * 0.26, .tick) }, still: 3.8)
     case .devices: return Habit(long: 5.8, thing: .devices, still: 1.6)
     case .camera:
-      return Habit(long: 5.2, thing: .camera, moments: [m(0.8, .foot(.left), 0.9), m(2.4, .tick)], still: 1.6)
+      return Habit(
+        long: 5.2, thing: .camera, moments: [m(0.8, .foot(.left), 0.9), m(2.4, .tick)], still: 1.6)
     case .sweep: return Habit(long: 6, thing: .sweep)
     case .done:
       return Habit(long: 5, moments: [m(0.66, .foot(.right), 1.7), m(1, .steam)], still: 0.2)
     case .handshake: return Habit(long: 5.6, thing: .handshake, moments: [m(1.38, .clang, 0.7)])
-    case .lost: return Habit(long: 7, thing: .slab, moments: [m(3.98, .foot(.left), 0.9)], still: 1.6)
+    case .lost:
+      return Habit(long: 7, thing: .slab, moments: [m(3.98, .foot(.left), 0.9)], still: 1.6)
     case .way:
       return Habit(
         long: Gait.step * 8, thing: .racks, goes: Gait.stride / Gait.step, moments: walks)
@@ -257,7 +266,8 @@ nonisolated func near(_ p: Pose, _ state: RexState) -> Pose {
     (p.wyL, p.wyR) = (p.wyL * n.size + n.y, p.wyR * n.size + n.y)
     (p.wzL, p.wzR) = (p.wzL * n.size + n.z, p.wzR * n.size + n.z)
   }
-  func add(hp: Float = 0, cp: Float = 0, p q: Float = 0, hr: Float = 0, r: Float = 0, tc: Float = 0) {
+  func add(hp: Float = 0, cp: Float = 0, p q: Float = 0, hr: Float = 0, r: Float = 0, tc: Float = 0)
+  {
     p.hp += hp
     p.cp += cp
     p.p += q

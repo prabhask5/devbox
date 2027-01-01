@@ -114,7 +114,8 @@ private struct EyeDoor: Shape {
     set { open = newValue }
   }
   func path(in rect: CGRect) -> Path {
-    open >= 0.999 ? Path(rect.insetBy(dx: -200, dy: -200)) : EyeShape.path(pow(max(0, open), 2.2), in: rect)
+    open >= 0.999
+      ? Path(rect.insetBy(dx: -200, dy: -200)) : EyeShape.path(pow(max(0, open), 2.2), in: rect)
   }
 }
 

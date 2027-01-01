@@ -32,7 +32,9 @@ nonisolated final class Paint {
     _ hex: UInt32, _ rough: Float = 0.5, _ metal: Float = 0, kind: Kind = .solid, alpha: Float = 1,
     casts: Bool = true
   ) {
-    (colour, self.rough, self.metal, self.kind, self.alpha) = (linear(hex), rough, metal, kind, alpha)
+    (colour, self.rough, self.metal, self.kind, self.alpha) = (
+      linear(hex), rough, metal, kind, alpha
+    )
     self.casts = casts && (kind == .solid || kind == .gem)
   }
   /// Seen through: drawn after all that is solid.

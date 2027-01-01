@@ -108,14 +108,17 @@ nonisolated enum Acts {
   }
 
   static func ready(_ p: inout Pose, _ t: Float, _ _: Given) {
-    p.hy = Keys(t, 0, -0.06).to(0.24, -0.2).to(0.5, 0, .slow).to(0.66, -0.3, .fall).to(1, -0.1, .slow).to(2.5, -0.06).now
+    p.hy =
+      Keys(t, 0, -0.06).to(0.24, -0.2).to(0.5, 0, .slow).to(0.66, -0.3, .fall).to(1, -0.1, .slow)
+      .to(2.5, -0.06).now
     p.hx = Keys(t, 0, 0).to(0.24, 0.15).to(0.55, 0.16).to(0.7, -0.05, .fall).to(1.3, 0).now
     p.hr = Keys(t, 0, 0).to(0.4, -0.09).to(0.7, 0.05, .fall).to(1.1, 0).now
     p.fyR = Keys(t, 0.18, 0).to(0.46, 0.44, .slow).to(0.52, 0.45).to(0.66, 0, .fall).now
     p.fzR = Keys(t, 0.18, -0.14).to(0.5, 0.26).to(0.66, 0.34, .fall).now
     p.fpR = Keys(t, 0.18, 0).to(0.4, 0.3).to(0.55, -0.3).to(0.66, 0, .fall).now
     p.fxR = -0.52
-    p.cp = Keys(t, 0, 0.1).to(0.5, 0.02).to(0.68, 0.36, .fall).to(1.1, -0.06, .slow).to(2.1, 0.1).now
+    p.cp =
+      Keys(t, 0, 0.1).to(0.5, 0.02).to(0.68, 0.36, .fall).to(1.1, -0.06, .slow).to(2.1, 0.1).now
     p.p = Keys(t, 0, -0.22).to(0.68, 0, .fall).to(1.12, -0.34, .slow).to(2.1, -0.22).now
     p.np = Keys(t, 0.6, 0.12).to(0.72, 0.3).to(1.1, 0, .slow).to(2.1, 0.12).now
     p.axL = Keys(t, 0.6, 0.6).to(1.1, 0.86, .slow).to(2.1, 0.6).now
@@ -128,15 +131,23 @@ nonisolated enum Acts {
     p.agR = Keys(t, 0.7, 0.3).to(1, 1).to(1.9, 1).to(2.3, 0.3).now
     p.es = Keys(t, 0.7, 0.07).to(0.95, 0.14).to(2, 0.14).to(2.4, 0.07).now
     p.core = Keys(t, 0.6, 0.85).to(0.8, 2, .slow).to(2, 0.9).now
-    p.l = ten { i in Keys(t, 0.68 + i * 0.045, 0.75).to(0.76 + i * 0.045, 1.7, .slow).to(1.7 + i * 0.03, 0.75).now }
+    p.l = ten { i in
+      Keys(t, 0.68 + i * 0.045, 0.75).to(0.76 + i * 0.045, 1.7, .slow).to(1.7 + i * 0.03, 0.75).now
+    }
     p.tc = Keys(t, 0.6, 0).to(1, 0.5).to(2, 0).now
   }
 
   static func watch(_ p: inout Pose, _ t: Float, _ _: Given) {
-    let eye: Float = Keys(t, 0, 0).to(1.2, 0).to(1.3, 0.9).to(2, 0.35).to(3.9, 0.35).to(4, -0.95).to(4.8, -0.3).to(7.4, -0.3).to(7.5, 0.6).to(8.2, 0).to(12, 0).now
-    let hd: Float = Keys(t, 0, 0).to(1.38, 0).to(2, 0.42).to(4.08, 0.42).to(4.9, -0.5).to(7.6, -0.5).to(8.4, 0).to(12, 0).now
-    let sh: Float = Keys(t, 1.5, 0).to(2.4, 0.12).to(4.2, 0.12).to(5.2, -0.16).to(7.7, -0.16).to(8.7, 0).now
-    let w: Float = Keys(t, 0, 0).to(2.4, 0).to(3.1, 0.15).to(5.4, 0.15).to(6.3, -0.15).to(9.6, -0.15).to(10.8, 0).to(12, 0).now
+    let eye: Float = Keys(t, 0, 0).to(1.2, 0).to(1.3, 0.9).to(2, 0.35).to(3.9, 0.35).to(4, -0.95)
+      .to(4.8, -0.3).to(7.4, -0.3).to(7.5, 0.6).to(8.2, 0).to(12, 0).now
+    let hd: Float = Keys(t, 0, 0).to(1.38, 0).to(2, 0.42).to(4.08, 0.42).to(4.9, -0.5).to(7.6, -0.5)
+      .to(8.4, 0).to(12, 0).now
+    let sh: Float = Keys(t, 1.5, 0).to(2.4, 0.12).to(4.2, 0.12).to(5.2, -0.16).to(7.7, -0.16).to(
+      8.7, 0
+    ).now
+    let w: Float = Keys(t, 0, 0).to(2.4, 0).to(3.1, 0.15).to(5.4, 0.15).to(6.3, -0.15).to(
+      9.6, -0.15
+    ).to(10.8, 0).to(12, 0).now
     let re: Float = bump(t, 6.5, 6.95)
     let rf: Float = bump(t, 3.2, 3.6)
     p.lx = eye
@@ -212,7 +223,8 @@ nonisolated enum Acts {
 
   static func alert(_ p: inout Pose, _ t: Float, _ _: Given) {
     let go: Float = Keys(t, 0, 0).to(0.16, -0.12).to(0.55, 1, .slow).to(4.3, 1).to(5, 0).now
-    let knock: Float = bump(t, 0.85, 1.05) + bump(t, 1.12, 1.32) + bump(t, 2.9, 3.1) + bump(t, 3.17, 3.37)
+    let knock: Float =
+      bump(t, 0.85, 1.05) + bump(t, 1.12, 1.32) + bump(t, 2.9, 3.1) + bump(t, 3.17, 3.37)
     let rd: Float = Keys(t, 0.35, 0).to(0.7, 1).to(3.6, 1).to(4.4, 0).now
     p.tint = amber
     p.hz = 0.24 * go
@@ -234,7 +246,9 @@ nonisolated enum Acts {
     p.azL = 0.4
     p.ayL = -0.22
     p.cyaw = 0.2 * rd
-    p.eh = Keys(t, 0.05, 0.115).to(0.16, 0.17, .slow).to(4.5, 0.17).to(5, 0.115).now * (t > 2.3 && t < 2.42 ? 0.1 : 1)
+    p.eh =
+      Keys(t, 0.05, 0.115).to(0.16, 0.17, .slow).to(4.5, 0.17).to(5, 0.115).now
+      * (t > 2.3 && t < 2.42 ? 0.1 : 1)
     p.ew = 0.47
     p.es = 0
     p.lx = 0
@@ -261,13 +275,19 @@ nonisolated enum Acts {
     p.np = Keys(t, 0.35, 0.12).to(0.6, 0.26).to(1, 0.1).now
     p.eh = Keys(t, 0.35, 0.115).to(0.5, 0.035).to(0.72, 0.035).to(0.9, 0.115).now
     p.core = Keys(t, 0.42, 0.85).to(0.46, 2.4, .now).to(1.3, 0.9, .slow).now
-    p.l = ten { i in Keys(t, 0.44 + abs(i - 5) * 0.05, 0.75).to(0.48 + abs(i - 5) * 0.05, 1.8, .now).to(1.2 + i * 0.02, 0.75).now }
+    p.l = ten { i in
+      Keys(t, 0.44 + abs(i - 5) * 0.05, 0.75).to(0.48 + abs(i - 5) * 0.05, 1.8, .now).to(
+        1.2 + i * 0.02, 0.75
+      ).now
+    }
     p.hy = Keys(t, 0.4, -0.06).to(0.5, -0.11).to(0.9, -0.06).now
   }
 
   static func no(_ p: inout Pose, _ t: Float, _ _: Given) {
     let a: Float = Keys(t, 0, 0).to(0.12, -0.2).to(0.34, 1, .fall).to(1.15, 1).to(1.6, 0).now
-    let q: Float = Keys(t, 0.3, 0).to(0.42, 0.42).to(0.6, -0.42).to(0.78, 0.36).to(0.96, -0.2).to(1.12, 0).now
+    let q: Float = Keys(t, 0.3, 0).to(0.42, 0.42).to(0.6, -0.42).to(0.78, 0.36).to(0.96, -0.2).to(
+      1.12, 0
+    ).now
     let bad: Float = Keys(t, 0, 0).to(0.1, 1).to(1.2, 1).to(1.55, 0).now
     p.tint = mix(mint, coral, bad)
     p.axL = lerp(0.6, -0.16, a)
@@ -292,8 +312,11 @@ nonisolated enum Acts {
   }
 
   static func fault(_ p: inout Pose, _ t: Float, _ _: Given) {
-    let down: Float = Keys(t, 0, 1).to(1.3, 1).to(2.5, 0.34).to(2.9, 0.3).to(3.08, 1.06, .fall).to(3.4, 0.96).to(5.2, 1).now
-    let s: Float = t > 2.86 && t < 3.3 ? 0.03 * sin(t * 90) : 0.006 * sin(t * 60) * bump(t, 1.3, 2.9)
+    let down: Float = Keys(t, 0, 1).to(1.3, 1).to(2.5, 0.34).to(2.9, 0.3).to(3.08, 1.06, .fall).to(
+      3.4, 0.96
+    ).to(5.2, 1).now
+    let s: Float =
+      t > 2.86 && t < 3.3 ? 0.03 * sin(t * 90) : 0.006 * sin(t * 60) * bump(t, 1.3, 2.9)
     let f: Float = hash(floor(t * 13))
     let cy: Float = Keys(t, 0, 0).to(3.1, 0).to(3.4, 0.05).to(5.2, 0).now
     p.tint = coral
@@ -330,7 +353,9 @@ nonisolated enum Acts {
     p.ly = -0.3
     p.core = 0.3 + 0.5 * (f > 0.45 ? 1 : 0.3)
     p.iris = 0.25
-    p.l = ten { i in (i == 1 || i == 4 || i == 8) ? 0.75 * (hash(floor(t * 11) + i) > 0.4 ? 1 : 0.2) : 0.03 }
+    p.l = ten { i in
+      (i == 1 || i == 4 || i == 8) ? 0.75 * (hash(floor(t * 11) + i) > 0.4 ? 1 : 0.2) : 0.03
+    }
     p.o = ten { i in [1, 0.8, 1, 0.45, 1, 0.9, 0.5, 1, 0.8, 0.4][Int(i)] }
     p.jaw = 0.08 + 0.14 * bump(t, 3.05, 3.6)
     p.ty = 0.5 + cy
@@ -340,7 +365,8 @@ nonisolated enum Acts {
   static func down(_ p: inout Pose, _ t: Float, _ c: Given) {
     let u: Float = clamp(c.u ?? t / 4.2)
     func part(_ a: Float, _ b: Float) -> Float { smooth((u - a) / (b - a)) }
-    let low: Float = 0.3 * part(0.18, 0.34) + 0.32 * part(0.4, 0.55) + 0.38 * square(part(0.62, 0.74))
+    let low: Float =
+      0.3 * part(0.18, 0.34) + 0.32 * part(0.4, 0.55) + 0.38 * square(part(0.62, 0.74))
     p = mixed(p, asleep, low)
     p.l = ten { i in 0.75 * (1 - part(0.08 + (9 - i) * 0.062, 0.12 + (9 - i) * 0.062)) }
     p.o = ten { i in lerp(1, 0.12, part(0.1 + (9 - i) * 0.062, 0.17 + (9 - i) * 0.062)) }
@@ -443,12 +469,18 @@ nonisolated enum Acts {
     p.es = 0.07 + 0.08 * dn
     p.tc = Keys(t, 0.3, 0).to(0.7, -0.4).to(1.15, 1).to(1.3, 0.6).to(2, 0).now
     p.core = Keys(t, 0, 0.85).to(0.34, 1.2).to(1.18, 0.9).to(1.23, 2.2, .now).to(2.3, 0.85).now
-    p.l = ten { i in Keys(t, 0.1 + i * 0.025, 0.75).to(0.16 + i * 0.025, 1.3, .now).to(1.18, 0.8).to(1.21 + i * 0.05, 0.8).to(1.27 + i * 0.05, 1.8, .now).to(2.3, 0.75).now }
+    p.l = ten { i in
+      Keys(t, 0.1 + i * 0.025, 0.75).to(0.16 + i * 0.025, 1.3, .now).to(1.18, 0.8).to(
+        1.21 + i * 0.05, 0.8
+      ).to(1.27 + i * 0.05, 1.8, .now).to(2.3, 0.75).now
+    }
   }
 
   static func bays(_ p: inout Pose, _ t: Float, _ _: Given) {
     let u: Float = mod(t, 2.4)
-    let x: Float = Keys(t, 0, -1.3).to(2.1, -1.3).to(2.5, -0.85).to(4.5, -0.85).to(4.9, -0.6).to(6.7, -0.6).to(7.2, -1.3).now
+    let x: Float = Keys(t, 0, -1.3).to(2.1, -1.3).to(2.5, -0.85).to(4.5, -0.85).to(4.9, -0.6).to(
+      6.7, -0.6
+    ).to(7.2, -1.3).now
     base(&p)
     p.yaw = x * 0.62
     p.lx = x * 0.7
@@ -456,7 +488,8 @@ nonisolated enum Acts {
     p.cyaw = x * 0.12
     p.hx = 0.16
     p.hr = -0.07 * bump(u, 0.2, 0.7)
-    p.fyR = 0.34 * Keys(u, 0.1, 0).to(0.45, 1, .slow).to(0.62, 0, .fall).now + 0.12 * bump(u, 1.6, 2.1)
+    p.fyR =
+      0.34 * Keys(u, 0.1, 0).to(0.45, 1, .slow).to(0.62, 0, .fall).now + 0.12 * bump(u, 1.6, 2.1)
     p.fpR = -0.3 * bump(u, 0.15, 0.62)
     p.fzR = Keys(u, 0.1, -0.05).to(0.45, 0.2).to(0.62, 0.24, .fall).to(1.6, 0.24).to(2.1, -0.05).now
     p.p = -0.12 + 0.05 * bump(u, 0.62, 1)
@@ -493,7 +526,8 @@ nonisolated enum Acts {
     let u: Float = t - i * 0.9
     let on = t < 4.5
     let to = place(1.6, lamp(Int(i)), 0.24)
-    let h: Float = on ? Keys(u, 0, 0).to(0.26, 0.75).to(0.42, 1, .fall).to(0.62, 0.4).to(0.9, 0).now : 0
+    let h: Float =
+      on ? Keys(u, 0, 0).to(0.26, 0.75).to(0.42, 1, .fall).to(0.62, 0.4).to(0.9, 0).now : 0
     let before = i > 0 && on ? place(1.6, lamp(Int(i) - 1), 0.24).x : to.x
     let x: Float = lerp(before, to.x, smooth(u / 0.24)) * (on ? 1 : 1 - smooth((t - 4.5) / 0.5))
     base(&p)
@@ -504,14 +538,18 @@ nonisolated enum Acts {
     p.ly = -0.5
     p.cyaw = -0.12 * h - 0.12
     p.hz = 0.1
-    reach(&p, .left, V3(to.x * h + 0.24 * (1 - h), lerp(1.75, to.y, h), lerp(1, to.z, h)), Keys(t, 0.05, 0).to(0.4, 1).to(4.4, 1).to(5, 0).now)
+    reach(
+      &p, .left, V3(to.x * h + 0.24 * (1 - h), lerp(1.75, to.y, h), lerp(1, to.z, h)),
+      Keys(t, 0.05, 0).to(0.4, 1).to(4.4, 1).to(5, 0).now)
     p.agL = 0.85
     p.p = Keys(t, 4.5, -0.1).to(4.9, -0.32).to(5.8, -0.3).to(6.4, -0.1).now
     p.eh = on ? 0.1 : 0.115
   }
 
   static func pads(_ p: inout Pose, _ t: Float, _ _: Given) {
-    let x: Float = Keys(t, 0, -1).to(0.3, -1).to(2.2, -1).to(2.6, 0).to(4.4, 0).to(4.8, 1).to(6.2, 1).to(6.6, -1).now
+    let x: Float = Keys(t, 0, -1).to(0.3, -1).to(2.2, -1).to(2.6, 0).to(4.4, 0).to(4.8, 1).to(
+      6.2, 1
+    ).to(6.6, -1).now
     base(&p)
     p.lx = x * 1
     p.yaw = x * 0.42
@@ -579,9 +617,14 @@ nonisolated enum Acts {
     p.eh = lerp(0.1, 0.18, s)
     p.es = 0.07 * (1 - s)
     p.jaw = 0.03 + 0.2 * bump(t, 1.68, 2.3)
-    let out = Keys(t, 0.5, 0).to(0.68, 0.4).to(0.8, 0.4).to(1, 1, .slow).to(4.4, 1).to(4.62, 0, .fall).now
+    let out = Keys(t, 0.5, 0).to(0.68, 0.4).to(0.8, 0.4).to(1, 1, .slow).to(4.4, 1).to(
+      4.62, 0, .fall
+    ).now
     reach(&p, .left, place(1.8, (0, 1.54), 0.5 + 0.46 * out))
-    p.awL = Keys(t, 0.1, 0).to(0.45, 1).to(1.2, 1).to(1.7, 0, .slow).to(3.9, 0).to(4.35, 1).to(4.7, 1).to(5.2, 0).now
+    p.awL =
+      Keys(t, 0.1, 0).to(0.45, 1).to(1.2, 1).to(1.7, 0, .slow).to(3.9, 0).to(4.35, 1).to(4.7, 1).to(
+        5.2, 0
+      ).now
     p.axR = lerp(0.6, 0.86, s)
     p.ayR = lerp(-0.13, 0.12, s)
     p.agL = lerp(0.8, 0, s)
@@ -596,7 +639,8 @@ nonisolated enum Acts {
     base(&p)
     p.cp = 0.16
     p.lx = on ? 1.1 * sin(a * 1.5) : 0
-    p.yaw = on ? 0.36 * sin(a * 1.5 - 0.35) : Keys(t, 4.6, 0).to(4.8, 0.2).to(5.05, -0.2).to(5.3, 0).now
+    p.yaw =
+      on ? 0.36 * sin(a * 1.5 - 0.35) : Keys(t, 4.6, 0).to(4.8, 0.2).to(5.05, -0.2).to(5.3, 0).now
     p.ly = on ? -0.55 - 0.55 * sin(a * 0.75) : -0.4
     p.p = -0.12
     p.beam = on ? 1.1 * smooth(t / 0.4) : 0
@@ -653,7 +697,9 @@ nonisolated enum Acts {
   }
 
   static func plug(_ p: inout Pose, _ t: Float, _ _: Given) {
-    let d: Float = Keys(t, 0, 0).to(1.2, 0).to(2, 0.8).to(2.36, 1, .fall).to(2.44, 0.4, .slow).to(3.4, 0).to(6.4, 0).now
+    let d: Float = Keys(t, 0, 0).to(1.2, 0).to(2, 0.8).to(2.36, 1, .fall).to(2.44, 0.4, .slow).to(
+      3.4, 0
+    ).to(6.4, 0).now
     let j: Float = t > 2.36 && t < 2.95 ? 0.03 * sin(t * 95) : 0
     let a: Float = Keys(t, 2.36, 0).to(2.42, 1).to(2.95, 1).to(3.35, 0).now
     base(&p)
@@ -709,7 +755,9 @@ nonisolated enum Acts {
     p.p = Keys(t, 3.2, -0.08).to(3.5, 0.06).to(3.9, -0.24).to(5.4, -0.12).now
     p.eh = t < 3.2 ? 0.085 : 0.115
     p.core = Keys(t, 3.3, 0.85).to(3.5, 1.7).to(5, 0.85).now
-    reach(&p, .left, place(1.78, (-0.5, 1.9), 0.16), Keys(t, 2.9, 0).to(3.3, 1).to(4.2, 1).to(4.8, 0).now)
+    reach(
+      &p, .left, place(1.78, (-0.5, 1.9), 0.16),
+      Keys(t, 2.9, 0).to(3.3, 1).to(4.2, 1).to(4.8, 0).now)
     p.agL = 0.7
     p.cyaw = Keys(t, 3, 0).to(3.35, -0.2).to(3.7, -0.05).to(4.6, 0).now
   }
@@ -731,7 +779,9 @@ nonisolated enum Acts {
   }
 
   static func devices(_ p: inout Pose, _ t: Float, _ _: Given) {
-    let x: Float = Keys(t, 0, -0.5).to(0.4, 0.55).to(2.8, 0.55).to(3.2, -0.75).to(5.2, -0.75).to(5.8, -0.5).now
+    let x: Float = Keys(t, 0, -0.5).to(0.4, 0.55).to(2.8, 0.55).to(3.2, -0.75).to(5.2, -0.75).to(
+      5.8, -0.5
+    ).now
     base(&p)
     p.lx = x * 1.2
     p.yaw = x * 0.55
@@ -772,7 +822,8 @@ nonisolated enum Acts {
   }
 
   static func sweep(_ p: inout Pose, _ t: Float, _ _: Given) {
-    let s: Float = Keys(t, 0, 0).to(0.7, -0.8).to(1.5, 1, .soft).to(2.4, 1).to(3.6, -1).to(4.6, -1).to(5.4, 0.5).to(6, 0).now
+    let s: Float = Keys(t, 0, 0).to(0.7, -0.8).to(1.5, 1, .soft).to(2.4, 1).to(3.6, -1).to(4.6, -1)
+      .to(5.4, 0.5).to(6, 0).now
     base(&p)
     p.hyaw = -s * 0.34
     p.byaw = s * 0.1
@@ -822,7 +873,8 @@ nonisolated enum Acts {
     p.bw = 0.5
     p.bl = 2
     p.ly = -0.8 + 0.4 * sin(t * 2.4) * (t < 3 ? 1 : 0)
-    p.yaw = Keys(t, 3, 0).to(3.3, 0.24).to(3.6, -0.1).to(4, 0).to(4.8, 0).to(5.4, -0.4).to(6.6, 0).now
+    p.yaw =
+      Keys(t, 3, 0).to(3.3, 0.24).to(3.6, -0.1).to(4, 0).to(4.8, 0).to(5.4, -0.4).to(6.6, 0).now
     p.p = Keys(t, 3, -0.02).to(3.4, 0).to(4, 0.24).to(5, 0.18).to(6, -0.1).now
     p.eh = Keys(t, 3, 0.07).to(3.2, 0.16).to(4.4, 0.115).now
     reach(&p, .left, V3(0.2, 1.6, 1.5), bump(t, 2.5, 3.6))
@@ -835,7 +887,11 @@ nonisolated enum Acts {
 
   static func film(_ p: inout Pose, _ t: Float, _ _: Given) {
     let e: Float = t < 0.1 ? 0 : [0.4, 0, 1, 0.3, 1, 1][Int(min(5, floor((t - 0.1) / 0.035)))]
-    func fin(_ i: Float) -> Float { Keys(t, 0.34 + i * 0.05, 0).to(0.38 + i * 0.05, 1.9, .now).to(0.85 + i * 0.05, 0.9).to(1.17, 0.9).to(1.2, 2, .now).to(1.7, 0.95).now }
+    func fin(_ i: Float) -> Float {
+      Keys(t, 0.34 + i * 0.05, 0).to(0.38 + i * 0.05, 1.9, .now).to(0.85 + i * 0.05, 0.9).to(
+        1.17, 0.9
+      ).to(1.2, 2, .now).to(1.7, 0.95).now
+    }
     p.eL = e
     p.eR = t < 0.16 ? 0 : e
     p.eh = Keys(t, 0.1, 0.02).to(0.3, 0.115, .slow).to(1.5, 0.115).to(1.8, 0.15).now

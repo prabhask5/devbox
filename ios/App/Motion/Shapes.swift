@@ -110,7 +110,9 @@ nonisolated struct Skin {
 
   func solid(_ around: Int = 30, _ up: Int = 14) -> Shape3 {
     var rows = (0...up).map { j in
-      (0...around).map { at(Float($0) / Float(around) * tau, lerp(low, high, Float(j) / Float(up))) }
+      (0...around).map {
+        at(Float($0) / Float(around) * tau, lerp(low, high, Float(j) / Float(up)))
+      }
     }
     func middle(_ r: [V3]) -> V3 { r.dropLast().reduce(V3(), +) / Float(r.count - 1) }
     let (a, b) = (middle(rows[0]), middle(rows[up]))
@@ -276,7 +278,9 @@ nonisolated extension Shape3 {
           let w = Float(i) / Float(around) * tau
           return V3(cos(w) * r * q, sin(w) * r * q, 0)
         }
-        s.places += [at(i, a.0), at(i, b.0), at(i + 1, b.0), at(i, a.0), at(i + 1, b.0), at(i + 1, a.0)]
+        s.places += [
+          at(i, a.0), at(i, b.0), at(i + 1, b.0), at(i, a.0), at(i + 1, b.0), at(i + 1, a.0),
+        ]
         s.colours += [a.1, b.1, b.1, a.1, b.1, a.1]
       }
     }

@@ -98,7 +98,8 @@ final class RexCanvas: UIView {
     // (A small one is not drawn finer than the eye sees on a thing that moves.)
     let scale = min(traitCollection.displayScale, max(bounds.width, bounds.height) < 120 ? 2 : 2.5)
     let size = CGSize(
-      width: max(1, (bounds.width * scale).rounded()), height: max(1, (bounds.height * scale).rounded()))
+      width: max(1, (bounds.width * scale).rounded()),
+      height: max(1, (bounds.height * scale).rounded()))
     guard size != drawn, bounds.width > 0, bounds.height > 0 else { return }
     drawn = size
     metal.contentsScale = scale
@@ -148,7 +149,8 @@ final class RexCanvas: UIView {
     if isStill && !isFilm {
       guard isStale else { return }
       // (His thing may still be on its way: then once more when it is there.)
-      let waits = RexState.habits[life.state]?.thing.map { RexStage.shared?.thing($0) == nil } ?? false
+      let waits =
+        RexState.habits[life.state]?.thing.map { RexStage.shared?.thing($0) == nil } ?? false
       life.given = given
       life.rest()
       draw(life)
@@ -190,7 +192,8 @@ final class RexCanvas: UIView {
     let frame = frames[turn]
     turn = (turn + 1) % frames.count
     stage.draw(
-      life, look, film: isFilm, into: stage.pass(sheets.colour, sheets.depth, onto: drawable.texture),
+      life, look, film: isFilm,
+      into: stage.pass(sheets.colour, sheets.depth, onto: drawable.texture),
       with: buffer, slots: frame.slots, flying: frame.flying)
     open += 1
     buffer.addCompletedHandler { [weak self] _ in

@@ -106,7 +106,9 @@ nonisolated extension Prop {
         keys.append(
           (
             desk.add(
-              Bone(.pane(0.085, 0.09), paint, V3(-0.4 + Float(i) * 0.1, 0.13 - Float(j) * 0.13, 0.004))),
+              Bone(
+                .pane(0.085, 0.09), paint, V3(-0.4 + Float(i) * 0.1, 0.13 - Float(j) * 0.13, 0.004))
+            ),
             paint
           ))
       }
@@ -161,7 +163,8 @@ nonisolated extension Prop {
       V3(0, 0, 1.6), V3(0, face, 0),
       [
         block(1.7, 1, 0.16, 0.04, Made.dark, V3(0, 1.64, 0)),
-        rod(0.06, 0.09, 1.2, light, V3(0, 0.6, -0.02)), rod(0.36, 0.4, 0.07, light, V3(0, 0.035, 0)),
+        rod(0.06, 0.09, 1.2, light, V3(0, 0.6, -0.02)),
+        rod(0.36, 0.4, 0.07, light, V3(0, 0.035, 0)),
       ])
     let all = (0..<5).map { i in
       let paint = Paint.lamp()
@@ -246,7 +249,8 @@ nonisolated extension Prop {
       .prompt,
       [
         screen, board, rod(0.05, 0.08, 1.6, light, V3(-0.1, 0.8, 2.1)),
-        rod(0.3, 0.34, 0.06, light, V3(-0.1, 0.03, 2.1)), rod(0.04, 0.05, 1.45, light, V3(0, 0.72, 1)),
+        rod(0.3, 0.34, 0.06, light, V3(-0.1, 0.03, 2.1)),
+        rod(0.04, 0.05, 1.45, light, V3(0, 0.72, 1)),
       ]
     ) { t, _, hands, _ in
       let n = typed(t)
@@ -302,12 +306,14 @@ nonisolated extension Prop {
       Bone(
         V3(0, 0.36 + Float(i) * 0.58, 0.04), V3(),
         [
-          block(0.92, 0.42, 0.7, 0.03, light), block(0.3, 0.05, 0.08, 0.015, steel, V3(0, 0.02, 0.38)),
+          block(0.92, 0.42, 0.7, 0.03, light),
+          block(0.3, 0.05, 0.08, 0.015, steel, V3(0, 0.02, 0.38)),
           block(0.8, 0.32, 0.56, 0.01, ink, V3(0, 0.07, -0.01)),
         ])
     }
     let chest = Bone(
-      V3(0, 0, 1.8), V3(0, face, 0), [block(1.06, 1.9, 0.74, 0.04, Made.dark, V3(0, 0.95, -0.04))] + drawers)
+      V3(0, 0, 1.8), V3(0, face, 0),
+      [block(1.06, 1.9, 0.74, 0.04, Made.dark, V3(0, 0.95, -0.04))] + drawers)
     // the spring that jumps out of it
     var rows: [[V3]] = []
     for i in 0...90 {
@@ -324,7 +330,8 @@ nonisolated extension Prop {
     return Prop(.drawer, [chest, spring]) { t, _, _, _ in
       drawers[2].at.z =
         0.04 + 0.46
-        * Keys(t, 0.5, 0).to(0.68, 0.4).to(0.8, 0.4).to(1, 1, .slow).to(4.4, 1).to(4.62, 0, .fall).now
+        * Keys(t, 0.5, 0).to(0.68, 0.4).to(0.8, 0.4).to(1, 1, .slow).to(4.4, 1).to(4.62, 0, .fall)
+        .now
       let u = clamp((t - 1.7) / 1.5)
       spring.isShown = t > 1.7 && t < 4.2
       let y = u < 1 ? 1.75 + sin(u * .pi) * 1.35 - 1.6 * u : 0.15
@@ -407,7 +414,9 @@ nonisolated extension Prop {
     var nodes = rollers
     for z: Float in [1.36, 2.14] {
       nodes.append(block(4.8, 0.1, 0.06, 0.02, light, V3(0, 0.56, z)))
-      for x: Float in [-1.6, 0, 1.6] { nodes.append(block(0.08, 0.5, 0.08, 0.02, dark, V3(x, 0.26, z))) }
+      for x: Float in [-1.6, 0, 1.6] {
+        nodes.append(block(0.08, 0.5, 0.08, 0.02, dark, V3(x, 0.26, z)))
+      }
     }
     let crates = (0..<4).map { _ in
       Bone(
@@ -448,7 +457,8 @@ nonisolated extension Prop {
         block(0.62, 1.2, 0.56, 0.05, Made.dark, V3(0, 0.6, 0)),
         block(0.42, 0.06, 0.34, 0.02, Made.light, V3(0, 1.22, 0)),
         block(0.05, 0.02, 0.07, 0.004, ink, V3(-0.065, 1.256, 0)),
-        block(0.05, 0.02, 0.07, 0.004, ink, V3(0.065, 1.256, 0)), ball(0.04, lamp, V3(0.32, 0.95, 0)),
+        block(0.05, 0.02, 0.07, 0.004, ink, V3(0.065, 1.256, 0)),
+        ball(0.04, lamp, V3(0.32, 0.95, 0)),
       ])
     // the cable: short pieces along a curve, round where they meet
     let n = 30
@@ -572,7 +582,8 @@ nonisolated extension Prop {
       [
         block(1, 2.1, 0.6, 0.06, dark, V3(0, 1.05, 0)),
         block(0.74, 0.34, 0.05, 0.02, ink, V3(0, 1.8, 0.3)),
-        block(0.7, 0.07, 0.06, 0.015, ink, V3(0, 1.42, 0.3)), ball(0.09, knob, V3(0.28, 1.14, 0.29)),
+        block(0.7, 0.07, 0.06, 0.015, ink, V3(0, 1.42, 0.3)),
+        ball(0.09, knob, V3(0.28, 1.14, 0.29)),
       ]
         + (0..<4).map {
           block(0.1, 0.05, 0.02, 0.006, shows, V3(-0.21 + Float($0) * 0.14, 1.8, 0.335))
@@ -750,7 +761,8 @@ nonisolated extension Prop {
     let slab = Bone(
       V3(-0.05, 0.83, 2), V3(0, face, 0),
       [
-        block(1.1, 1.5, 0.1, 0.04, Made.dark), block(0.94, 1.34, 0.03, 0.01, Made.ink, V3(0, 0, 0.045)),
+        block(1.1, 1.5, 0.1, 0.04, Made.dark),
+        block(0.94, 1.34, 0.03, 0.01, Made.ink, V3(0, 0, 0.045)),
       ]
         + [Float(0.6), 0.44, 0.52, 0.3].enumerated().map { i, w in
           block(w, 0.06, 0.02, 0.006, lines, V3(-0.38 + w / 2, 0.42 - Float(i) * 0.2, 0.065))

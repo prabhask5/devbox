@@ -193,7 +193,8 @@ nonisolated struct Matrix {
     left: Float, right: Float, bottom: Float, top: Float, near: Float, far: Float
   ) -> Matrix {
     Matrix(
-      V4(2 / (right - left), 0, 0, 0), V4(0, 2 / (top - bottom), 0, 0), V4(0, 0, 1 / (near - far), 0),
+      V4(2 / (right - left), 0, 0, 0), V4(0, 2 / (top - bottom), 0, 0),
+      V4(0, 0, 1 / (near - far), 0),
       V4(
         (left + right) / (left - right), (top + bottom) / (bottom - top), near / (near - far), 1))
   }

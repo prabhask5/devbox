@@ -134,7 +134,8 @@ nonisolated final class Life {
       let far = hypot(a.x - b.x, a.z - b.z)
       if far < 0.012 && abs(a.y - b.y) < 0.012 { continue }
       let lift = Lift(
-        from: a, far: far, waits: a.y > 0.03 ? 0 : later, long: far > 0.05 ? 0.3 + far * 0.16 : 0.24)
+        from: a, far: far, waits: a.y > 0.03 ? 0 : later, long: far > 0.05 ? 0.3 + far * 0.16 : 0.24
+      )
       if side == .left { lifts.0 = lift } else { lifts.1 = lift }
       if far > 0.05 { later += habit.goes > 0 ? 0.1 : 0.24 }
     }
@@ -144,7 +145,7 @@ nonisolated final class Life {
     age += dt
     let was = t
     t += dt
-    if (state == .boot || state == .down), let u = given.u {
+    if state == .boot || state == .down, let u = given.u {
       let at = clamp(u) * habit.long
       fire(lastGiven ?? at, at)
       lastGiven = at
@@ -329,7 +330,8 @@ nonisolated final class Life {
         throwBit(
           Bit(
             at: V3(x + cos(a) * 0.24, 0.04, z + sin(a) * 0.3),
-            speed: V3(cos(a) * v, 0.5 + chance() * 1.3 * k, sin(a) * v), long: 0.45 + chance() * 0.45,
+            speed: V3(cos(a) * v, 0.5 + chance() * 1.3 * k, sin(a) * v),
+            long: 0.45 + chance() * 0.45,
             size: 0.05 + chance() * 0.12, grows: 0.1, falls: 4, alpha: 0.5))
       }
     case .steam:
@@ -359,7 +361,8 @@ nonisolated final class Life {
         let a = Float(i) / 12 * tau
         throwBit(
           Bit(
-            at: V3(0, 2.05, 0.75), speed: V3(cos(a) * 2.2, sin(a) * 2.2, 0.8), long: 0.3, size: 0.07,
+            at: V3(0, 2.05, 0.75), speed: V3(cos(a) * 2.2, sin(a) * 2.2, 0.8), long: 0.3,
+            size: 0.07,
             grows: 0.1, falls: 1, kind: .spark, alpha: 1))
       }
     case .knock: glass = 1

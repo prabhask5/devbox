@@ -46,7 +46,11 @@ nonisolated struct Pose {
 
   subscript(i: Int) -> Float {
     get { withUnsafeBytes(of: self) { $0.load(fromByteOffset: i * 4, as: Float.self) } }
-    set { withUnsafeMutableBytes(of: &self) { $0.storeBytes(of: newValue, toByteOffset: i * 4, as: Float.self) } }
+    set {
+      withUnsafeMutableBytes(of: &self) {
+        $0.storeBytes(of: newValue, toByteOffset: i * 4, as: Float.self)
+      }
+    }
   }
 }
 
@@ -64,7 +68,8 @@ nonisolated enum Side: Int { case left, right }
 nonisolated extension Pose {
   func foot(_ side: Side) -> FootAt {
     side == .left
-      ? FootAt(x: fxL, y: fyL, z: fzL, r: frL, p: fpL) : FootAt(x: fxR, y: fyR, z: fzR, r: frR, p: fpR)
+      ? FootAt(x: fxL, y: fyL, z: fzL, r: frL, p: fpL)
+      : FootAt(x: fxR, y: fyR, z: fzR, r: frR, p: fpR)
   }
   mutating func set(_ side: Side, _ f: FootAt) {
     if side == .left {

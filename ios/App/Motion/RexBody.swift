@@ -57,7 +57,9 @@ nonisolated final class RexBody: Tree {
     let glass = Paint(0x0A0F20, 0.07, 0.55, casts: false)
     let u = RexBody.one
 
-    func put(_ n: Bone, _ paint: Paint, _ shapes: Shape3...) { n.add(Bone(shapes.reduce(Shape3(), +), paint)) }
+    func put(_ n: Bone, _ paint: Paint, _ shapes: Shape3...) {
+      n.add(Bone(shapes.reduce(Shape3(), +), paint))
+    }
     func egg(_ rings: [(Float, Float, Float)], _ low: Float) -> Skin {
       Skin(
         rings: rings.map { y, x, p in
@@ -85,15 +87,23 @@ nonisolated final class RexBody: Tree {
     var chestSeams = Shape3()
     var chestSecond = Shape3()
     for y: Float in [1.0, 0.8] {
-      chestSecond = chestSecond + trunk.plate(0, tau, y - 0.09, y - 0.05, 0.012, across: 40, up: 3, cut: 0)
+      chestSecond =
+        chestSecond + trunk.plate(0, tau, y - 0.09, y - 0.05, 0.012, across: 40, up: 3, cut: 0)
     }
     var hipSecond = bowl.plate(-0.47, 0.47, -0.62, 0.1, 0.035, across: 14, up: 9, cut: 0.2)
-    chestSecond = chestSecond + trunk.plate(-0.47, 0.47, 0.06, 0.4, 0.035, across: 14, up: 6, cut: 0.2)
+    chestSecond =
+      chestSecond + trunk.plate(-0.47, 0.47, 0.06, 0.4, 0.035, across: 14, up: 6, cut: 0.2)
     var hipSlate = Shape3()
     var chestSlate = Shape3.rod(0.3, 0.34, 0.5, 26).placed(V3(0, 1.0, 0.1), V3(0.35, 0, 0))
     for s: Float in [1, -1] {
-      chestSeams = chestSeams + trunk.plate(s * 1.45 - 0.008, s * 1.45 + 0.008, 0.06, 0.7, 0.004, across: 3, up: 14, cut: 0)
-      hipSeams = hipSeams + bowl.plate(s * 1.72 - 0.008, s * 1.72 + 0.008, -0.55, 0.08, 0.004, across: 3, up: 14, cut: 0)
+      chestSeams =
+        chestSeams
+        + trunk.plate(
+          s * 1.45 - 0.008, s * 1.45 + 0.008, 0.06, 0.7, 0.004, across: 3, up: 14, cut: 0)
+      hipSeams =
+        hipSeams
+        + bowl.plate(
+          s * 1.72 - 0.008, s * 1.72 + 0.008, -0.55, 0.08, 0.004, across: 3, up: 14, cut: 0)
       let dot = Shape3.ball(0.03, 0.03, 0.015, 10)
       chestSlate = chestSlate + dot.placed(trunk.off(s * 0.36, 0.33, 0.036), V3(0, s * 0.36, 0))
       hipSlate = hipSlate + dot.placed(bowl.off(s * 0.36, -0.5, 0.036), V3(0, s * 0.36, 0))
@@ -103,7 +113,8 @@ nonisolated final class RexBody: Tree {
         let y = -0.22 + Float(i) * 0.105
         hipSlate = hipSlate + bowl.plate(a, b, y, y + 0.065, 0.03, across: 6, up: 3, cut: 0.3)
       }
-      hipSecond = hipSecond + bowl.plate(a - 0.06, b + 0.06, -0.26, 0.095, 0.016, across: 8, up: 6, cut: 0.14)
+      hipSecond =
+        hipSecond + bowl.plate(a - 0.06, b + 0.06, -0.26, 0.095, 0.016, across: 8, up: 6, cut: 0.14)
     }
     put(hipShell, seam, hipSeams)
     put(hipShell, second, hipSecond)
@@ -153,13 +164,22 @@ nonisolated final class RexBody: Tree {
     var headSlate = Shape3()
     var headInk = Shape3()
     for s: Float in [1, -1] {
-      headSeam = headSeam + skin.plate(s * 1.62 - 0.012, s * 1.62 + 0.012, 0.24, 1.0, 0.004, across: 3, up: 16, cut: 0)
-      headSlate = headSlate + Shape3.ball(0.03, 0.03, 0.02, 10).placed(skin.off(s * 0.66, 0.9, 0.032))
+      headSeam =
+        headSeam
+        + skin.plate(
+          s * 1.62 - 0.012, s * 1.62 + 0.012, 0.24, 1.0, 0.004, across: 3, up: 16, cut: 0)
+      headSlate =
+        headSlate + Shape3.ball(0.03, 0.03, 0.02, 10).placed(skin.off(s * 0.66, 0.9, 0.032))
       for y: Float in [0.3, 0.225] {
-        headInk = headInk + Shape3.ball(0.05, 0.02, 0.02, 12).placed(snout.off(s * 0.5, y + 0.06, -0.01), V3(0, s * 0.5, 0))
+        headInk =
+          headInk
+          + Shape3.ball(0.05, 0.02, 0.02, 12).placed(
+            snout.off(s * 0.5, y + 0.06, -0.01), V3(0, s * 0.5, 0))
       }
-      headSecond = headSecond + Shape3.disc(0.115, 0.08).placed(V3(s * 0.8, 0, RexBody.skull + 0.12))
-      headSlate = headSlate + Shape3.disc(0.045, 0.11).placed(V3(s * 0.805, 0, RexBody.skull + 0.12))
+      headSecond =
+        headSecond + Shape3.disc(0.115, 0.08).placed(V3(s * 0.8, 0, RexBody.skull + 0.12))
+      headSlate =
+        headSlate + Shape3.disc(0.045, 0.11).placed(V3(s * 0.805, 0, RexBody.skull + 0.12))
     }
     // the visor, and its frame
     var panes: [[V3]] = []
@@ -187,7 +207,10 @@ nonisolated final class RexBody: Tree {
     var teeth = Shape3()
     for t: Float in [-1.45, -1.0, -0.58, -0.19, 0.19, 0.58, 1.0, 1.45] {
       let q = snout.at(t, 0.05)
-      teeth = teeth + Shape3.spike(0.062, 0.135).placed(V3(q.x * 0.985, 0.055, 0.86 + (q.z - 0.86) * 0.985), V3(0, t, 0))
+      teeth =
+        teeth
+        + Shape3.spike(0.062, 0.135).placed(
+          V3(q.x * 0.985, 0.055, 0.86 + (q.z - 0.86) * 0.985), V3(0, t, 0))
     }
     put(head, bone, teeth)
 
@@ -215,7 +238,10 @@ nonisolated final class RexBody: Tree {
     var low = Shape3()
     for t: Float in [-0.8, -0.38, 0.38, 0.8] {
       let q = chin.at(t, 0.02)
-      low = low + Shape3.spike(0.05, 0.11).placed(V3(q.x * 0.84, 0.03, 0.72 + (q.z - 0.72) * 0.84), V3(.pi, -t, 0))
+      low =
+        low
+        + Shape3.spike(0.05, 0.11).placed(
+          V3(q.x * 0.84, 0.03, 0.72 + (q.z - 0.72) * 0.84), V3(.pi, -t, 0))
     }
     put(jaw, bone, low)
     let throat = Paint(0x161E30, kind: .bare)
@@ -242,7 +268,10 @@ nonisolated final class RexBody: Tree {
       put(foot, seam, shoe.plate(0, tau, 0, 0.035, 0.01, across: 26, up: 3, cut: 0))
       var toes = Shape3()
       for k: Float in [-1, 0, 1] {
-        toes = toes + Shape3.spike(0.088, 0.25, 0.8).placed(V3(k * 0.168, 0.105, 0.385 - abs(k) * 0.05), V3(-1.28, k * -0.12, 0))
+        toes =
+          toes
+          + Shape3.spike(0.088, 0.25, 0.8).placed(
+            V3(k * 0.168, 0.105, 0.385 - abs(k) * 0.05), V3(-1.28, k * -0.12, 0))
       }
       put(foot, bone, toes)
       legs.append((s, leg, foot))
@@ -258,7 +287,8 @@ nonisolated final class RexBody: Tree {
       put(rod, second, .rod(0.085, 0.1, 1, 18))
       put(hand, second, Shape3.ball(0.125, 0.12, 0.125, 20).placed(V3(0, -0.05, 0)))
       let claws = [-1, 0, 1].map { (k: Float) in
-        hand.add(Bone(V3(k * 0.072, -0.13, 0.02), V3(), [Bone(.spike(0.046, 0.15), bone, V3(0, 0.03, 0))]))
+        hand.add(
+          Bone(V3(k * 0.072, -0.13, 0.02), V3(), [Bone(.spike(0.046, 0.15), bone, V3(0, 0.03, 0))]))
       }
       arms.append((s, sleeve, rod, hand, claws))
     }
@@ -305,7 +335,10 @@ nonisolated final class RexBody: Tree {
     let (paint, shine) = (Paint(0xFFFFFF, kind: .gem), Paint.halo())
     let high = 37 * RexBody.one * k
     let leaf = Bone(.fin(k), paint)
-    n.add(Bone(at, V3(lean, 0, 0), [leaf, Bone(.pane(high * 2.3, high * 2.3), shine, V3(0, high * 0.5, 0))]))
+    n.add(
+      Bone(
+        at, V3(lean, 0, 0),
+        [leaf, Bone(.pane(high * 2.3, high * 2.3), shine, V3(0, high * 0.5, 0))]))
     fins.append((leaf, paint, shine))
   }
   private func rod(_ a: Bone, _ pa: V3, _ b: Bone, _ pb: V3, _ outer: Paint, _ inner: Paint) {
@@ -386,7 +419,9 @@ nonisolated final class RexBody: Tree {
       let d = unit(a - b)
       aim(n, a, b, -unit(up - d * dot(up, d)))
     }
-    for (i, b) in blades.enumerated() { b.turn = Turn(Float(i) / 6 * tau + p.turn, about: V3(0, 0, 1)) }
+    for (i, b) in blades.enumerated() {
+      b.turn = Turn(Float(i) / 6 * tau + p.turn, about: V3(0, 0, 1))
+    }
     for r in rods {
       let (a, b) = (local(r.pa, r.a), local(r.pb, r.b))
       let d = unit(b - a)
@@ -413,7 +448,8 @@ nonisolated final class RexBody: Tree {
   }
 
   private func arm(
-    _ a: (side: Float, sleeve: Bone, rod: Bone, hand: Bone, claws: [Bone]), _ near: V3, _ out: Float,
+    _ a: (side: Float, sleeve: Bone, rod: Bone, hand: Bone, claws: [Bone]), _ near: V3,
+    _ out: Float,
     _ world: V3, _ bend: Float, _ turn: Float, _ grip: Float
   ) {
     let shoulder = local(V3(a.side * 0.64, 0.42, 0.46), chest)
@@ -432,7 +468,9 @@ nonisolated final class RexBody: Tree {
     a.rod.size = V3(1, max(0.05, l - 0.06), 1)
     a.sleeve.size = V3(repeating: min(1, 0.55 + l * 1.1))
     a.hand.at = hand
-    a.hand.turn = a.sleeve.turn * Turn(bend - 0.15, about: V3(1, 0, 0)) * Turn(a.side * turn, about: V3(0, 1, 0))
+    a.hand.turn =
+      a.sleeve.turn * Turn(bend - 0.15, about: V3(1, 0, 0))
+      * Turn(a.side * turn, about: V3(0, 1, 0))
     for (n, claw) in a.claws.enumerated() {
       claw.turn = Turn(x: lerp(-0.5, 0.9, grip), y: 0, z: Float(n - 1) * lerp(0.5, 0.1, grip))
     }
