@@ -148,8 +148,11 @@ type API struct {
 	// the last any more is not sent.
 	powerSends sync.Mutex
 	powerSaid  atomic.Int64
-	closing    context.Context
-	endLines   context.CancelFunc
+	// said has what was sent about each tag: one tag for a session or a sign-in, so it stays small.
+	saying   sync.Mutex
+	said     map[string]*said
+	closing  context.Context
+	endLines context.CancelFunc
 
 	// One look at what is due at a time; when devbox was woken for a schedule, and when devrexd was
 	// last asked to start it.

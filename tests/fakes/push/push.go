@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/prabhask5/devbox/internal/api"
 )
@@ -37,6 +38,7 @@ type Services struct {
 	mu      sync.Mutex
 	devices map[string]*device
 	answers []int // what they answer next; then 201
+	slow    time.Duration
 }
 
 // Answer has them answer the next messages with these; then 201.
@@ -44,6 +46,27 @@ func (p *Services) Answer(codes ...int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.answers = codes
+}
+
+// Left is how many of those answers were not given yet.
+func (p *Services) Left() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.answers)
+}
+
+// Slow has the next message take so long to get there.
+func (p *Services) Slow(d time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.slow = d
+}
+
+// Sent says that the slow message is on its way.
+func (p *Services) Sent() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.slow == 0
 }
 
 type device struct {
@@ -103,6 +126,12 @@ func (p *Services) RoundTrip(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<h1>Sign in")), Request: r}, nil
 	}
 	p.mu.Lock()
+	if d := p.slow; d > 0 {
+		p.slow = 0
+		p.mu.Unlock()
+		time.Sleep(d)
+		p.mu.Lock()
+	}
 	defer p.mu.Unlock()
 	answer := func(code int) (*http.Response, error) {
 		return &http.Response{StatusCode: code, Status: http.StatusText(code), Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil

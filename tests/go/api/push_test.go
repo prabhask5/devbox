@@ -239,6 +239,32 @@ func TestSleepAndWakeReachTheOtherDevices(t *testing.T) {
 	}
 }
 
+// A push service stumbles over a question, and the same session asks another before the next try: the
+// older one never takes the newer one's place. Another session's is tried again all the same.
+func TestAnOlderQuestionNeverTakesTheNewerOnesPlace(t *testing.T) {
+	w := start(t)
+	b := w.browser(mac)
+	b.arrive("KEY")
+	b.takes(onMac)
+	asks := func(session, text string) {
+		w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: "Fix the login", Body: text, Path: "/sessions/" + session, Tag: session})
+	}
+	w.services.Answer(503, 503)
+	asks("s1", "older")
+	asks("s2", "another's")
+	eventually(t, "both stumbles", func() bool { return w.services.Left() == 0 })
+	asks("s1", "newer")
+	got := func(what string) int {
+		return slices.IndexFunc(w.services.Got(onMac), func(n string) bool { return strings.Contains(n, what) })
+	}
+	eventually(t, "the newer and the other session's", func() bool { return got("newer") >= 0 && got("another's") >= 0 })
+	time.Sleep(60 * time.Millisecond)
+	// (a try of the older one that was made before the newer was asked is no mistake)
+	if got("older") > got("newer") {
+		t.Errorf("the older question stands over the newer: %v", w.services.Got(onMac))
+	}
+}
+
 func TestSleepAndWakeTogetherAndOff(t *testing.T) {
 	w := start(t)
 	// A server from before this kind has two fields, and the kind comes at once.

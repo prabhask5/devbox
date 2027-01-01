@@ -93,9 +93,13 @@ var errUntold = errors.New("who asks cannot be looked up")
 // `then` is what it was given for, where that is another passcode: done before the next one's turn, so
 // that two changes at once are one after the other, and the second is held to what the first made.
 func (a *API) try(ctx context.Context, given string, by attempt, then func(context.Context) error) (tried, error) {
+	before, err := a.passcode(ctx)
+	if err != nil {
+		return tried{}, err
+	}
 	a.tries.Verifying.Lock()
 	defer a.tries.Verifying.Unlock()
-	is, err := a.lookAt(ctx, given, by)
+	is, err := a.lookAt(ctx, given, by, before.hash)
 	if err == nil && is.right && then != nil {
 		err = then(ctx)
 	}
@@ -121,7 +125,9 @@ func (by attempt) in() error {
 	return nil
 }
 
-func (a *API) lookAt(ctx context.Context, given string, by attempt) (tried, error) {
+// lookAt is one try. `before`: the one there was when it was sent. What was right then is no wrong try:
+// another was chosen while it waited for its turn.
+func (a *API) lookAt(ctx context.Context, given string, by attempt, before string) (tried, error) {
 	if err := by.in(); err != nil {
 		return tried{}, err
 	}
@@ -142,6 +148,11 @@ func (a *API) lookAt(ctx context.Context, given string, by attempt) (tried, erro
 	good, _ := password.Verify(is.hash, given)
 	if err := by.in(); err != nil {
 		return tried{}, err
+	}
+	if !good && is.hash != before && before != "" {
+		if was, _ := password.Verify(before, given); was {
+			return tried{looked: true}, nil
+		}
 	}
 	if is.hash == "" || !good {
 		wait := waitAfter(is.wrong + 1)
