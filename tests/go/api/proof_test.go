@@ -460,6 +460,9 @@ func TestTwoChangesOfThePasscodeAreOneAfterTheOther(t *testing.T) {
 		if won < 0 || status[1-won] != refused {
 			t.Fatalf("%s: %v", by, status)
 		}
+		if n := w.counted(); n != 0 {
+			t.Errorf("%s: %d are counted, and it was the right one when it was sent", by, n)
+		}
 		a.want(200, "PUT", "auth/passcode", proving(news[won], map[string]any{"passcode": code6}))
 	}
 }

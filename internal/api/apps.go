@@ -593,6 +593,8 @@ type appSend struct {
 type lane struct {
 	waiting []appSend
 	running int
+	came    int
+	newest  map[string]int // the number of the last one about each thing
 }
 
 // sendApp sends one push to one app in the background. No browser's notification waits for it, and neither
@@ -607,7 +609,7 @@ func (a *API) sendApp(s appSend, ordered bool) {
 	a.apps.mu.Lock()
 	l := a.apps.lanes[key]
 	if l == nil {
-		l = &lane{}
+		l = &lane{newest: map[string]int{}}
 		a.apps.lanes[key] = l
 	}
 	l.waiting = slices.DeleteFunc(l.waiting, func(o appSend) bool {
@@ -621,6 +623,15 @@ func (a *API) sendApp(s appSend, ordered bool) {
 		left = append(left, l.waiting[0])
 		l.waiting = slices.Delete(l.waiting, 0, 1)
 		a.log.Warn("a push did not reach an iPhone app", "app", s.to.name, "error", "too many newer ones wait")
+	}
+	l.came++
+	n, counts := l.came, s.counts
+	l.newest[s.about] = n
+	s.counts = func() bool { // what is late would stand over what is newer
+		a.apps.mu.Lock()
+		last := l.newest[s.about] == n
+		a.apps.mu.Unlock()
+		return last && counts()
 	}
 	l.waiting = append(l.waiting, s)
 	if l.running < most {
@@ -722,12 +733,13 @@ func (a *API) lookActivities(ctx context.Context) {
 	if !a.apps.moved.Load() || a.o.Devbox.Power().State != "awake" {
 		return
 	}
+	a.apps.moved.Store(false) // first of all: what moves from here on is looked at again
 	now := a.now()
 	if _, err := a.db.ExecContext(ctx, `DELETE FROM app_phones WHERE kind = 'activity' AND made < ?`, now.Add(-activityLasts).UnixMilli()); err != nil {
+		a.apps.moved.Store(true)
 		return
 	}
 	on, starters := a.appTargets(ctx, "activity"), a.appTargets(ctx, "activity_start")
-	a.apps.moved.Store(false) // what moves from here on is looked at again
 	if len(on)+len(starters) == 0 {
 		a.apps.mu.Lock()
 		clear(a.apps.shown)

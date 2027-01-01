@@ -419,6 +419,21 @@ func TestNothingIsTriedAgainForAnAppThatIsOut(t *testing.T) {
 	}
 }
 
+// A question that stumbles does not come after what became of it.
+func TestWhatIsLateGivesWayToWhatIsNewer(t *testing.T) {
+	w, _, a, r, _ := withApp(t)
+	at, other := a.registers(r, nil), a.registers(r, nil)
+	r.Answers(at, relay.Hangs)
+	w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: "old", Body: "x", Path: "/", Tag: "s1"})
+	eventually(t, "the first try", func() bool { return len(r.Got(at)) == 1 && len(r.Got(other)) == 1 })
+	w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: "new", Body: "x", Path: "/", Tag: "s1"})
+	eventually(t, "the newer one", func() bool { return len(r.Got(at)) == 2 })
+	time.Sleep(2300 * time.Millisecond) // the first one is given up after 2 s, and would be tried again
+	if got := r.Says(at); len(got) != 2 || !strings.HasPrefix(got[1], "new") {
+		t.Errorf("it got %v", got)
+	}
+}
+
 // What did not arrive is owed: the end of an activity, a start, and how one stands.
 func TestWhatAnActivityWasNotToldIsOwed(t *testing.T) {
 	w, _, a, r, _ := withApp(t)
