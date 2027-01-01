@@ -45,8 +45,7 @@ struct Key: View {
       .opacity(works ? 0 : 1)
       .overlay { if works { Eyes(.work) } }
     }
-    .buttonStyle(KeyLook(style: style, size: size))
-    .opacity(off && !works ? 0.45 : 1)
+    .buttonStyle(KeyLook(style: off && !works ? .plain : style, size: size, off: off && !works))
     .disabled(off)
     .accessibilityValue(works ? "at work" : "")
   }
@@ -55,13 +54,15 @@ struct Key: View {
 struct KeyLook: ButtonStyle {
   var style = Key.Style.plain
   var size = Key.Size.row
+  /// Nothing to press yet: without its colour, and its words can still be read.
+  var off = false
   @Environment(\.accessibilityReduceMotion) private var calm
 
   func makeBody(configuration: Configuration) -> some View {
     let down = configuration.isPressed
     configuration.label
       .face(size == .small ? 13.5 : 15, .semibold)
-      .foregroundStyle(ink)
+      .foregroundStyle(off ? Ink.faint : ink)
       .padding(.horizontal, size == .small ? 13 : 18)
       .padding(.vertical, 5)
       .frame(maxWidth: size == .wide ? .infinity : nil)
@@ -729,14 +730,17 @@ struct Field<End: View>: View {
   var secret = false
   var says: String?
   var keys = UIKeyboardType.default
+  /// On the ground of a page and not in a card or a sheet.
+  var onPage = false
   var done: () -> Void = {}
   let end: End
 
   init(
     _ name: String, _ hint: String, _ text: Binding<String>, secret: Bool = false,
-    says: String? = nil, keys: UIKeyboardType = .default, done: @escaping () -> Void = {},
-    @ViewBuilder end: () -> End
+    says: String? = nil, keys: UIKeyboardType = .default, onPage: Bool = false,
+    done: @escaping () -> Void = {}, @ViewBuilder end: () -> End
   ) {
+    self.onPage = onPage
     (self.name, self.hint, _text, self.secret) = (name, hint, text, secret)
     (self.says, self.keys, self.done, self.end) = (says, keys, done, end())
   }
@@ -766,7 +770,7 @@ struct Field<End: View>: View {
       }
       .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 7)
       .frame(minHeight: 58)
-      .background(Ink.field, in: .rect(cornerRadius: 20, style: .continuous))
+      .background(onPage ? Ink.card : Ink.field, in: .rect(cornerRadius: 20, style: .continuous))
       .overlay {
         if says?.isEmpty == false {
           RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -785,9 +789,12 @@ struct Field<End: View>: View {
 extension Field where End == EmptyView {
   init(
     _ name: String, _ hint: String, _ text: Binding<String>, secret: Bool = false,
-    says: String? = nil, keys: UIKeyboardType = .default, done: @escaping () -> Void = {}
+    says: String? = nil, keys: UIKeyboardType = .default, onPage: Bool = false,
+    done: @escaping () -> Void = {}
   ) {
-    self.init(name, hint, text, secret: secret, says: says, keys: keys, done: done) { EmptyView() }
+    self.init(
+      name, hint, text, secret: secret, says: says, keys: keys, onPage: onPage, done: done
+    ) { EmptyView() }
   }
 }
 

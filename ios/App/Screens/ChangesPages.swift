@@ -99,7 +99,10 @@ struct ShotsPage: View {
           if list.isEmpty {
             Empty(.camera, "No such picture", "There is none of that kind.", small: true)
           }
-          LazyVGrid(columns: [GridItem(spacing: 12), GridItem()], spacing: 14) {
+          LazyVGrid(
+            columns: [GridItem(spacing: 12, alignment: .top), GridItem(alignment: .top)],
+            spacing: 14
+          ) {
             ForEach(list) { one in
               Button {
                 desk.go(.shot(session: session, shot: one.id))
@@ -214,7 +217,8 @@ struct ShotPage: View {
     func body(content: Content) -> some View {
       if count > 0 {
         content.foot {
-          Text(Say.plural(count, "comment")).frame(maxWidth: .infinity, alignment: .leading)
+          Text(Say.plural(count, "comment")).lineLimit(1).frame(
+            maxWidth: .infinity, alignment: .leading)
           Key("Send to \(agent)", .main, of: .sendNotes(session: session)) {
             Task {
               if await desk.does(.sendNotes(session: session)) != nil {
@@ -223,6 +227,7 @@ struct ShotPage: View {
               }
             }
           }
+          .layoutPriority(1)
         }
       } else {
         content

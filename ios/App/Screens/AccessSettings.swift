@@ -268,7 +268,8 @@ struct TokensSettings: View {
       } form: {
         GhostRows(3)
       }
-      Field("What is the new one for?", "iPhone app", $name, done: makes).padding(.top, 14)
+      Field("What is the new one for?", "iPhone app", $name, onPage: true, done: makes).padding(
+        .top, 14)
       Key("Make a token", .main, .wide, of: .makeToken(words), off: words.isEmpty) { makes() }
     }
     .task { await dev.look(.tokens) }

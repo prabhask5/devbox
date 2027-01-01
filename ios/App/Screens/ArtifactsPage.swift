@@ -173,7 +173,8 @@ private struct PinnedCard: View {
     }
     .foregroundStyle(Ink.quiet)
     .multilineTextAlignment(.leading)
-    .padding(12)
+    // (the pin stands at the right)
+    .padding(12).padding(.trailing, 24)
     .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 112, alignment: .topLeading)
     .clipped()
     .background(Ink.raised)
