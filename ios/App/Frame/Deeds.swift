@@ -163,10 +163,17 @@ extension Desk {
   func asksToClose(_ session: Session) {
     opens { ClosingSheet(session: session) }
   }
-  /// The editor, in Safari, which signs in there by itself.
-  func editor(_ session: String? = nil) {
-    guard let address = dev.address else { return }
-    safari(address.origin.appending(path: session.map { "code/" + $0 } ?? "code"))
+  /// The editor at `code.`, in Safari, which signs in there by itself.
+  func editor(_ session: Session? = nil) {
+    guard let address = dev.address,
+      var parts = URLComponents(url: address.origin, resolvingAgainstBaseURL: false)
+    else { return }
+    if let host = parts.host, host.hasPrefix("dev.") { parts.host = "code." + host.dropFirst(4) }
+    parts.path = "/"
+    if let session, session.repo != nil {
+      parts.queryItems = [URLQueryItem(name: "session", value: session.id)]
+    }
+    if let url = parts.url { safari(url) }
   }
   func safari(_ url: URL) {
     Feel.play(.tap)
