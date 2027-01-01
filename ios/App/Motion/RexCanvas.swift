@@ -196,8 +196,8 @@ final class RexCanvas: UIView {
       into: stage.pass(sheets.colour, sheets.depth, onto: drawable.texture),
       with: buffer, slots: frame.slots, flying: frame.flying)
     open += 1
-    buffer.addCompletedHandler { [weak self] _ in
-      Task { @MainActor in self?.open -= 1 }
+    buffer.addCompletedHandler { @Sendable [weak self] _ in
+      Task { @MainActor [weak self] in self?.open -= 1 }
     }
     buffer.present(drawable)
     buffer.commit()
