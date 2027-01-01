@@ -86,6 +86,21 @@ run = "tests/agents/live/android.sh"
 devices = "android"
 nightly = "only"
 
+# DevRex for iPhone. docs/iphone.md of standards has every key.
+[iphone]
+name = "DevRex"
+id = "devrex"
+opens = ["devrex"]
+rights = ["urgent"]
+
+[iphone.asks]
+face-id = "It opens DevRex when it sees you, if you switch that on."
+camera = "A picture you take goes to the agent you write to."
+
+# The sessions' terminals, drawn by a terminal that exists: MIT, and nothing of it reaches the network.
+[iphone.packages]
+SwiftTerm = "https://github.com/migueldeicaza/SwiftTerm 1.21.0"
+
 [hygiene]
 # These find and list such words in the user's repositories, hold what an outside program said, or
 # are what checked sources build, minified.

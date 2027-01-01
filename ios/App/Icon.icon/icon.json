@@ -1,0 +1,159 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "eyes-day.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "eyes-night.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "eyes-tint.svg"
+            }
+          ],
+          "name": "eyes"
+        },
+        {
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "visor-day.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "visor-night.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "visor-tint.svg"
+            }
+          ],
+          "name": "visor"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.3
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name-specializations": [
+            {
+              "value": "skull-day.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "skull-night.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "skull-tint.svg"
+            }
+          ],
+          "name": "skull"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name-specializations": [
+            {
+              "value": "jaw-day.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "jaw-night.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "jaw-tint.svg"
+            }
+          ],
+          "name": "jaw"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name-specializations": [
+            {
+              "value": "spines-day.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "spines-night.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "spines-tint.svg"
+            }
+          ],
+          "name": "spines"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}
