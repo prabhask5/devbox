@@ -426,7 +426,8 @@ public final class DevRex {
   /// The server was heard of: what is shown is how it is.
   private func hears(answer at: Date) {
     heardAt = at
-    grows(old: false)
+    // (a word that was on its way still when the signal went)
+    if reached.state != .noSignal { grows(old: false) }
   }
 
   func closed() {

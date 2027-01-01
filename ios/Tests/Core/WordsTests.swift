@@ -135,7 +135,7 @@ import Wire
     #expect(Say.tokens(212_000) == "212k" && Say.needs(1) == "1 thing needs you")
     #expect(
       Say.repeats(Schedule(agent: .claude, repeats: .weekly, at: "03:00", day: 1))
-        == "Mondays at 03:00")
+        == "Mondays, 03:00")
   }
   @Test func everyOutcomeHasItsWords() {
     for it: Outcome in [

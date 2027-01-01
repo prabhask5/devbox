@@ -103,19 +103,20 @@ public enum Say {
   public static func needs(_ n: Int) -> String {
     n == 0 ? "Nothing needs you" : n == 1 ? "1 thing needs you" : "\(n) things need you"
   }
-  /// "Weekdays at 07:00", "Mondays at 03:00"
+  /// "Weekdays, 07:00", "Mondays, 03:00"
   public static func repeats(_ it: Schedule) -> String {
-    switch it.repeats {
-    case .once: "Once at " + it.at
-    case .daily: "Every day at " + it.at
-    case .weekdays: "Weekdays at " + it.at
-    case .weekly: weekday(it.day ?? 1) + "s at " + it.at
-    }
+    let days =
+      switch it.repeats {
+      case .once: "Once"
+      case .daily: "Every day"
+      case .weekdays: "Weekdays"
+      case .weekly: weekday(it.day ?? 1) + "s"
+      }
+    return days + ", " + it.at
   }
   /// The five of a wake.
   public static let phases = [
-    "Starting the VM", "Restoring its memory", "Starting Rex", "Starting DevRex",
-    "Syncing your repositories",
+    "Waking the VM", "Restoring memory", "Starting Rex", "Starting DevRex", "Syncing repos",
   ]
   public static func phase(_ it: Wake) -> String {
     it.phase < phases.count ? phases[max(0, it.phase)] : "Ready"
@@ -129,10 +130,9 @@ public enum Say {
   }
   /// "18 repos synced, 5 new commits"
   public static func synced(_ it: Wake) -> String {
-    let (done, new) = (it.repos.count { $0.state == .done }, it.repos.reduce(0) { $0 + $1.commits })
-    let failed = it.repos.count { $0.state == .failed }
-    return plural(done, "repo") + " synced" + (new > 0 ? ", " + plural(new, "new commit") : "")
-      + (failed > 0 ? ", \(failed) failed" : "")
+    let (done, all) = (it.repos.count { $0.state == .done }, it.repos.count)
+    return (done < all ? "\(done) of " : "") + plural(all, "repo") + " synced, "
+      + plural(it.repos.reduce(0) { $0 + $1.commits }, "new commit")
   }
 
   /// Said of an outcome that is not done. Nil where a sheet, and no sentence, answers it: the passcode is asked for, or
