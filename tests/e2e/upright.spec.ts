@@ -68,25 +68,31 @@ test("a phone on its side takes nothing, not from a keyboard either, and has its
   await turned(false);
   await page.goto(`${DEV}/demo`);
   await expect(page.locator(".view h1").filter({ visible: true }).first()).toBeVisible();
-  // A field that has the cursor, and somebody who listens on the whole page, as the passcode and the shortcuts do.
+  // A field that has the cursor, what it hears, and somebody who listens on the whole page, as the passcode and the
+  // shortcuts do.
   await page.evaluate(() => {
     const field = Object.assign(document.createElement("input"), { id: "its-field" });
-    document.body.append(field);
-    Object.assign(window, { heard: "" });
-    addEventListener(
-      "keydown",
-      ({ key }) => ((window as unknown as { heard: string }).heard += key),
-    );
-    field.focus();
-    // (An editor that closes when it is left: it is not to hear of it.)
+    const sheet = Object.assign(document.createElement("div"), { id: "its-sheet", tabIndex: -1 });
+    document.body.append(field, sheet);
+    const all = window as unknown as { heard: string[]; told: string[] };
+    Object.assign(all, { heard: [], told: [] });
+    addEventListener("keydown", (event) => {
+      all.heard.push(event.key);
+    });
+    addEventListener("pointerdown", () => {
+      all.heard.push("a tap");
+    });
     for (const word of ["blur", "focusout", "change"])
       field.addEventListener(word, () => {
-        field.remove();
+        all.told.push(word);
       });
+    field.focus();
   });
   const field = page.locator("#its-field");
-  const heard = () => page.evaluate(() => (window as unknown as { heard: string }).heard);
-  await page.keyboard.type("1");
+  const heard = () => page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+  const told = () => page.evaluate(() => (window as unknown as { told: string[] }).told);
+  await field.press("1"); // (it takes the cursor itself: a page that still opens may have it)
+  await expect(field).toHaveValue("1");
   await turned(true);
   // (WebKit without a window tells of a turn only once it draws, so there is something to draw.)
   const hasCursor = async () => {
@@ -94,27 +100,34 @@ test("a phone on its side takes nothing, not from a keyboard either, and has its
     return field.evaluate((e) => e === document.activeElement);
   };
   await expect.poll(hasCursor, { timeout: 20_000 }).toBe(false);
-  // (A journey of the demo takes what is inert for gone.)
-  expect(await field.evaluate((e) => e.closest("[inert]"))).toBeNull();
   await page.keyboard.type("23");
   await page.keyboard.press("Control+k");
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.mouse.click(200, 200);
+  // (A sheet takes the cursor for itself when it is laid out anew.)
+  await page.locator("#its-sheet").focus();
   await turned(false);
   await expect.poll(hasCursor, { timeout: 20_000 }).toBe(true);
   await page.keyboard.type("4");
   await expect(field).toHaveValue("14");
-  expect(await heard()).toBe("14");
+  expect(await heard()).toEqual(["1", "4"]);
+  expect(await told()).toEqual([]); // (an editor that closes when it is left stays open)
+  await field.evaluate((e) => {
+    e.blur();
+  });
+  expect((await told()).filter((word) => word === "change")).toHaveLength(1);
   // Opened on its side it is the same.
   await turned(true);
   await page.reload();
   await page.evaluate(() => {
-    Object.assign(window, { heard: "" });
-    addEventListener(
-      "keydown",
-      ({ key }) => ((window as unknown as { heard: string }).heard += key),
-    );
+    const all = window as unknown as { heard: string[] };
+    all.heard = [];
+    addEventListener("keydown", (event) => {
+      all.heard.push(event.key);
+    });
   });
   await page.keyboard.type("5");
-  expect(await heard()).toBe("");
+  expect(await heard()).toEqual([]);
 });
 
 test("a journey of the demo waits while the phone is on its side, and goes on", async ({
@@ -125,22 +138,49 @@ test("a journey of the demo waits while the phone is on its side, and goes on", 
     "a computer's window may be as low as it likes",
   );
   test.slow();
+  // (The largest is as wide as a computer then.)
   const turned = (side: boolean) =>
-    page.setViewportSize(side ? { width: 874, height: 402 } : { width: 402, height: 874 });
-  const key = async (name: string) => {
-    // (WebKit without a window tells of a turn only once it draws, so there is something to draw.)
+    page.setViewportSize(side ? { width: 956, height: 440 } : { width: 440, height: 956 });
+  /** Whether the journey's clock, which is the page's own meanwhile, stands still. */
+  const stands = async () => {
     await page.mouse.move(Math.random() * 90 + 5, 5);
-    return page.locator(`.demo-bar [aria-label="${name}"]`).count();
+    const first = await page.evaluate(() => performance.now());
+    await new Promise((done) => setTimeout(done, 60));
+    return first === (await page.evaluate(() => performance.now()));
   };
+  const press = (name: string) =>
+    page.locator(`.demo-bar [aria-label="${name}"]`).evaluate((e: HTMLElement) => {
+      e.click();
+    });
   await turned(false);
   await page.goto(`${DEV}/demo`);
   await page.waitForFunction(() => "journeys" in window);
+  // Begun on its side: nobody would see it.
+  await turned(true);
+  await expect
+    .poll(() => page.evaluate(() => innerWidth > innerHeight), { timeout: 20_000 })
+    .toBe(true);
   await page.evaluate(() => {
     (window as unknown as { journeys: { start: (n: number) => void } }).journeys.start(1);
   });
-  await expect.poll(() => key("Stand still"), { timeout: 20_000 }).toBe(1);
-  await turned(true);
-  await expect.poll(() => key("Go on"), { timeout: 20_000 }).toBe(1);
+  await expect.poll(stands, { timeout: 20_000 }).toBe(true);
   await turned(false);
-  await expect.poll(() => key("Stand still"), { timeout: 20_000 }).toBe(1);
+  await expect.poll(stands, { timeout: 20_000 }).toBe(false);
+  await turned(true);
+  await expect.poll(stands, { timeout: 20_000 }).toBe(true);
+  await turned(false);
+  await expect.poll(stands, { timeout: 20_000 }).toBe(false);
+  // One that somebody stopped stays so.
+  await expect(page.locator(".demo-card[data-on]")).toHaveCount(0, { timeout: 30_000 });
+  await press("Stand still");
+  await expect.poll(stands, { timeout: 20_000 }).toBe(true);
+  await turned(true);
+  await expect
+    .poll(() => page.evaluate(() => innerWidth > innerHeight), { timeout: 20_000 })
+    .toBe(true);
+  await turned(false);
+  await expect
+    .poll(() => page.evaluate(() => innerWidth > innerHeight), { timeout: 20_000 })
+    .toBe(false);
+  expect(await stands()).toBe(true);
 });

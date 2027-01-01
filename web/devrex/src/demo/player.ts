@@ -45,12 +45,15 @@ const JOURNEY_MS = 1900;
 const FADE_MS = 220;
 const LEFT = "devrex-demo-left";
 /** From here on the page has a sidebar, and the bar of the demo stands in the middle. */
-const wide = (): boolean => matchMedia("(min-width: 900px)").matches;
+/** A phone on its side is none: there it asks to be turned, and what is under that stays as it was. */
+const wide = (): boolean =>
+  matchMedia("(min-width: 900px) and (min-height: 501px), (min-width: 900px) and (pointer: fine)")
+    .matches;
 const really = (ms: number): Promise<void> => new Promise((done) => real.setTimeout(done, ms));
 const rest = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-/** A phone on its side asks to be turned, and nothing is seen of the journey: it waits. (It would not find its way
- * either: a large one is laid out as a computer then.) */
+/** A phone on its side asks to be turned, and nothing is seen of the journey: it waits, as it does where somebody
+ * stopped it. Asked at every turn, and whenever a journey begins. */
 const SIDE =
   "(orientation: landscape) and (min-width: 540px) and (max-height: 500px) and (pointer: coarse)";
 
@@ -70,12 +73,8 @@ export class Player {
   private asked = 0;
 
   constructor(private readonly on: Stage) {
-    const side = window.matchMedia(SIDE);
-    let waits = false;
-    side.addEventListener("change", () => {
-      if (side.matches ? !this.playing || this.playing.held : !waits) return;
-      waits = side.matches;
-      this.stand(waits);
+    window.matchMedia(SIDE).addEventListener("change", () => {
+      if (this.playing) this.stands();
     });
   }
 
@@ -144,6 +143,9 @@ export class Player {
     if (!this.playing.going) hold(is);
     this.say({ held: is });
   }
+  private stands(): void {
+    hold(window.matchMedia(SIDE).matches || (this.playing?.held === true && !this.playing.going));
+  }
   /** Ends it, and leaves one where one is. */
   stop(): void {
     if (this.playing === undefined) return;
@@ -197,6 +199,7 @@ export class Player {
     if (!last()) return;
     const w = this.on.anew(j);
     this.hurries(true);
+    this.stands();
     await hand.rest();
     const took: number[] = [];
     this.took[j.id] = took;
@@ -253,7 +256,7 @@ export class Player {
     this.goal = undefined;
     this.began = watched();
     this.say({ step, going: false, card: undefined });
-    if (this.playing?.held === true) hold(true);
+    this.stands();
     await rest(FADE_MS);
   }
 }

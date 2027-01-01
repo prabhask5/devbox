@@ -29,7 +29,7 @@ import {
 import { history as archive, load, now, sessions, settings } from "./world.ts";
 import type { World } from "./world.ts";
 
-const narrow = matchMedia("(max-width: 899px)").matches;
+const narrow = matchMedia("(max-width: 899px), (max-height: 500px) and (pointer: coarse)").matches;
 const does = (f: (w: World) => unknown): Does => ({ then: f });
 const see = (what: Find): Does => ({ see: what });
 const tap = (what: Find, among?: string): Does =>
