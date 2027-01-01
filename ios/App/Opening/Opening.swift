@@ -19,7 +19,6 @@ struct Opening: View {
       Color(red: 14 / 255, green: 18 / 255, blue: 37 / 255)
       Screen(film: film)
     }
-    .compositingGroup()
     .mask { EyeHole(open: film.open).fill(style: FillStyle(eoFill: true)) }
     .ignoresSafeArea()
     .contentShape(Rectangle())

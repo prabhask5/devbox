@@ -219,7 +219,6 @@ final class RexCanvas: UIView {
     isUserInteractionEnabled = on
     if on && (gestureRecognizers ?? []).isEmpty {
       let pan = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
-      pan.delegate = self
       addGestureRecognizer(pan)
     }
   }
@@ -229,9 +228,6 @@ final class RexCanvas: UIView {
     orbit = (held.x + Float(way.x) * 0.009, clamp(held.y + Float(way.y) * 0.004, -0.25, 0.7))
     isStale = true
   }
-}
-
-extension RexCanvas: UIGestureRecognizerDelegate {
   /// Up and down is the page's own.
   override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
     guard let pan = g as? UIPanGestureRecognizer else { return true }
