@@ -164,6 +164,7 @@ public final class DevRex {
   @ObservationIgnored private var chats: [String: ChatLine] = [:]
   @ObservationIgnored private var lines: [String: Line] = [:]
   @ObservationIgnored private var glanced: Glance?
+  @ObservationIgnored private var toldZone: String?
 
   /// `folder` is the app's own and in no backup; `vault` is what the app and its widgets share.
   public init(
@@ -269,6 +270,7 @@ public final class DevRex {
     line = nil
     heardAt = nil
     glanced = nil
+    toldZone = nil
     vault.set(nil, for: Glance.key)
   }
 
@@ -593,7 +595,7 @@ public final class DevRex {
     case .history: return list(Ended.init).map { v in Came { $0.set(\.history, v) } }
     case .artifacts: return Artifacts(it).map { v in Came { $0.set(\.artifacts, v) } }
     case .schedules: return list(Schedule.init).map { v in Came { $0.set(\.schedules, v) } }
-    case .settings: return ServerSettings(it).map { v in Came { $0.set(\.settings, v) } }
+    case .settings: return ServerSettings(it).map { v in Came { $0.show(v) } }
     case .agents: return list(AgentInfo.init).map { v in Came { $0.set(\.agents, v) } }
     case .connections: return list(Link.init).map { v in Came { $0.set(\.connections, v) } }
     case .devices: return list(Device.init).map { v in Came { $0.set(\.devices, v) } }
@@ -615,12 +617,25 @@ public final class DevRex {
     }
   }
 
+  private func show(_ new: ServerSettings) {
+    set(\.settings, new)
+    // an agent's schedules are in the user's own time zone: the server hears which that is, once
+    let zone = TimeZone.current.identifier
+    guard hasLine, new.zone != zone, toldZone != zone else { return }
+    toldZone = zone
+    Task { await press(.zone(zone)) }
+  }
   private func show(_ new: Power) {
     let old = power
     guard old != new else { return }
     power = new
     if hasAnswered, let old, old.state != new.state {
-      if new.state == .awake { onNews?(.awake) }
+      if new.state == .awake {
+        onNews?(.awake)
+        readAll()
+        for it in chats.values { it.again() }
+        for it in lines.values where it.state != .open { it.again() }
+      }
       if new.state == .asleep { onNews?(.asleep) }
       readSoon(.log)
     }
@@ -725,7 +740,7 @@ public final class DevRex {
       letGo()
       accepted()
       let answer = Answer(it ?? .null)
-      done(deed)
+      done(deed, answer)
       if deed == .signOutHere {
         forget()
         return .done(answer)
@@ -811,7 +826,7 @@ public final class DevRex {
     return { if self[keyPath: key] == new { self[keyPath: key] = old } }
   }
   /// The server took it, and says what follows in a moment: until then the page has it already.
-  private func done(_ deed: Deed) {
+  private func done(_ deed: Deed, _ answer: Answer) {
     switch deed {
     case .answer(let id, let ask, _):
       guard var it = session(id), it.ask?.id == ask else { return }
@@ -821,7 +836,7 @@ public final class DevRex {
       show(sessions: (sessions ?? []).map { $0.id == id ? it : $0 })
     case .close(let id): show(sessions: (sessions ?? []).filter { $0.id != id })
     case .stay:
-      guard var it = power, it.sleeps != nil else { return }
+      guard answer.wasKept != false, var it = power, it.sleeps != nil else { return }
       it.sleeps = nil
       show(it)
     case .signIn(let agent), .endSignIn(let agent): signing[agent] = nil

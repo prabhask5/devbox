@@ -596,7 +596,7 @@ actor World: Transport, Sockets {
     case ("repos", 3): return ["main", "session-list", "passkeys"]
     case ("agents", 3): return signingIn(parts[1])
     case ("sessions", 2): return row("sessions", parts[1])
-    case ("sessions", _) where row("sessions", parts[1]) == nil: return nil
+    case ("sessions", 3...) where row("sessions", parts[1]) == nil: return nil
     case ("sessions", 3):
       switch parts[2] {
       case "changes":

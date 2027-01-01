@@ -373,13 +373,15 @@ struct Markdown {
             var close = end(mark, at + wanted + 1)
             // (the end of it stands at a word; a longer row of marks is another's)
             while let it = close {
-              let isLonger =
-                it + wanted < all.count && all[it + wanted] == letter || all[it - 1] == letter
-              let isInWord = letter == "_" && isWord(it + wanted < all.count ? all[it + wanted] : nil)
-              if !all[it - 1].isWhitespace, !isInWord, !isLonger { break }
-              var on = it + 1
-              while on < all.count, all[on] == letter { on += 1 }
-              close = find(Array(mark), in: all, from: on)
+              let row = all[it...].prefix { $0 == letter }.count
+              let after = it + row
+              let isInWord = letter == "_" && isWord(after < all.count ? all[after] : nil)
+              // (three at once end one within another: `**a *b***`)
+              if row == wanted || row == 3, !all[it - 1].isWhitespace, !isInWord {
+                close = after - wanted
+                break
+              }
+              close = find(Array(mark), in: all, from: after)
             }
             if let close {
               flush()
