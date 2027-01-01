@@ -17,7 +17,6 @@ import Wire
     case minute = 60
     case fiveMinutes = 300
     case hour = 3600
-    case never = -1
   }
   enum Looking: Equatable, Sendable {
     case no, looks, knew
@@ -58,7 +57,7 @@ import Wire
   @ObservationIgnored private var left: ContinuousClock.Instant?
 
   init(
-    in vault: any Vault, key: String = "lock", rounds: Int = 210_000,
+    in vault: any Vault, key: String = "lock", rounds: Int = 600_000,
     biometry: any Biometry = FaceID()
   ) {
     self.vault = vault
@@ -129,7 +128,7 @@ import Wire
   /// Locked from the first frame that is seen, when it was long enough.
   func comesBack() {
     defer { left = nil }
-    guard isOn, let left, after != .never else { return }
+    guard isOn, let left else { return }
     if ContinuousClock.now - left >= .seconds(after.rawValue) { close() }
   }
   func close() {
@@ -215,14 +214,6 @@ import Wire
   }
   nonisolated private static func same(_ a: Data, _ b: Data) -> Bool {
     a.count == b.count && zip(a, b).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
-  }
-
-  /// "24 seconds", "2 minutes", "an hour"
-  nonisolated static func spoken(_ seconds: TimeInterval) -> String {
-    let left = max(1, Int(seconds.rounded(.up)))
-    if left < 60 { return left == 1 ? "a second" : "\(left) seconds" }
-    let minutes = Int((Double(left) / 60).rounded(.up))
-    return minutes >= 60 ? "an hour" : minutes == 1 ? "a minute" : "\(minutes) minutes"
   }
 }
 
