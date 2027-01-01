@@ -43,6 +43,11 @@ struct ChatView: View {
             .belt, "\(session.agent.name) is on its way",
             "With its own copy of \(session.repo ?? "devbox").", small: true)
         }
+        // (asked where the chat does not have it: in a terminal, or before its line came)
+        if let ask = session.ask, chat.items != nil, !all.contains(where: { Self.asks($0, ask.id) })
+        {
+          AskCard(ask: ask, session: session.id)
+        }
         if session.state == .working { Busy(session: session) }
         if session.state == .paused { Paused(session: session) }
       }
@@ -81,6 +86,9 @@ struct ChatView: View {
     .task { await chat.run() }
   }
 
+  private static func asks(_ item: Item, _ id: String) -> Bool {
+    if case .asks(let ask) = item.what { ask.id == id } else { false }
+  }
   private static func isYou(_ item: Item) -> Bool {
     if case .you = item.what { true } else { false }
   }

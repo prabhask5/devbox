@@ -560,27 +560,31 @@ struct Filters: View {
   let value: String
   let choose: (String) -> Void
   var body: some View {
-    ScrollView(.horizontal) {
-      HStack(spacing: 8) {
-        ForEach(all, id: \.self) { one in
-          Button {
-            guard one != value else { return }
-            Feel.play(.tick)
-            choose(one)
-          } label: {
-            Text(one).face(14, .semibold, most: 1.4)
-              .foregroundStyle(one == value ? Ink.onKey : Ink.quiet)
-              .padding(.horizontal, 16).frame(minHeight: 38)
-              .background(one == value ? Ink.key : Ink.card, in: .capsule)
-              .contentShape(.capsule)
+    ScrollViewReader { row in
+      ScrollView(.horizontal) {
+        HStack(spacing: 8) {
+          ForEach(all, id: \.self) { one in
+            Button {
+              guard one != value else { return }
+              Feel.play(.tick)
+              choose(one)
+            } label: {
+              Text(one).face(14, .semibold, most: 1.4)
+                .foregroundStyle(one == value ? Ink.onKey : Ink.quiet)
+                .padding(.horizontal, 16).frame(minHeight: 38)
+                .background(one == value ? Ink.key : Ink.card, in: .capsule)
+                .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(one == value ? .isSelected : [])
           }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(one == value ? .isSelected : [])
         }
+        .padding(.horizontal, 16)
       }
-      .padding(.horizontal, 16)
+      .scrollIndicators(.hidden)
+      .onAppear { row.scrollTo(value, anchor: .center) }
+      .onChange(of: value) { withAnimation(Move.touch) { row.scrollTo(value, anchor: .center) } }
     }
-    .scrollIndicators(.hidden)
     .padding(.horizontal, -16).padding(.bottom, 14)
   }
 }

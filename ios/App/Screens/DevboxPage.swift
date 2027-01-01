@@ -9,16 +9,18 @@ struct DevboxPage: View {
     let dev = desk.dev
     let asleep = dev.power?.isAway ?? false
     Page(back: "devbox", size: 33) {
-      Key("", .glass, .small) { asleep ? desk.wakes() : desk.sleeps() }
-        .overlay {
-          HStack(spacing: 8) {
-            Light(asleep ? Ink.blue : Ink.mint, glows: !asleep)
-            Text(Self.word(dev.power?.state)).face(13.5, .semibold)
-          }
-          .allowsHitTesting(false).fixedSize()
+      Button {
+        asleep ? desk.wakes() : desk.sleeps()
+      } label: {
+        HStack(spacing: 8) {
+          Light(asleep ? Ink.blue : Ink.mint, glows: !asleep)
+          Text(Self.word(dev.power?.state)).face(13.5, .semibold)
         }
-        .frame(width: 104, height: 40)
-        .accessibilityLabel(asleep ? "Asleep. Power up" : "Awake. Put it to sleep")
+        .fixedSize().padding(.horizontal, 15).frame(minHeight: 40).contentShape(.capsule)
+      }
+      .buttonStyle(.plain)
+      .glassEffect(.regular.interactive(), in: .capsule)
+      .accessibilityLabel(asleep ? "Asleep. Power up" : "Awake. Put it to sleep")
     } content: {
       if asleep { AsleepBar(since: dev.power?.since) }
       Loaded(dev.load, .load) { load in

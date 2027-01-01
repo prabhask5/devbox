@@ -34,9 +34,13 @@ struct HomePage: View {
                 ? "No agent is running. DevRex will ping you the moment one gets stuck."
                 : "\(Self.count(running.count)) working. DevRex will ping you the moment one gets stuck."
             ) {
-              Key("See what’s running") {
-                desk.filter = running.isEmpty ? "All" : "Running"
-                desk.turn(to: .sessions)
+              if running.isEmpty {
+                Key("New session") { desk.begins() }
+              } else {
+                Key("See what’s running") {
+                  desk.filter = "Running"
+                  desk.turn(to: .sessions)
+                }
               }
             }
             if !running.isEmpty { Running(all: running) }

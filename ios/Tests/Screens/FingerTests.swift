@@ -49,8 +49,8 @@ final class FingerTests: XCTestCase {
 
   @MainActor func testAQuestionIsAnsweredWhereItStands() {
     let app = opens("home")
-    sees(app, "How long should the sign-in cookie last?")
-    app.buttons["30 days"].firstMatch.tap()
+    sees(app, "A real btrfs pool in the test, or the fake one?")
+    app.buttons["Fake pool"].firstMatch.tap()
     sees(app, "2 things need you", 20)
   }
 
