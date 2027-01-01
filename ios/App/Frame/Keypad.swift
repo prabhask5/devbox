@@ -126,7 +126,7 @@ struct Keypad: View {
       .accessibilityElement()
       .accessibilityLabel("\(digit)")
       .accessibilityIdentifier("key \(digit)")
-      .accessibilityAddTraits([.isButton, .isKeyboardKey])
+      .accessibilityAddTraits(.isButton)
       .accessibilityAction { press(digit) }
   }
 

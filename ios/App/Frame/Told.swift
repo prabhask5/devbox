@@ -2,7 +2,14 @@ import Core
 import Foundation
 
 /// Times, sizes and counts as the app says them.
-nonisolated enum Words {
+nonisolated enum Told {
+  /// A line with the little Markdown that the app's own words have.
+  static func line(_ text: String) -> AttributedString {
+    (try? AttributedString(
+      markdown: text,
+      options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+  }
+
   /// `12 min`, `1 h 36 min`
   static func span(_ seconds: TimeInterval) -> String {
     let m = Int(max(0, seconds) / 60)

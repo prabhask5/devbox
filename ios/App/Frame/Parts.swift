@@ -472,18 +472,9 @@ struct Foot: View {
   let words: String
   init(_ words: String) { self.words = words }
   var body: some View {
-    Text(Written.line(words)).face(14).foregroundStyle(Ink.faint)
+    Text(Told.line(words)).face(14).foregroundStyle(Ink.faint)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 4).padding(.vertical, 12)
-  }
-}
-
-enum Written {
-  /// A line with the little Markdown that the app's own words have.
-  static func line(_ text: String) -> AttributedString {
-    (try? AttributedString(
-      markdown: text,
-      options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
   }
 }
 

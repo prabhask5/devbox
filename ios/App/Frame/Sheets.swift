@@ -97,7 +97,7 @@ struct Titled: View {
   var body: some View {
     VStack(alignment: middle ? .center : .leading, spacing: 6) {
       Text(title).face(22, .bold, .title, most: 1.35).accessibilityAddTraits(.isHeader)
-      if let line { Text(Written.line(line)).face(15).foregroundStyle(Ink.quiet) }
+      if let line { Text(Told.line(line)).face(15).foregroundStyle(Ink.quiet) }
     }
     .multilineTextAlignment(middle ? .center : .leading)
     .frame(maxWidth: .infinity, alignment: middle ? .center : .leading)
