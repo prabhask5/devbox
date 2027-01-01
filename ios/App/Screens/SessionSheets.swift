@@ -94,9 +94,9 @@ struct Fact: View {
     (self.sign, self.title, self.line, self.ink, self.action) = (sign, title, line, ink, action)
   }
   var body: some View {
-    Row(title, line, wraps: true, action: action, lead: { Badge(sign, ink: ink) }) {
-      if action != nil { Forward() }
-    }
+    Row(
+      title, line, wraps: true, action: action, lead: { Badge(sign, ink: ink) },
+      end: { if action != nil { Forward() } })
   }
 }
 

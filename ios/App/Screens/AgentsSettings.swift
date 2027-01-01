@@ -109,9 +109,8 @@ private struct AgentCard: View {
 
 extension Desk {
   func signsIn(_ agent: Agent) {
-    opens(off: { Task { await self.dev.press(.endSignIn(agent)) } }) {
-      SigningInSheet(agent: agent)
-    }
+    let off = { @MainActor () -> Void in Task { await self.dev.press(.endSignIn(agent)) } }
+    opens(off: off) { SigningInSheet(agent: agent) }
   }
 }
 
@@ -187,8 +186,7 @@ private struct SigningInSheet: View {
     Titled("Sign in to \(agent.name)", it.label ?? it.text)
     Field(
       it.isSecret ? "Key" : "Answer", it.placeholder ?? "", $typed, secret: it.isSecret,
-      keys: .asciiCapable, done: { says(typed) }
-    ) { paste }
+      keys: .asciiCapable, done: { says(typed) }, end: { paste })
     Key("Continue", .main, .wide, of: .signInSays(agent, typed), off: typed.isEmpty) { says(typed) }
   }
   private var paste: some View {

@@ -58,7 +58,7 @@ import Wire
   @Test func aSheetWhoseRequestIsOnItsWayCannotBeCalledOff() {
     let desk = Some.desk()
     var off = 0
-    desk.opens(off: { off += 1 }) { EmptyView() }
+    desk.opens(off: { off += 1 }, { EmptyView() })
     desk.isAsking = true
     desk.closes()
     #expect(desk.sheet != nil)

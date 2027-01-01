@@ -162,15 +162,19 @@ struct RepositoriesSettings: View {
     Key("Sync now", .plain, .wide, of: .syncRepos, sign: .turn) { syncs() }.padding(.top, 12)
   }
   private func row(_ one: Repo) -> some View {
-    Row(one.name, one.state, lead: { Light(one.isKept ? Ink.amber : Ink.mint) }) {
-      if one.isKept {
-        Key("See", .plain, .small) {
-          desk.begins(
-            text: "Look at what is uncommitted or unpushed in \(one.name), and tell me what it is.",
-            repo: one.name)
+    let light = Light(one.isKept ? Ink.amber : Ink.mint)
+    return Row(
+      one.name, one.state, lead: { light },
+      end: {
+        if one.isKept {
+          Key("See", .plain, .small) {
+            desk.begins(
+              text:
+                "Look at what is uncommitted or unpushed in \(one.name), and tell me what it is.",
+              repo: one.name)
+          }
         }
-      }
-    }
+      })
   }
   private func syncs() {
     Task { if await desk.does(.syncRepos) != nil { desk.done("Every repository is current") } }
