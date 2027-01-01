@@ -13,6 +13,7 @@ Each area has a file of its own in [`docs/architecture/`](docs/architecture/): r
 - [Gateway](docs/architecture/gateway.md): state, wake, routing, idle sleep, notifications, config, Incus, auth, health
 - [Sleep and wake](docs/architecture/sleep-and-wake.md): the lifecycle as one table of states × events, and what every surface shows
 - [DevRex](docs/architecture/devrex.md): devbox's own app in the browser and on the phone, its API, devrexd and its sessions, and its demo mode
+- [The iPhone app](docs/architecture/the-iphone-app.md): `ios/`, what it is made of, how it stays current, its lock, its notifications
 - [In the devbox](docs/architecture/in-the-devbox.md): installer, root helpers, `busy`, `wake`, `maintain`, what it tells the user
 - [Agents](docs/architecture/agents.md): the machine instructions, `qa` and the skills, hooks, what every repository ignores; [kits](docs/architecture/agents.md#agent-kits), [declared tools](docs/architecture/agents.md#declared-tools-and-settings) and [the dotfiles check](docs/architecture/agents.md#the-dotfiles-check)
 - [Sessions](docs/architecture/sessions.md): what a terminal made goes once it is over; limits, drift, worktrees

@@ -214,7 +214,7 @@ public struct Item: Hashable, Sendable, Identifiable {
     case note(String, isStop: Bool)
     /// Its program ended, with its last output.
     case ended(Agent, at: Date?, output: String)
-    /// What the user said about an artifact.
+    /// Comments on an artifact.
     case comments(artifact: String, [String])
   }
   public var id: String

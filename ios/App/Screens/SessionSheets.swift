@@ -156,7 +156,7 @@ struct DetailsSheet: View {
       ) { desk.asksToClose(session) }
     }
   }
-  /// What the user asked first: most of the time what is to run again.
+  /// The first thing that was asked: most of the time what is to run again.
   private var first: String {
     for item in desk.dev.chat(session.id).items ?? [] {
       if case .you(let text, _) = item.what { return text }

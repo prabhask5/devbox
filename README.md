@@ -44,6 +44,7 @@ devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) i
 
 - At `dev.<your-domain>` in any browser, and on your phone's Home Screen. It shows how things stood also while the devbox sleeps, or with no signal.
 - Behind a passcode or a passkey of yours, with a lock for each device.
+- On an iPhone also as an app of its own, with widgets, the Dynamic Island and Face ID. It needs the address of your DevRex and an API token (*Settings → API tokens*), and is built from [`ios/`](ios) and installed by [standards](https://github.com/prabhask5/standards/blob/main/docs/iphone.md), without the App Store.
 - With [an API](docs/iphone-app.md) for everything it does, for an app or a script of yours.
 
 ## What you need
