@@ -478,7 +478,7 @@ private struct ArtifactScroll<Content: View>: View {
     }
     .scrollIndicators(.hidden)
     .scrollDismissesKeyboard(.interactively)
-    .scrollEdgeEffectStyle(.soft, for: .all)
+    .dissolves(foot: (desk.feet[leaf] ?? 0) > 0 ? (desk.feet[leaf] ?? 0) + 30 : 0)
     .ignoresSafeArea()
     .background { Ground() }
   }

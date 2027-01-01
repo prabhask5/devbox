@@ -66,7 +66,7 @@ struct Page<End: View, Tools: View, Content: View>: View {
     .scrollPosition($at)
     .scrollIndicators(.hidden)
     .scrollDismissesKeyboard(.interactively)
-    .scrollEdgeEffectStyle(.soft, for: .all)
+    .dissolves(foot: desk.top.place.hasBar ? 118 : foot > 0 ? foot + 30 : 0)
     .ignoresSafeArea(.container)
     .onScrollGeometryChange(for: Double.self) {
       $0.contentOffset.y + $0.contentInsets.top
@@ -142,6 +142,40 @@ struct Blocks<Content: View>: View {
       (from, there) = (desk.side, false)
       Task { there = true }
     }
+  }
+}
+
+extension View {
+  /// What scrolls dissolves before the clock and before what floats at the foot, so that no words stand under glass.
+  func dissolves(foot: Double = 0) -> some View { modifier(Dissolving(foot: foot)) }
+}
+private struct Dissolving: ViewModifier {
+  let foot: Double
+  @Environment(\.screen) private var screen
+  func body(content: Content) -> some View {
+    content
+      .scrollEdgeEffectHidden(true, for: .all)
+      .overlay(alignment: .top) {
+        LinearGradient(
+          stops: [
+            .init(color: Ink.page, location: 0), .init(color: Ink.page.opacity(0.9), location: 0.62),
+            .init(color: Ink.page.opacity(0), location: 1),
+          ], startPoint: .top, endPoint: .bottom
+        )
+        .frame(height: screen.top + 8).allowsHitTesting(false).ignoresSafeArea()
+      }
+      .overlay(alignment: .bottom) {
+        if foot > 0 {
+          LinearGradient(
+            stops: [
+              .init(color: Ink.page.opacity(0), location: 0),
+              .init(color: Ink.page.opacity(0.88), location: 0.45),
+              .init(color: Ink.page, location: 1),
+            ], startPoint: .top, endPoint: .bottom
+          )
+          .frame(height: foot).allowsHitTesting(false).ignoresSafeArea()
+        }
+      }
   }
 }
 
