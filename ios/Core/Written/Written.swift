@@ -1,12 +1,12 @@
 import Foundation
 
-// A text, as it is drawn: what was HTML is a list of blocks with lines of letters in them. Nothing in this folder knows
-// of DevRex or of a screen, so that whatever shows somebody's HTML (a description, a comment) can have it.
+// A text, as it is drawn: what was Markdown or HTML is a list of blocks with lines of letters in them. Nothing in this
+// folder knows of DevRex or of a screen.
 //
-//     let text = Written(html: body)
+//     let text = Written(markdown: words)
 //     ForEach(text.blocks) { block in switch block.what { … } }
 //
-// It draws whatever it is given and never fails: a tag it does not know is the words in it, one that runs a program or
+// It draws whatever it is given and never fails: what it does not know is the words in it, and what runs a program or
 // looks different elsewhere (script, style, form) is nothing.
 
 public struct Written: Hashable, Sendable {
@@ -193,6 +193,8 @@ public struct Run: Hashable, Sendable {
     case within(String)
     /// One of `Written.footnotes`, by its number.
     case footnote(Int)
+    /// An artifact, by its title: `[[Sign-in rules]]`.
+    case artifact(String)
   }
   /// With `\n` where a line ends.
   public var text: String
