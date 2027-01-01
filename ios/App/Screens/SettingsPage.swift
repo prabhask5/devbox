@@ -317,7 +317,7 @@ struct LockSettings: View {
       }
       Foot(
         lock.isOn
-          ? "Only this phone has this passcode. Forgotten? Disconnect, and connect again with your token."
+          ? "Only this phone has this passcode. Forgotten? The lock shows a way to start over after a wrong one, with your token."
           : "Off until you want it.")
     }
   }

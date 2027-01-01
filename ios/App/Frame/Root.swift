@@ -98,7 +98,7 @@ struct Root: View {
         .scaleEffect(films && !through && !calm ? 1.16 : 1)
         .disabled(locked)
         .accessibilityHidden(recedes || locked || films)
-      Sheets()
+      Sheets().disabled(locked).accessibilityHidden(locked)
       if desk.isAtStage || isMoving {
         PowerStage().transition(.opacity).zIndex(1)
       }
@@ -121,6 +121,8 @@ struct Root: View {
       }
       if locked {
         LockPage(lock: desk.lock, waits: films, sleeps: desk.dev.power?.isAway ?? false) {
+          desk.dev.forget() && !desk.lock.isLocked
+        } opens: {
           desk.arrives()
         }
       }

@@ -43,7 +43,12 @@ extension Desk {
     Feel.play(.warning)
     opens(peek: peek) {
       Sure(title: title, line: line, verb: verb, mild: mild, of: deed) {
-        if await yes() { self.finishes() }
+        // (what it asks next may be over the page by then, and stays)
+        let asked = self.sheet?.id
+        self.isAsking = true
+        let isDone = await yes()
+        if self.sheet?.id == asked { self.isAsking = false }
+        if isDone { self.finishes(asked) }
       }
     }
   }

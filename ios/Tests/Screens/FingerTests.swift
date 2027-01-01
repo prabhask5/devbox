@@ -74,6 +74,20 @@ final class FingerTests: XCTestCase {
     sees(app, "3 things need you")
   }
 
+  @MainActor func testAForgottenPasscodeStartsOverAndOpensNothing() {
+    let app = opens("lock-keys")
+    XCTAssertFalse(app.buttons["Forgotten?"].exists)
+    types(app, "111111")
+    XCTAssertTrue(app.buttons["Forgotten?"].waitForExistence(timeout: 12))
+    app.buttons["Forgotten?"].tap()
+    app.buttons["Stay"].firstMatch.tap()
+    XCTAssertFalse(find(app, "3 things need you").isHittable)
+    app.buttons["Forgotten?"].tap()
+    app.buttons["Start over"].firstMatch.tap()
+    sees(app, "Connect DevRex")
+    XCTAssertFalse(find(app, "3 things need you").exists)
+  }
+
   @MainActor func testAWebPasscodeThatIsWrongStays() {
     let app = opens("web-passcode")
     sees(app, "Sign out MacBook Pro?")

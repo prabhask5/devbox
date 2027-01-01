@@ -8,6 +8,8 @@ struct LockPage: View {
   let waits: Bool
   /// devbox sleeps, as far as it is known: he sleeps here too, and comes up a notch with each digit.
   let sleeps: Bool
+  /// The passcode is forgotten: what DevRex has here goes, and the lock with it. False when that could not be.
+  let startsOver: () -> Bool
   /// The page behind may come.
   let opens: () -> Void
   @Environment(\.scenePhase) private var phase
@@ -17,6 +19,7 @@ struct LockPage: View {
   @State private var him = RexState.keys
   @State private var isOpening = false
   @State private var away = false
+  @State private var asksToStartOver = false
 
   private var looks: Bool { lock.face == .looks || lock.face == .knew }
 
@@ -52,6 +55,15 @@ struct LockPage: View {
       .allowsHitTesting(!looks && !isOpening)
       .accessibilityHidden(looks)
     }
+    .overlay(alignment: .topTrailing) {
+      if typing.wrong > 0, !looks, !isOpening {
+        Key("Forgotten?", .plain, .small) { asksToStartOver = true }
+          .padding(.trailing, 16).padding(.top, screen.top + 4).ignoresSafeArea()
+          .transition(.opacity)
+      }
+    }
+    .overlay { if asksToStartOver { startOver.transition(.opacity) } }
+    .animation(Move.quick, value: asksToStartOver)
     .opacity(away ? 0 : 1)
     .animation(calm ? Move.quick : Move.keypad, value: looks)
     .task {
@@ -77,6 +89,25 @@ struct LockPage: View {
         refuses()
         AccessibilityNotification.Announcement("Not recognised.").post()
       case .no: break
+      }
+    }
+  }
+
+  /// Nothing is opened by it: the phone forgets its DevRex, as if the app were taken off and put on again.
+  private var startOver: some View {
+    StagePage(
+      him: .watch, title: "Start over?",
+      line:
+        "Without the passcode it can only be connected anew, with an address and a token. What DevRex keeps on this phone is deleted, also what you wrote and did not send. Nothing changes on your server."
+    ) {
+      Spacer(minLength: 10)
+      Two {
+        Key("Start over", .red, .wide) {
+          guard !startsOver() else { return }
+          asksToStartOver = false
+          typing.fail("The iPhone could not do it. Try again.")
+        }
+        Key("Stay", .plain, .wide) { asksToStartOver = false }
       }
     }
   }

@@ -169,9 +169,10 @@ struct Picking<Value: Hashable>: View {
         Option(one.words, one.about, on: one.value == value) {
           value = one.value
           choose(one.value)
+          let asked = desk.sheet?.id
           Task {
             try? await Task.sleep(for: .milliseconds(180))
-            desk.finishes()
+            desk.finishes(asked)
           }
         }
       }
