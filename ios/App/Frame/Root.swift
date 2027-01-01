@@ -32,7 +32,8 @@ struct Root: View {
         } else {
           inside(size)
         }
-        IsleView(isle: desk.isle)
+        // (what it says is no business of whoever holds a locked phone)
+        if !desk.lock.isLocked, phase == .active || !desk.lock.isOn { IsleView(isle: desk.isle) }
       }
       .frame(width: size.width, height: size.height)
       .offset(y: -edges.top)
@@ -62,6 +63,10 @@ struct Root: View {
       desk.dev.shows(page: place.path)
     }
     .onChange(of: desk.dev.power) { _, now in follows(now) }
+    .onChange(of: desk.lock.isLocked, initial: true) { _, locked in
+      // (a keyboard would go on typing into what is under the lock: a shell on devbox)
+      if locked { Window.key?.endEditing(true) } else { desk.unlocked() }
+    }
     .onChange(of: desk.film) { (films, through) = (true, false) }
     .task(id: phase) { if phase == .active { await desk.ticks() } }
   }
@@ -91,6 +96,7 @@ struct Root: View {
         .scaleEffect(recedes && !calm ? 0.93 : 1)
         .offset(y: recedes && !calm ? 6 : 0)
         .scaleEffect(films && !through && !calm ? 1.16 : 1)
+        .disabled(locked)
         .accessibilityHidden(recedes || locked || films)
       Sheets()
       if desk.isAtStage || isMoving {
@@ -126,8 +132,10 @@ struct Root: View {
           films = false
         }
       }
-      if phase != .active, desk.lock.isOn, !desk.lock.isLocked, desk.lock.face == .no { Cover() }
-      if desk.isle.shown?.key == "sleeps" {
+      if phase != .active, desk.lock.isOn || desk.hidesInSwitcher, !desk.lock.isLocked,
+        desk.lock.face == .no
+      { Cover() }
+      if desk.isle.shown?.key == "sleeps", !locked {
         // any touch keeps it awake, and presses nothing under it
         Color.clear.contentShape(.rect).ignoresSafeArea().onTapGesture { desk.stays() }
           .accessibilityLabel("Keep devbox awake").accessibilityAddTraits(.isButton)

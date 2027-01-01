@@ -46,6 +46,8 @@ final class Desk {
 
   /// Opened by *Reply*: the keyboard comes with it.
   var writesAtOnce = false
+  /// Counts the messages that were taken back into the box they were written in.
+  var tookBack = 0
   /// Which of the sessions are shown, until the app ends.
   var filter = "All"
 
@@ -99,8 +101,16 @@ final class Desk {
     tab = place.tab
   }
 
+  /// What was asked for from outside while the app was locked: it opens once the lock did.
+  @ObservationIgnored private var waits: String?
+  func unlocked() {
+    guard let path = waits else { return }
+    waits = nil
+    open(path: path)
+  }
   /// From a notification, a widget, a link, or the icon.
   func open(path: String) {
+    guard !lock.isLocked else { return waits = path }
     let parts = URLComponents(string: path)
     let place = Place(path: path)
     closes()
@@ -157,21 +167,25 @@ final class Desk {
   func opens<V: View>(
     peek: RexState? = nil, off: (() -> Void)? = nil, @ViewBuilder _ content: () -> V
   ) {
+    guard !isAsking else { return }
     let new = Sheet(peek: peek, content: AnyView(content()), off: off)
     Feel.play(.tap, .servo)
     let old = sheet
     withAnimation(Move.sheet) { sheet = new }
     old?.off?()
   }
+  /// What a sheet asked for is on its way: it can't be called off any more, and stays until there is an answer.
+  var isAsking = false
   /// Called off: a tap beside it, or pulled down.
   func closes() {
-    guard let it = sheet else { return }
+    guard let it = sheet, !isAsking else { return }
     withAnimation(Move.sheetOut) { sheet = nil }
     it.off?()
   }
   /// It had its answer.
   func finishes(_ id: UUID? = nil) {
     guard let it = sheet, id == nil || it.id == id else { return }
+    isAsking = false
     withAnimation(Move.sheetOut) { sheet = nil }
   }
 
@@ -181,6 +195,8 @@ final class Desk {
   var choosing: Chooses?
   /// The wake or the sleep is looked at, in full.
   var isAtStage = false
+  /// A token or a code is on the screen: the app switcher gets no picture of it.
+  var hidesInSwitcher = false
   /// *Play the opening again*.
   var film = 0
   /// *Open it with Face ID?* is asked.

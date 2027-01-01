@@ -280,7 +280,9 @@ extension Desk {
       "What DevRex keeps here is deleted. Nothing changes on your server; its token goes on working until you stop it.",
       "Disconnect"
     ) {
-      self.dev.forget()
+      if !self.dev.forget() {
+        self.refused("The iPhone could not throw the token away. Try it again.")
+      }
       return true
     }
   }
@@ -393,8 +395,12 @@ struct Proving: View {
         .frame(width: 210, height: 150).padding(.vertical, -6)
       Titled(title ?? "The web app’s passcode", line + " This phone does not keep it.", middle: true)
       Keypad(typing: typing, small: true) { typed in
+        // (it was called off in the moment in which the last dot lit: nothing is sent)
+        guard desk.sheet != nil, !desk.isAsking else { return }
+        desk.isAsking = true
         Task {
           let how = await ask(typed)
+          desk.isAsking = false
           switch how {
           case .done(let answer): done(answer)
           case .wrongPasscode:

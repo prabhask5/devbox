@@ -129,7 +129,7 @@ struct ConnectPage: View {
     do {
       let account = try await door.ask(found, token: token)
       guard await desk.dev.enter(account, found.about) else {
-        return refuses(address: "The iPhone could not write it down.")
+        return refuses(address: "This iPhone could not keep it. Press Connect again.")
       }
     } catch {
       return error.isToken ? refuses(token: error.words) : refuses(address: error.words)

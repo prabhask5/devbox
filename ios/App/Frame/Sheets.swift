@@ -63,7 +63,7 @@ struct Sheets: View {
     .clipShape(.rect(cornerRadius: 46, style: .continuous))
     .contentShape(.rect)
     .background(
-      Ink.card.opacity(solid ? 1 : 0.6), in: .rect(cornerRadius: 46, style: .continuous)
+      Ink.card.opacity(solid ? 1 : 0.78), in: .rect(cornerRadius: 46, style: .continuous)
     )
     .glassEffect(.regular, in: .rect(cornerRadius: 46, style: .continuous))
     .gesture(pull)
@@ -119,7 +119,7 @@ struct Sure: View {
   @State private var works = false
   var body: some View {
     Titled(title, line)
-    VStack(spacing: 9) {
+    Two {
       Key(verb, mild ? .main : .red, .wide, of: of, waits: works && of == nil) {
         guard !works else { return }
         works = true
@@ -130,6 +130,18 @@ struct Sure: View {
       }
       Key("Stay", .plain, .wide) { desk.closes() }
     }
+  }
+}
+
+/// Two keys beside each other; one under the other where the letters are large.
+struct Two<Content: View>: View {
+  @ViewBuilder let content: Content
+  @Environment(\.dynamicTypeSize) private var type
+  var body: some View {
+    let way =
+      type.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 9))
+    way { content }
   }
 }
 
