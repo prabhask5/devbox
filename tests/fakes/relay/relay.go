@@ -76,7 +76,8 @@ func (r *Relay) Keys() map[string]string {
 	return map[string]string{"p256dh": enc(r.phone.PublicKey().Bytes()), "auth": enc(r.auth)}
 }
 
-// Answers has it answer the next pushes to an address with these; then 201.
+// Answers has it answer the next pushes to an address with these; then 201. A negative one is a proxy's,
+// before the relay.
 func (r *Relay) Answers(to string, all ...int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -136,7 +137,11 @@ func (r *Relay) RoundTrip(req *http.Request) (*http.Response, error) {
 		<-req.Context().Done()
 		return nil, errors.New("it said nothing")
 	}
-	return &http.Response{StatusCode: is, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	head := http.Header{"X-Push-Relay": {"1"}}
+	if is < 0 {
+		is, head = -is, http.Header{}
+	}
+	return &http.Response{StatusCode: is, Header: head, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
 }
 
 // signed checks who says to send, as RFC 8292 has it.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 
@@ -21,31 +22,55 @@ import (
 // the try and right after it, which may wait for others: one that is stopped meanwhile learns nothing
 // here, counts for nothing, and does nothing.
 func (a *API) proven(w http.ResponseWriter, r *http.Request) bool {
+	given, ok := a.takeProof(w, r)
+	if !ok {
+		return false
+	}
+	is, err := a.try(r.Context(), given, attempt{still: a.stillIn(r), token: true}, nil)
+	return a.granted(w, r, is, err)
+}
+
+// stillIn says whether whoever made a request is in, each time it is asked.
+func (a *API) stillIn(r *http.Request) func() (bool, error) {
+	return func() (bool, error) {
+		v, err := a.visitor(r)
+		return v != nil, err
+	}
+}
+
+// takeProof takes the passcode out of a token's body.
+func (a *API) takeProof(w http.ResponseWriter, r *http.Request) (given string, ok bool) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodyLimit))
 	body := map[string]json.RawMessage{}
 	if err == nil && len(bytes.TrimSpace(data)) > 0 {
 		err = json.Unmarshal(data, &body)
 	}
 	if err != nil {
-		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, "The request is not whole.")
-		return false
+		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, notWhole)
+		return "", false
 	}
 	var proof struct {
 		Passcode *string `json:"passcode"`
 	}
 	if json.Unmarshal(body["proof"], &proof) != nil || proof.Passcode == nil {
 		devapi.Refuse(w, http.StatusForbidden, devapi.CodeNeedsProof, "This needs your passcode with it.")
-		return false
+		return "", false
 	}
 	delete(body, "proof")
 	rest, err := json.Marshal(body)
 	if err != nil {
 		a.failed(w, r, err)
-		return false
+		return "", false
 	}
 	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(rest)), int64(len(rest))
-	is, err := a.try(r.Context(), *proof.Passcode, attempt{still: func() bool { return a.visitor(r) != nil }, token: true})
+	return *proof.Passcode, true
+}
+
+// granted says whether a token's passcode was right, and answers itself where it was not.
+func (a *API) granted(w http.ResponseWriter, r *http.Request, is tried, err error) bool {
 	switch {
+	case errors.Is(err, errUntold):
+		a.untold(w, r, err)
 	case err != nil:
 		a.failed(w, r, err)
 	case is.over:

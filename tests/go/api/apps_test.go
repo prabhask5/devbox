@@ -2,6 +2,8 @@ package api_test
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -270,7 +272,9 @@ func TestWhatTheRelayAnswersIsTakenForWhatItSays(t *testing.T) {
 		"busy at first":    {[]int{429, 500, 503}, 4, 1},
 		"busy all along":   {[]int{503, 503, 503, 503}, 4, 1},
 		"gone":             {[]int{410}, 1, 0},
-		"not known":        {[]int{404}, 1, 0},
+		"a proxy's":        {[]int{-404, -410, -502}, 4, 1}, // the dashboard starts anew
+		"a proxy's page":   {[]int{-200}, 2, 1},
+		"its own 404":      {[]int{404}, 1, 1},
 		"refused for good": {[]int{403}, 1, 1},
 		"Apple refuses it": {[]int{502}, 1, 1},
 		"sent on":          {[]int{307}, 1, 1},
@@ -324,18 +328,186 @@ func TestAPhoneThatHangsHoldsUpNothingElse(t *testing.T) {
 	}
 }
 
-// Many that hang take the workers there are, and no more; a browser notices nothing.
-func TestTheWorkersForAppsAreBounded(t *testing.T) {
+// stands answers what devrexd knows of its sessions.
+type stands struct {
+	mu  sync.Mutex
+	all []devapi.Session
+	say chan string
+}
+
+func (w *world) sessions(all ...devapi.Session) *stands {
+	d := w.devrexd()
+	s := &stands{all: all, say: d.said}
+	w.inner.HandleFunc("GET /sessions", func(rw http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		devapi.Write(rw, http.StatusOK, s.all)
+	})
+	return s
+}
+
+func (s *stands) are(all ...devapi.Session) {
+	s.mu.Lock()
+	s.all = all
+	s.mu.Unlock()
+	s.say <- `{"k":"session","v":{"id":"s1"}}`
+}
+
+// What waits for an address that hangs takes nothing from another: not a worker, and not its push.
+func TestManyThatHangTakeNothingFromAnother(t *testing.T) {
 	w, b, a, r, _ := withApp(t)
 	b.takes(onMac)
-	at := a.registers(r, nil)
-	r.Answers(at, slices.Repeat([]int{relay.Hangs}, 200)...)
-	for range 60 {
-		w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "x", Body: "x", Path: "/"})
+	bad, good := a.registers(r, nil), a.registers(r, map[string]any{"wants": []string{"needs"}})
+	r.Answers(bad, slices.Repeat([]int{relay.Hangs}, 500)...)
+	step := func(n int) (all []devapi.Session) {
+		for _, id := range []string{"1", "2", "3", "4"} {
+			all = append(all, devapi.Session{ID: id, Title: fmt.Sprint("step ", n), State: devapi.Working})
+		}
+		return all
 	}
-	eventually(t, "all, on the Mac", func() bool { return len(w.services.Got(onMac)) == 60 })
-	if n := len(r.Got(at)); n > 32 {
-		t.Errorf("%d are on their way at once", n)
+	s := w.sessions(step(0)...)
+	var hung []string
+	for _, id := range []string{"1", "2", "3", "4"} {
+		at := a.registers(r, map[string]any{"kind": "activity", "about": "session:" + id})
+		r.Answers(at, slices.Repeat([]int{relay.Hangs}, 4)...)
+		hung = append(hung, at)
+	}
+	w.box.set("awake")
+	w.api.PowerChanged()
+	eventually(t, "the first step", func() bool { return len(r.Got(hung[0])) == 1 && len(r.Got(hung[3])) == 1 })
+	for n := range 40 {
+		s.are(step(n + 1)...)
+		time.Sleep(12 * time.Millisecond)
+	}
+	for i := range 40 {
+		w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: fmt.Sprint("question ", i), Body: "x", Path: "/", Tag: fmt.Sprint(i)})
+	}
+	eventually(t, "every question, on the other phone and the Mac", func() bool { return len(r.Got(good)) == 40 && len(w.services.Got(onMac)) == 40 })
+	if n := len(r.Got(bad)); n > 4 {
+		t.Errorf("%d are on their way at once to the one that hangs", n)
+	}
+	// Of an activity only how it stands now is sent, once it answers again.
+	for _, at := range hung {
+		r.Answers(at)
+	}
+	for _, at := range hung {
+		eventually(t, "how it stands", func() bool {
+			got := r.Got(at)
+			return got[len(got)-1].Says["content-state"].(map[string]any)["title"] == "step 40"
+		})
+		if n := len(r.Got(at)); n > 3 {
+			t.Errorf("%d steps were sent", n)
+		}
+	}
+}
+
+// A push that is tried again goes nowhere once its app is out, or wants none any more.
+func TestNothingIsTriedAgainForAnAppThatIsOut(t *testing.T) {
+	w, b, a, r, _ := withApp(t)
+	c, other := b.app("another")
+	off, out, stays := a.registers(r, nil), c.registers(r, nil), a.registers(r, nil)
+	for _, at := range []string{off, out, stays} {
+		r.Answers(at, relay.Hangs, 503)
+	}
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "x", Body: "x", Path: "/"})
+	eventually(t, "the first try", func() bool { return len(r.Got(off))+len(r.Got(out))+len(r.Got(stays)) == 3 })
+	a.want(200, "DELETE", "push/app", map[string]string{"endpoint": off})
+	b.want(200, "DELETE", "tokens/"+other["id"].(string), nil)
+	eventually(t, "the third try, where it still counts", func() bool { return len(r.Got(stays)) == 3 })
+	if n, m := len(r.Got(off)), len(r.Got(out)); n != 1 || m != 1 {
+		t.Errorf("it was tried %d and %d times", n, m)
+	}
+}
+
+// What did not arrive is owed: the end of an activity, a start, and how one stands.
+func TestWhatAnActivityWasNotToldIsOwed(t *testing.T) {
+	w, _, a, r, _ := withApp(t)
+	one, two := devapi.Session{ID: "s1", Title: "One", State: devapi.Working}, devapi.Session{ID: "s2", Title: "Two", State: devapi.Working}
+	s := w.sessions(one)
+	shown, starts := a.registers(r, map[string]any{"kind": "activity", "about": "session:s1"}), a.registers(r, map[string]any{"kind": "activity_start"})
+	never := []int{503, 503, 503, 503}
+	r.Answers(shown, never...)
+	w.box.set("awake")
+	w.api.PowerChanged()
+	came := func(what, at string, n int) {
+		t.Helper()
+		eventually(t, what, func() bool { return len(r.Got(at)) >= n })
+		time.Sleep(80 * time.Millisecond)
+		if got := len(r.Got(at)); got != n {
+			t.Fatalf("%s: %d came, not %d", what, got, n)
+		}
+	}
+	came("four tries, and then a pause", shown, 4)
+	w.clock.Advance(31 * time.Second)
+	came("how it stands", shown, 5)
+
+	r.Answers(starts, never...)
+	s.are(one, two)
+	came("four tries of a start", starts, 4)
+	w.clock.Advance(31 * time.Second)
+	came("the start", starts, 5)
+
+	r.Answers(shown, never...)
+	one.State = devapi.Idle
+	s.are(one, two)
+	came("four tries of the end", shown, 9)
+	if w.phones("kind = 'activity'") != 1 {
+		t.Error("it is forgotten, and still says that it runs")
+	}
+	w.again() // also by the gateway after this one
+	came("the end", shown, 10)
+	if got := r.Got(shown)[9].Says["event"]; got != "end" || w.phones("kind = 'activity'") != 0 {
+		t.Errorf("the last is %v", got)
+	}
+	came("no other start", starts, 5)
+}
+
+// A devbox that does not answer holds up no schedule and no notification that waited.
+func TestADevboxThatHangsHoldsUpNoSchedule(t *testing.T) {
+	w, b, a, r, _ := withApp(t)
+	b.takes(onMac)
+	w.devrexd()
+	asked, over := make(chan struct{}, 99), make(chan struct{})
+	t.Cleanup(func() { close(over) })
+	w.inner.HandleFunc("GET /sessions", func(http.ResponseWriter, *http.Request) {
+		asked <- struct{}{}
+		<-over
+	})
+	b.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "now", "system": "batched", "power": "now"}})
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "one", Body: "x", Path: "/1", Tag: "1"})
+	a.registers(r, map[string]any{"kind": "activity", "about": "session:s1"})
+	w.box.set("awake")
+	w.api.PowerChanged()
+	<-asked
+	began := time.Now()
+	w.clock.Advance(31 * time.Minute)
+	eventually(t, "what waited", func() bool { return len(w.services.Got(onMac)) == 1 })
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("it waited %s for devbox", took)
+	}
+}
+
+// What is told while the gateway stops reaches a browser at once, whatever the phones do.
+func TestTheLastWordOfAGatewayWaitsForNoPhone(t *testing.T) {
+	w, b, a, r, _ := withApp(t)
+	b.takes(onMac)
+	bad, good := a.registers(r, nil), a.registers(r, nil)
+	r.Answers(bad, relay.Hangs, relay.Hangs, relay.Hangs, relay.Hangs)
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	w.api.Run(ctx) // it ends at once, as when the gateway stops
+	told := make(chan time.Duration, 1)
+	began := time.Now()
+	go func() {
+		for len(w.services.Got(onMac)) == 0 && time.Since(began) < 4*time.Second {
+			time.Sleep(2 * time.Millisecond)
+		}
+		told <- time.Since(began)
+	}()
+	w.api.Notify(awake("by the Mac", ""))
+	took := time.Since(began)
+	if heard := <-told; heard > time.Second || took > 7*time.Second || len(r.Got(good)) != 1 {
+		t.Errorf("the Mac heard it after %s, the phone %d times, and it took %s", heard, len(r.Got(good)), took)
 	}
 }
 

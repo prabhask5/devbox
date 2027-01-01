@@ -13,7 +13,7 @@ import (
 // screen shows, and nothing of what runs or is called in it.
 func (a *API) getPower(w http.ResponseWriter, r *http.Request) {
 	p := a.powerNow()
-	if a.visitor(r) == nil {
+	if v, _ := a.visitor(r); v == nil {
 		p = forAnyone(p)
 	}
 	devapi.Write(w, http.StatusOK, p)

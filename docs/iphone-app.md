@@ -92,7 +92,7 @@ Every failure is `{"error": {"code": "…", "message": "…"}}`: a word to act o
 | `gone` | 404 | it is not there, or not any longer |
 | `wait` | 429 | wait as long as `Retry-After` says. For a passcode, `wrong` says whether this one was looked at and was wrong, or was not looked at |
 | `asleep` | 503 | devbox sleeps: show what you have, and offer to wake it |
-| `line` | 502 | devbox did not answer: try again later, as with no answer |
+| `line` | 502, 503 | devbox did not answer, or DevRex cannot look up who asks just now: try again later, as with no answer |
 
 Nothing that changes something is kept for later: with no signal, show that it was not done and offer to try again.
 

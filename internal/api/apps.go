@@ -33,13 +33,22 @@ const (
 	appPatience   = 15 * time.Second // for one request to a relay, all of it
 	appTries      = 4
 	appSays       = 2600             // bytes before they are sealed: Apple takes 4,096, in which they stand as base64
-	appsAtOnce    = 32               // pushes on their way
+	appsAtOnce    = 32               // requests to relays on their way
+	appAtOnce     = 4                // of those, to one address
+	appWaits      = 50               // pushes that wait for one address
+	appMoment     = 5 * time.Second  // for what is on its way while the gateway stops
+	activityAgain = 30 * time.Second // after one that did not arrive
+	startLasts    = 10 * time.Minute // a start that did not arrive is no news after that
 	appsAll       = 200              // registrations of every token together
 	testEvery     = 5 * time.Second  // for one token
 	testLasts     = 20 * time.Second // to all its phones
 	activityLasts = 12 * time.Hour   // iOS ends an activity after 8 hours, and takes it off 4 later
 	activityCalm  = 15 * time.Second // between two pushes that say only what is done now: iOS gives an app a share of them
 )
+
+// itsOwn is on every answer of a relay. Without it an answer is of something in between, as a proxy's while
+// the dashboard starts anew: nobody is gone for that, and nothing is final.
+const itsOwn = "X-Push-Relay"
 
 // appsOf is what one token may register of a kind, the oldest going first.
 var appsOf = map[string]int{"device": 4, "activity_start": 4, "activity": 16}
@@ -58,19 +67,33 @@ type apps struct {
 
 	mu    sync.Mutex
 	tests map[string]time.Time // when each token tested last
-	turns map[string]*turn     // of the addresses that are sent to in order
+	lanes map[string]*lane     // what is on its way to each address, and waits for that
+	ended bool                 // the gateway stops: what is told now has a moment
 
-	// moved says that a session is not as it was, or an app registered. What was sent last to each
-	// activity, and which sessions were at work at the last look (nil before the first), are the
-	// look's own.
+	// moved says that a session is not as it was, an app registered, or something is owed. shown is how
+	// each activity stands, by its address; owed are the starts that did not arrive yet. Which sessions
+	// were at work at the last look (nil before the first) is the look's own.
 	moved atomic.Bool
-	sent  map[string]activitySent
+	shown map[string]*shownActivity
+	owed  map[string]*owedStart
 	known map[string]bool
 }
 
-type activitySent struct {
-	is activity
-	at time.Time
+// shownActivity is what was sent last to an activity, and what became of that.
+type shownActivity struct {
+	event  string
+	is     activity
+	at     time.Time
+	n      int // counts what is sent: only the last one's answer says how it stands
+	going  bool
+	there  bool      // it arrived
+	before time.Time // after one that did not: nothing is sent again before
+}
+
+// owedStart is a session that an app is to show, until it does or that is no news any more.
+type owedStart struct {
+	until, before time.Time
+	going         bool
 }
 
 // ---- where a relay may be
@@ -448,8 +471,15 @@ func plainJSON(v any) []byte {
 	return bytes.TrimSpace(b.Bytes())
 }
 
+// registered says whether an app still takes what goes to an address: its token may have been stopped, or
+// its notifications switched off, since.
+func (a *API) registered(ctx context.Context, to appTo) (yes bool, err error) {
+	err = a.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_phones WHERE endpoint = ? AND app = ?)`, to.s.Endpoint, to.app).Scan(&yes)
+	return yes, err
+}
+
 // toApp hands one push to the relay of an app, and again where it stumbles or says nothing, while it
-// counts. errPushGone: the address is no more.
+// counts and the app is registered. errPushGone: the address is no more.
 func (a *API) toApp(ctx context.Context, to appTo, p appPush, tries int, counts func() bool) error {
 	body, kind := plainJSON(p.says), "application/json"
 	if to.kind == "device" {
@@ -461,123 +491,196 @@ func (a *API) toApp(ctx context.Context, to appTo, p appPush, tries int, counts 
 	}
 	until := a.now().Add(p.lasts)
 	pause := a.o.Timings.Push
-	var last error
+	last := errors.New("too many others are still on their way")
 	for try := range tries {
 		if try > 0 {
 			select {
 			case <-ctx.Done():
-				return errors.Join(last, ctx.Err())
+				return last
 			case <-time.After(pause):
 			}
 		}
-		if !counts() {
-			return errOver
-		}
-		left := until.Sub(a.now())
-		if try > 0 && left <= 0 {
+		select { // (not while it pauses: others have the slot then)
+		case <-ctx.Done():
 			return last
+		case a.apps.slots <- struct{}{}:
 		}
-		pause = a.o.Timings.Push << (2 * try)
-		proof, err := a.proof(ctx, to.s.Endpoint)
+		status, after, err := a.askRelay(ctx, to, p, body, kind, until, try > 0, counts)
+		<-a.apps.slots
 		if err != nil {
-			return err
+			if errors.Is(err, errOver) || errors.Is(err, errPushGone) {
+				return err
+			}
+			last = err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.s.Endpoint, bytes.NewReader(body))
-		if err != nil {
-			return errPushGone
-		}
-		urgency := "normal"
-		if p.high {
-			urgency = "high"
-		}
-		for name, v := range map[string]string{"Authorization": proof, "Content-Type": kind, "TTL": strconv.Itoa(max(0, int(left.Seconds()))), "Urgency": urgency} {
-			req.Header.Set(name, v)
-		}
-		if to.kind == "device" {
-			req.Header.Set("Content-Encoding", "aes128gcm")
-		}
-		if p.topic != "" {
-			req.Header.Set("Topic", p.topic)
-		}
-		resp, err := a.apps.web.Do(req)
-		if err != nil {
-			last = errors.New("the relay of the app cannot be reached") // what Go says names the address
-			continue
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		_ = resp.Body.Close()
-		switch resp.StatusCode {
+		pause = max(a.o.Timings.Push<<(2*try), after)
+		switch status {
 		case http.StatusOK, http.StatusCreated, http.StatusAccepted, http.StatusNoContent:
 			return nil
-		case http.StatusNotFound, http.StatusGone:
+		case http.StatusGone:
 			return errPushGone
-		}
-		last = fmt.Errorf("the relay of the app answered %d", resp.StatusCode)
-		switch resp.StatusCode {
+		case 0: // no answer, or none of its own
 		case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			last = fmt.Errorf("the relay of the app answered %d", status)
 		default:
-			return last
-		}
-		if after, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
-			pause = max(pause, min(time.Duration(after)*time.Second, 10*time.Minute))
+			return fmt.Errorf("the relay of the app answered %d", status)
 		}
 	}
 	return last
 }
 
-// turn is an address's: what is sent there in order waits for what was sent there before.
-type turn struct {
-	mu sync.Mutex
-	n  int // who has it, or waits
+// askRelay is one request. What Go says of one that failed names the address, and is left out.
+func (a *API) askRelay(ctx context.Context, to appTo, p appPush, body []byte, kind string, until time.Time, again bool, counts func() bool) (status int, after time.Duration, err error) {
+	if !counts() {
+		return 0, 0, errOver
+	}
+	switch is, err := a.registered(ctx, to); {
+	case err != nil:
+		return 0, 0, errors.New("whether the app is registered cannot be looked up")
+	case !is:
+		return 0, 0, errOver
+	}
+	left := until.Sub(a.now())
+	if again && left <= 0 {
+		return 0, 0, errOver
+	}
+	proof, err := a.proof(ctx, to.s.Endpoint)
+	if err != nil {
+		return 0, 0, errors.New("it could not be signed")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.s.Endpoint, bytes.NewReader(body))
+	if err != nil {
+		return 0, 0, errPushGone
+	}
+	urgency := "normal"
+	if p.high {
+		urgency = "high"
+	}
+	for name, v := range map[string]string{"Authorization": proof, "Content-Type": kind, "TTL": strconv.Itoa(max(0, int(left.Seconds()))), "Urgency": urgency} {
+		req.Header.Set(name, v)
+	}
+	if to.kind == "device" {
+		req.Header.Set("Content-Encoding", "aes128gcm")
+	}
+	if p.topic != "" {
+		req.Header.Set("Topic", p.topic)
+	}
+	resp, err := a.apps.web.Do(req)
+	if err != nil {
+		return 0, 0, errors.New("the relay of the app cannot be reached")
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	_ = resp.Body.Close()
+	if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
+		after = max(0, min(time.Duration(n)*time.Second, 10*time.Minute))
+	}
+	if resp.Header.Get(itsOwn) == "" {
+		return 0, after, fmt.Errorf("something before the relay of the app answered %d", resp.StatusCode)
+	}
+	return resp.StatusCode, after, nil
 }
 
-func (p *apps) take(endpoint string) (give func()) {
-	p.mu.Lock()
-	t := p.turns[endpoint]
-	if t == nil {
-		t = &turn{}
-		p.turns[endpoint] = t
+// appSend is a push to one address. `about`: a newer one of the same takes its place while it waits.
+type appSend struct {
+	to     appTo
+	p      appPush
+	about  string
+	counts func() bool
+	done   func(error) // what became of it; nil: nobody asks
+}
+
+// lane is what goes to one address: what waits holds up no other address, and takes nothing from it.
+type lane struct {
+	waiting []appSend
+	running int
+}
+
+// sendApp sends one push to one app in the background. No browser's notification waits for it, and neither
+// does another phone. `ordered`: after what was sent there before, so that a sleep that is tried once more
+// does not take the place of the wake after it.
+func (a *API) sendApp(s appSend, ordered bool) {
+	key, most := s.to.s.Endpoint, appAtOnce
+	if ordered {
+		key, most = key+" in order", 1
 	}
-	t.n++
-	p.mu.Unlock()
-	t.mu.Lock()
-	return func() {
-		t.mu.Unlock()
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if t.n--; t.n == 0 {
-			delete(p.turns, endpoint)
+	var left []appSend
+	a.apps.mu.Lock()
+	l := a.apps.lanes[key]
+	if l == nil {
+		l = &lane{}
+		a.apps.lanes[key] = l
+	}
+	l.waiting = slices.DeleteFunc(l.waiting, func(o appSend) bool {
+		if o.about != s.about {
+			return false
+		}
+		left = append(left, o)
+		return true
+	})
+	if len(l.waiting) >= appWaits {
+		left = append(left, l.waiting[0])
+		l.waiting = slices.Delete(l.waiting, 0, 1)
+		a.log.Warn("a push did not reach an iPhone app", "app", s.to.name, "error", "too many newer ones wait")
+	}
+	l.waiting = append(l.waiting, s)
+	if l.running < most {
+		l.running++
+		go a.runLane(key, l)
+	}
+	a.apps.mu.Unlock()
+	for _, o := range left {
+		if o.done != nil {
+			o.done(errOver)
 		}
 	}
 }
 
-// sendApp sends one push to one app by a worker of its own, and puts down what became of it. No browser's
-// notification waits for it, and neither does another phone. `ordered`: after what was sent there before,
-// so that a sleep that is tried once more does not take the place of the wake after it.
-func (a *API) sendApp(to appTo, p appPush, ordered bool, counts func() bool) {
-	select {
-	case a.apps.slots <- struct{}{}:
-	default:
-		a.log.Warn("a push did not reach an iPhone app", "app", to.name, "error", "too many others are still on their way")
-		return
-	}
-	a.behind(func() {
-		defer func() { <-a.apps.slots }()
-		ctx, done := context.WithTimeout(a.appsEnd, 2*time.Minute)
-		defer done()
-		if ordered {
-			defer a.apps.take(to.s.Endpoint)()
+func (a *API) runLane(key string, l *lane) {
+	for {
+		a.apps.mu.Lock()
+		if len(l.waiting) == 0 {
+			if l.running--; l.running == 0 {
+				delete(a.apps.lanes, key)
+			}
+			a.apps.mu.Unlock()
+			return
 		}
-		err := a.toApp(ctx, to, p, appTries, counts)
+		s := l.waiting[0]
+		l.waiting = slices.Delete(l.waiting, 0, 1)
+		lasts := 2 * time.Minute
+		if a.apps.ended {
+			lasts = appMoment
+		}
+		a.apps.mu.Unlock()
+		ctx, done := context.WithTimeout(context.Background(), lasts)
+		err := a.toApp(ctx, s.to, s.p, appTries, s.counts)
+		done()
 		switch {
 		case err == nil, errors.Is(err, errOver):
 		case errors.Is(err, errPushGone):
-			a.forgetApp(to)
-			a.log.Info("an iPhone app takes no more notifications", "app", to.name)
+			a.forgetApp(s.to)
+			a.log.Info("an iPhone app takes no more notifications", "app", s.to.name)
 		default:
-			a.log.Warn("a push did not reach an iPhone app", "app", to.name, "error", err)
+			a.log.Warn("a push did not reach an iPhone app", "app", s.to.name, "error", err)
 		}
-	})
+		if s.done != nil {
+			s.done(err)
+		}
+	}
+}
+
+// leaveApps gives what is on its way a moment while the gateway stops: a relay that hangs does not hold up
+// a restart.
+func (a *API) leaveApps() {
+	for end := time.Now().Add(appMoment); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		a.apps.mu.Lock()
+		a.apps.ended = true
+		left := len(a.apps.lanes)
+		a.apps.mu.Unlock()
+		if left == 0 {
+			return
+		}
+	}
 }
 
 // ringApps sends a notification to every iPhone app that wants its kind, and waits for none.
@@ -585,7 +688,11 @@ func (a *API) ringApps(ctx context.Context, n Notice, knows []string, counts fun
 	p := appAlert(n)
 	for _, to := range a.appTargets(ctx, "device") {
 		if to.want(n.Kind) && !slices.Contains(knows, tokenID+to.app) {
-			a.sendApp(to, p, n.Kind == NoticePower, counts)
+			about := p.says["about"].(string)
+			if n.Kind == NoticePower {
+				about = NoticePower // the last word is the one that counts
+			}
+			a.sendApp(appSend{to: to, p: p, about: about, counts: counts}, n.Kind == NoticePower)
 		}
 	}
 }
@@ -610,7 +717,7 @@ func atWork(s devapi.Session) bool {
 const sessionAbout = "session:"
 
 // lookActivities brings what stands on the lock screens in step with the sessions: only where an app
-// registered for it, only when something moved, and never by waking devbox.
+// registered for it, only when something moved or is owed, and never by waking devbox.
 func (a *API) lookActivities(ctx context.Context) {
 	if !a.apps.moved.Load() || a.o.Devbox.Power().State != "awake" {
 		return
@@ -620,12 +727,15 @@ func (a *API) lookActivities(ctx context.Context) {
 		return
 	}
 	on, starters := a.appTargets(ctx, "activity"), a.appTargets(ctx, "activity_start")
+	a.apps.moved.Store(false) // what moves from here on is looked at again
 	if len(on)+len(starters) == 0 {
-		a.apps.moved.Store(false)
-		a.apps.sent, a.apps.known = nil, nil
+		a.apps.mu.Lock()
+		clear(a.apps.shown)
+		clear(a.apps.owed)
+		a.apps.mu.Unlock()
+		a.apps.known = nil
 		return
 	}
-	a.apps.moved.Store(false) // what moves from here on is looked at again
 	var list []devapi.Session
 	if err := a.box.ask(ctx, http.MethodGet, "/sessions", nil, nil, &list); err != nil {
 		a.apps.moved.Store(true)
@@ -635,65 +745,135 @@ func (a *API) lookActivities(ctx context.Context) {
 	for _, s := range list {
 		sessions[s.ID] = s
 	}
-	send := func(to appTo, event string, is activity, calm bool) {
-		about := sessionAbout + is.id
-		aps := map[string]any{"timestamp": now.Unix(), "event": event, "content-state": map[string]any{
-			"state": is.state, "title": is.title, "text": is.text, "done": nil, "started_at": is.started, "ends_at": nil, "version": now.UnixMilli(),
-		}}
-		switch event {
-		case "start":
-			aps["attributes-type"] = "DevRexActivityAttributes"
-			aps["attributes"] = map[string]any{"what": "session", "about": about, "url": "/sessions/" + is.id}
-			aps["alert"] = map[string]any{"title": is.title, "body": is.text}
-		case "end": // how it ended can be read for a while; a session that was closed goes at once
-			aps["dismissal-date"] = now.Unix()
-			if is.state != "ended" {
-				aps["dismissal-date"] = now.Add(5 * time.Minute).Unix()
-			}
-		}
-		a.sendApp(to, appPush{says: map[string]any{"aps": aps}, high: !calm, lasts: 10 * time.Minute}, true, always)
-	}
-	sent, there := map[string]activitySent{}, map[string]bool{}
+	there := map[string]bool{}
 	for _, to := range on {
-		id := strings.TrimPrefix(to.about, sessionAbout)
-		there[to.app+" "+id] = true
-		s, known := sessions[id]
-		is := activityOf(s)
-		if !known {
-			is = activity{id: id, state: "ended", title: "DevRex"}
-		}
-		if !atWork(s) {
-			send(to, "end", is, false)
-			a.forgetApp(to)
-			continue
-		}
-		was := a.apps.sent[to.s.Endpoint]
-		calm := was.is.state == is.state && was.is.title == is.title
-		if was.is == is || calm && now.Sub(was.at) < activityCalm {
-			sent[to.s.Endpoint] = was
-			if was.is != is {
-				a.apps.moved.Store(true) // it is owed
-			}
-			continue
-		}
-		send(to, "update", is, calm)
-		sent[to.s.Endpoint] = activitySent{is, now}
+		there[to.s.Endpoint], there[to.app+" "+strings.TrimPrefix(to.about, sessionAbout)] = true, true
+		a.showActivity(to, sessions, now)
 	}
-	a.apps.sent = sent
 	known, first := map[string]bool{}, a.apps.known == nil
+	a.apps.mu.Lock()
+	for endpoint := range a.apps.shown {
+		if !there[endpoint] {
+			delete(a.apps.shown, endpoint)
+		}
+	}
 	for id, s := range sessions {
 		if !atWork(s) {
 			continue
 		}
 		known[id] = true
-		if first || a.apps.known[id] { // what began before the first look is no news
-			continue
-		}
-		for _, to := range starters {
-			if to.want("session") && !there[to.app+" "+id] {
-				send(to, "start", activityOf(s), false)
+		if !first && !a.apps.known[id] { // what began before the first look is no news
+			for _, to := range starters {
+				if to.want("session") {
+					a.apps.owed[to.s.Endpoint+" "+id] = &owedStart{until: now.Add(startLasts)}
+				}
 			}
 		}
 	}
 	a.apps.known = known
+	a.apps.mu.Unlock()
+	a.startActivities(starters, sessions, there, now)
+}
+
+// showActivity sends an activity how its session stands, where that is not what it has. The registration
+// goes once the end arrived: until then it is owed.
+func (a *API) showActivity(to appTo, sessions map[string]devapi.Session, now time.Time) {
+	id := strings.TrimPrefix(to.about, sessionAbout)
+	s, known := sessions[id]
+	event, is := "update", activityOf(s)
+	if !known {
+		is = activity{id: id, state: "ended", title: "DevRex"}
+	}
+	if !atWork(s) {
+		event = "end"
+	}
+	a.apps.mu.Lock()
+	was := a.apps.shown[to.s.Endpoint]
+	if was == nil {
+		was = &shownActivity{}
+		a.apps.shown[to.s.Endpoint] = was
+	}
+	same := was.event == event && was.is == is
+	calm := was.event == event && was.is.state == is.state && was.is.title == is.title
+	switch {
+	case same && (was.going || was.there):
+		a.apps.mu.Unlock()
+		return
+	case !was.going && now.Before(was.before), calm && !same && now.Sub(was.at) < activityCalm:
+		a.apps.moved.Store(true) // it is owed
+		a.apps.mu.Unlock()
+		return
+	}
+	was.event, was.is, was.at, was.going, was.there = event, is, now, true, false
+	was.n++
+	n := was.n
+	a.apps.mu.Unlock()
+	a.sendActivity(to, event, is, calm, now, func(err error) {
+		if err == nil && event == "end" {
+			a.forgetApp(to)
+		}
+		a.apps.mu.Lock()
+		defer a.apps.mu.Unlock()
+		if was.n != n {
+			return
+		}
+		if was.going, was.there = false, err == nil; err != nil {
+			was.before = a.now().Add(activityAgain)
+			a.apps.moved.Store(true)
+		}
+	})
+}
+
+// startActivities has the apps show what began, and again where that did not arrive.
+func (a *API) startActivities(starters []appTo, sessions map[string]devapi.Session, there map[string]bool, now time.Time) {
+	a.apps.mu.Lock()
+	defer a.apps.mu.Unlock()
+	for key, owed := range a.apps.owed {
+		endpoint, id, _ := strings.Cut(key, " ")
+		s := sessions[id]
+		i := slices.IndexFunc(starters, func(t appTo) bool { return t.s.Endpoint == endpoint })
+		if i < 0 || !atWork(s) || there[starters[i].app+" "+id] || now.After(owed.until) {
+			delete(a.apps.owed, key)
+			continue
+		}
+		if owed.going {
+			continue
+		}
+		if now.Before(owed.before) {
+			a.apps.moved.Store(true)
+			continue
+		}
+		owed.going = true
+		go a.sendActivity(starters[i], "start", activityOf(s), false, now, func(err error) {
+			a.apps.mu.Lock()
+			defer a.apps.mu.Unlock()
+			if owed.going = false; err == nil {
+				if a.apps.owed[key] == owed {
+					delete(a.apps.owed, key)
+				}
+				return
+			}
+			owed.before = a.now().Add(activityAgain)
+			a.apps.moved.Store(true)
+		})
+	}
+}
+
+func (a *API) sendActivity(to appTo, event string, is activity, calm bool, now time.Time, done func(error)) {
+	about := sessionAbout + is.id
+	aps := map[string]any{"timestamp": now.Unix(), "event": event, "content-state": map[string]any{
+		"state": is.state, "title": is.title, "text": is.text, "done": nil, "started_at": is.started, "ends_at": nil, "version": now.UnixMilli(),
+	}}
+	switch event {
+	case "start":
+		aps["attributes-type"] = "DevRexActivityAttributes"
+		aps["attributes"] = map[string]any{"what": "session", "about": about, "url": "/sessions/" + is.id}
+		aps["alert"] = map[string]any{"title": is.title, "body": is.text}
+	case "end": // how it ended can be read for a while; a session that was closed goes at once
+		aps["dismissal-date"] = now.Unix()
+		if is.state != "ended" {
+			aps["dismissal-date"] = now.Add(5 * time.Minute).Unix()
+		}
+	}
+	a.sendApp(appSend{to: to, p: appPush{says: map[string]any{"aps": aps}, high: !calm, lasts: 10 * time.Minute}, about: about, counts: always, done: done}, true)
 }

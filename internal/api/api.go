@@ -100,12 +100,12 @@ type Timings struct {
 	Look    time.Duration // between looks at what is due
 	Push    time.Duration // before a push service is asked again
 	Relay   time.Duration // for the relay of an iPhone app to answer, whatever drips in
-	Body    time.Duration // for a request to arrive whole
+	Body    time.Duration // for a request to arrive whole; twelve times as long for what devrexd gets
 }
 
 // DefaultTimings are the production values.
 func DefaultTimings() Timings {
-	return Timings{Beat: 20 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: 5 * time.Second, Push: 2 * time.Second, Relay: appPatience, Body: 30 * time.Second}
+	return Timings{Beat: 20 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: 5 * time.Second, Push: 2 * time.Second, Relay: appPatience, Body: 10 * time.Second}
 }
 
 // Schema are the API's tables in gateway.db.
@@ -154,10 +154,8 @@ type API struct {
 	// One look at what is due at a time; when devbox was woken for a schedule, and when devrexd was
 	// last asked to start it.
 	web     *http.Client
-	vapid   *ecdsa.PrivateKey // of its push notifications
-	apps    apps              // the iPhone apps
-	appsEnd context.Context   // when the gateway stops, those on their way to one have a moment
-	endApps context.CancelFunc
+	vapid   *ecdsa.PrivateKey   // of its push notifications
+	apps    apps                // the iPhone apps
 	lines   map[string]*watched // the open streams, by what "ready" called them
 	pushes  sync.WaitGroup
 	pushing sync.Mutex // guards ended, and that nothing joins pushes once they are waited for
@@ -183,8 +181,9 @@ func New(ctx context.Context, o Options) (*API, error) {
 		o.Relays = a.relayWeb()
 	}
 	a.apps.web = &http.Client{Transport: o.Relays, Timeout: o.Timings.Relay, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	a.apps.slots, a.apps.tests, a.apps.turns = make(chan struct{}, appsAtOnce), map[string]time.Time{}, map[string]*turn{}
-	a.appsEnd, a.endApps = context.WithCancel(context.Background())
+	a.apps.slots, a.apps.tests, a.apps.lanes = make(chan struct{}, appsAtOnce), map[string]time.Time{}, map[string]*lane{}
+	a.apps.shown, a.apps.owed = map[string]*shownActivity{}, map[string]*owedStart{}
+	a.apps.moved.Store(true) // what ended while no gateway ran is owed
 	a.closing, a.endLines = context.WithCancel(context.Background())
 	a.box = newBox(a)
 	a.routes()
@@ -226,6 +225,17 @@ func (a *API) Run(ctx context.Context) {
 			case <-tick.C:
 				a.due(ctx)
 				a.flush(ctx)
+			}
+		}
+	})
+	all.Go(func() { // by itself: a devbox that does not answer holds up no schedule
+		tick := time.NewTicker(a.o.Timings.Look)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
 				a.lookActivities(ctx)
 			}
 		}
@@ -236,10 +246,8 @@ func (a *API) Run(ctx context.Context) {
 	a.pushing.Lock()
 	a.ended = true
 	a.pushing.Unlock()
-	last5 := time.AfterFunc(5*time.Second, a.endApps) // a relay that hangs does not hold up a restart
-	defer last5.Stop()
 	a.pushes.Wait()
-	a.endApps()
+	a.leaveApps()
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := a.hub.Keep(last); err != nil {
@@ -315,44 +323,38 @@ const (
 // Routes are the gateway's own, for the API's description.
 func (a *API) Routes() []Route { return a.all }
 
-const signInFirst = "Sign in first."
+const (
+	signInFirst = "Sign in first."
+	notWhole    = "The request is not whole."
+)
 
-// whole takes the body of a request in, for as long as one may take, and says whether there was one.
-// What is wrong with it is the route's to find when it reads it.
+// whole takes the body of a request in, for as long as one may take, before anything is done with it. It
+// answers itself for one that does not arrive.
 func (a *API) whole(w http.ResponseWriter, r *http.Request) bool {
-	return a.takeIn(w, r, http.MaxBytesReader(w, r.Body, bodyLimit), a.o.Timings.Body)
+	return takeIn(w, r, bodyLimit, a.o.Timings.Body)
 }
 
-// wholeForBox is the same for what devrexd reads as JSON, which may be longer. A file goes through as it
-// arrives, and so does what is longer still.
+// wholeForBox is the same for what goes on to devrexd, which may be longer. A file alone goes through as
+// it arrives.
 func (a *API) wholeForBox(w http.ResponseWriter, r *http.Request) bool {
-	return httpx.IsJSON(r) && a.takeIn(w, r, io.LimitReader(r.Body, boxLimit), 4*a.o.Timings.Body)
+	return a.box.part(r) == "uploads" || takeIn(w, r, boxLimit, 12*a.o.Timings.Body)
 }
 
-func (a *API) takeIn(w http.ResponseWriter, r *http.Request, from io.Reader, within time.Duration) bool {
+func takeIn(w http.ResponseWriter, r *http.Request, most int64, within time.Duration) bool {
 	if r.Body == nil || r.Body == http.NoBody {
-		return false
+		return true
 	}
 	c := http.NewResponseController(w)
 	_ = c.SetReadDeadline(time.Now().Add(within))
-	data, err := io.ReadAll(from)
-	var rest io.Reader = r.Body
-	if err != nil {
-		rest = broken{err} // and the time stays over: the server would wait for the rest before it answers
-	} else {
-		_ = c.SetReadDeadline(time.Time{})
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, most))
+	if err != nil { // the time stays over: the server would wait for the rest before it answers
+		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, notWhole)
+		return false
 	}
-	r.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(data), rest), r.Body}
+	_ = c.SetReadDeadline(time.Time{})
+	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(data)), int64(len(data))
 	return true
 }
-
-// broken is the end of a body that did not arrive.
-type broken struct{ error }
-
-func (b broken) Read([]byte) (int, error) { return 0, b.error }
 
 // routes ties each path to what answers it.
 func (a *API) routes() {
@@ -360,17 +362,25 @@ func (a *API) routes() {
 	open := func(pattern string, h http.HandlerFunc) {
 		a.all = append(a.all, Route{pattern, Anyone})
 		m.HandleFunc(at(pattern), func(w http.ResponseWriter, r *http.Request) {
-			a.whole(w, r)
-			h(w, r)
+			if a.whole(w, r) {
+				h(w, r)
+			}
 		})
 	}
 	// `take` waits for the whole request before anything is done. Whoever was let out meanwhile is out.
 	with := func(pattern, who string, take func(http.ResponseWriter, *http.Request) bool, h func(http.ResponseWriter, *http.Request, *visitor)) {
 		a.all = append(a.all, Route{pattern, who})
 		m.HandleFunc(at(pattern), func(w http.ResponseWriter, r *http.Request) {
-			v := a.visitor(r)
-			if v != nil && take(w, r) {
-				v = a.visitor(r)
+			v, err := a.visitor(r)
+			if v != nil {
+				if !take(w, r) {
+					return
+				}
+				v, err = a.visitor(r)
+			}
+			if err != nil {
+				a.untold(w, r, err)
+				return
 			}
 			if v == nil {
 				text := signInFirst
@@ -476,7 +486,7 @@ func at(pattern string) string {
 
 const (
 	bodyLimit = 1 << 20
-	boxLimit  = 4 << 20 // what devrexd reads
+	boxLimit  = 32 << 20 // the most devrexd reads
 )
 
 // editors says whether the editor's pages may ask for something, at DevRex's address or at their

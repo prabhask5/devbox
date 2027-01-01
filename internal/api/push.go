@@ -371,6 +371,7 @@ func (a *API) behind(push func()) {
 	if a.ended {
 		a.pushing.Unlock()
 		push()
+		a.leaveApps() // after the browsers
 		return
 	}
 	a.pushes.Go(push)

@@ -21,19 +21,20 @@ const (
 )
 
 // program is the visitor a token is, or nil.
-func (a *API) program(ctx context.Context, key string) *visitor {
+func (a *API) program(ctx context.Context, key string) (*visitor, error) {
 	if !strings.HasPrefix(key, tokenStart) {
-		return nil
+		return nil, nil
 	}
 	v := &visitor{hash: digest(key)}
-	v.device, v.until = a.in.find(v.hash, func() (id string, until int64, err error) {
+	var err error
+	v.device, v.until, err = a.in.find(v.hash, func() (id string, until int64, err error) {
 		err = a.db.QueryRowContext(ctx, `SELECT id FROM api_tokens WHERE hash = ?`, v.hash).Scan(&id)
 		return tokenID + id, a.now().AddDate(100, 0, 0).UnixMilli(), err
 	})
-	if v.device == "" {
-		return nil
+	if err != nil || v.device == "" {
+		return nil, err
 	}
-	return v
+	return v, nil
 }
 
 func (a *API) getTokens(w http.ResponseWriter, r *http.Request, v *visitor) {

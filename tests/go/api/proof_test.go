@@ -3,12 +3,12 @@ package api_test
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -288,11 +288,11 @@ func TestThePasscodeOfATokenIsWrittenNowhere(t *testing.T) {
 // slow is a request whose body does not come yet.
 type slow struct {
 	t    *testing.T
-	c    net.Conn
+	c    *tls.Conn
 	rest string
 }
 
-func (b *browser) slowly(method, path string, body any) *slow {
+func (b *browser) slowly(method, path, as string, body any) *slow {
 	b.w.t.Helper()
 	data, _ := json.Marshal(body)
 	c, err := tls.Dial("tcp", b.w.web.Listener.Addr().String(), &tls.Config{InsecureSkipVerify: true})
@@ -300,7 +300,7 @@ func (b *browser) slowly(method, path string, body any) *slow {
 		b.w.t.Fatal(err)
 	}
 	b.w.t.Cleanup(func() { _ = c.Close() })
-	_, _ = fmt.Fprintf(c, "%s /api/v1/%s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", method, path, dev, b.token, len(data), data[:1])
+	_, _ = fmt.Fprintf(c, "%s /api/v1/%s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s", method, path, dev, b.token, cmp.Or(as, "application/json"), len(data), data[:1])
 	time.Sleep(50 * time.Millisecond) // it is looked at, as far as it came
 	return &slow{b.w.t, c, string(data[1:])}
 }
@@ -333,7 +333,7 @@ func TestATokenThatIsStoppedOnTheWayDoesNothing(t *testing.T) {
 	other, kept := b.app("another")
 	routes := []api.Route{
 		{Pattern: "PUT auth/passcode", Who: api.Proven}, {Pattern: "POST push/app", Who: api.SignedIn},
-		{Pattern: "PATCH settings", Who: api.SignedIn}, {Pattern: "POST sessions", Who: api.SignedIn},
+		{Pattern: "PATCH settings", Who: api.SignedIn}, {Pattern: "POST sessions", Who: api.SignedIn}, {Pattern: "POST sessions as text/plain", Who: api.SignedIn},
 	}
 	for _, r := range w.api.Routes() {
 		if r.Who == api.Proven {
@@ -344,7 +344,8 @@ func TestATokenThatIsStoppedOnTheWayDoesNothing(t *testing.T) {
 		for _, code := range []string{code6, wrong6} {
 			method, path, _ := strings.Cut(strings.ReplaceAll(r.Pattern, "{id}", kept["id"].(string)), " ")
 			a, made := b.app("iPhone app")
-			on := a.slowly(method, path, proving(code, map[string]any{"name": "a thief", "passcode": "777777"}))
+			path, as, _ := strings.Cut(path, " as ")
+			on := a.slowly(method, path, as, proving(code, map[string]any{"name": "a thief", "passcode": "777777"}))
 			b.want(200, "DELETE", "tokens/"+made["id"].(string), nil)
 			if status, said := on.ends(); status != 401 || !strings.Contains(said, `"sign-in"`) {
 				t.Errorf("%s with %s: %d %s", r.Pattern, code, status, said)
@@ -387,11 +388,116 @@ func TestABodyMayTakeALimitedTime(t *testing.T) {
 	s := a.live("")
 	s.next()
 	began := time.Now()
-	if status, said := a.slowly("POST", "tokens", proving(code6, map[string]any{"name": "x"})).answer(); status != 400 || time.Since(began) > 6*time.Second {
+	if status, said := a.slowly("POST", "tokens", "", proving(code6, map[string]any{"name": "x"})).answer(); status != 400 || time.Since(began) > 6*time.Second {
 		t.Errorf("after %s: %d %s", time.Since(began), status, said)
 	}
 	a.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "off", "system": "batched", "power": "now"}})
 	if e := s.next(beat); e.Kind != "settings" {
 		t.Errorf("the open stream says %+v", e)
+	}
+}
+
+// Another passcode takes two slow hashes, and a token that is stopped within them changes nothing.
+func TestATokenThatIsStoppedChangesNoPasscode(t *testing.T) {
+	w := start(t)
+	b := w.browser(mac)
+	b.chooses("KEY", code6)
+	app, _ := b.app("a script")
+	began := time.Now()
+	app.want(200, "PUT", "auth/passcode", proving(code6, map[string]any{"passcode": code6}))
+	takes, late := time.Since(began), 0
+	for i := range 12 {
+		a, made := b.app("iPhone app")
+		var status int
+		var ended time.Time
+		over := make(chan struct{})
+		go func() {
+			defer close(over)
+			status, _, _ = a.raw("PUT", "auth/passcode", proving(code6, map[string]any{"passcode": "777777"}))
+			ended = time.Now()
+		}()
+		time.Sleep(takes * time.Duration(i) / 12)
+		b.want(200, "DELETE", "tokens/"+made["id"].(string), nil)
+		stopped := time.Now()
+		<-over
+		if ended.Sub(stopped) < takes/10 { // it may have been done before the token was stopped
+			if status == 200 {
+				app.want(200, "PUT", "auth/passcode", proving("777777", map[string]any{"passcode": code6}))
+			}
+			continue
+		}
+		if late++; status != 401 {
+			t.Fatalf("stopped after %d/12 of it, it says %d", i, status)
+		}
+		app.want(200, "POST", "auth/passcode/check", proving(code6, nil))
+	}
+	if late < 4 {
+		t.Errorf("only %d were stopped in time", late)
+	}
+}
+
+// Two that change it at once are one after the other: the second has the wrong one by then.
+func TestTwoChangesOfThePasscodeAreOneAfterTheOther(t *testing.T) {
+	w := start(t)
+	b := w.browser(mac)
+	b.chooses("KEY", code6)
+	a, _ := b.app("iPhone app")
+	for by, refused := range map[string]int{"two apps": 403, "two pages": 401} {
+		news := [2]string{"777777", "888888"}
+		var status [2]int
+		var all sync.WaitGroup
+		for i, code := range news {
+			all.Go(func() {
+				if by == "two apps" {
+					status[i], _, _ = a.raw("PUT", "auth/passcode", proving(code6, map[string]any{"passcode": code}))
+				} else {
+					status[i], _, _ = b.raw("PUT", "auth/passcode", map[string]any{"passcode": code, "was": code6})
+				}
+			})
+		}
+		all.Wait()
+		won := slices.Index(status[:], 200)
+		if won < 0 || status[1-won] != refused {
+			t.Fatalf("%s: %v", by, status)
+		}
+		a.want(200, "PUT", "auth/passcode", proving(news[won], map[string]any{"passcode": code6}))
+	}
+}
+
+// A table that cannot be read says nothing of who is in: an app forgets a token that is refused.
+func TestWhatCannotBeLookedUpIsNoRefusal(t *testing.T) {
+	w := start(t)
+	b := w.browser(mac)
+	b.chooses("KEY", code6)
+	a, _ := b.app("iPhone app")
+	w.sql(`ALTER TABLE api_tokens RENAME TO away`)
+	for _, route := range []string{"GET me", "GET settings", "POST push/test", "POST tokens", "PUT auth/passcode", "GET sessions"} {
+		method, path, _ := strings.Cut(route, " ")
+		status, said, head := a.raw(method, path, proving(code6, map[string]any{"name": "x", "passcode": "777777"}))
+		if status != 503 || head.Get("Retry-After") == "" || !strings.Contains(string(said), `"line"`) {
+			t.Errorf("%s: %d %s", route, status, said)
+		}
+	}
+	w.sql(`ALTER TABLE away RENAME TO api_tokens`)
+	a.want(200, "GET", "me", nil)
+}
+
+// Half a request does not come to devrexd, and is told so.
+func TestHalfARequestGoesNoFurther(t *testing.T) {
+	w := start(t)
+	b := w.browser(mac)
+	b.chooses("KEY", code6)
+	a, _ := b.app("iPhone app")
+	d := w.devrexd()
+	w.box.set("awake")
+	s := a.slowly("POST", "sessions", "text/plain", map[string]string{"name": "x"})
+	_ = s.c.CloseWrite()
+	if status, said := s.answer(); status != 400 || !strings.Contains(said, `"wrong"`) {
+		t.Errorf("%d %s", status, said)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.started) != 0 {
+		t.Error("it came to devrexd")
 	}
 }
