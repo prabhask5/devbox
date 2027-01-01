@@ -898,7 +898,7 @@ struct Ghost: View {
 
 /// The shape of a page until it is there: nothing for 120 ms, then its blocks with light going through them, and after
 /// four seconds he walks over them.
-struct Shape<Content: View>: View {
+struct Reading<Content: View>: View {
   @ViewBuilder let content: Content
   @State private var seen = false
   @State private var long = false
