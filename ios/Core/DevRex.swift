@@ -112,6 +112,8 @@ public final class DevRex {
   public func missing(_ topic: Topic) -> Missing? { missing[topic] }
   /// From when it is, where it is not from now: devbox sleeps and its last list is shown.
   public func asOf(_ topic: Topic) -> Date? { ages[topic] }
+  /// It is as the server says now, and not as it was kept or when devbox went to sleep.
+  public func isCurrent(_ topic: Topic) -> Bool { !isOld && current.contains(topic) }
   /// What needs the user, the one that has waited longest first; one that stopped comes last.
   public var needs: [Session] {
     (sessions ?? []).filter(\.needsYou).sorted {
@@ -165,6 +167,16 @@ public final class DevRex {
   @ObservationIgnored private var lines: [String: Line] = [:]
   @ObservationIgnored private var glanced: Glance?
   @ObservationIgnored private var toldZone: String?
+  /// What the server itself said since the app came to the front, and not what was kept.
+  private var current: Set<Topic> = []
+  @ObservationIgnored private var left: ContinuousClock.Instant?
+  @ObservationIgnored private let folder: URL
+  /// What was kept of the server before is on its way out.
+  @ObservationIgnored private var wiping: Task<Bool, Never>?
+  /// For a test: whether nothing is left in the folder.
+  @ObservationIgnored var isWiped: (URL) -> Bool = { folder in
+    (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty ?? true
+  }
 
   /// `folder` is the app's own and in no backup; `vault` is what the app and its widgets share.
   public init(
@@ -175,6 +187,7 @@ public final class DevRex {
     self.sockets = sockets
     self.vault = vault
     self.pace = pace
+    self.folder = folder
     last = LastState(in: folder, every: pace.write)
     drafts = Drafts(in: folder)
   }
@@ -184,20 +197,49 @@ public final class DevRex {
   /// At the start of the app: with the server that is kept, and how it was when it was last seen.
   public func start() async {
     guard connection == nil, let account = Account.kept(in: vault) else { return }
-    await begin(account)
+    let mine = life
+    // what lies here may be another server's: a phone that was set up anew, or a wipe that failed
+    let isOurs = owner == account.address.origin.absoluteString
+    if !isOurs { _ = await wipe() }
+    guard life == mine, connection == nil else { return }
+    await begin(account, readsKept: isOurs)
   }
 
-  /// A server that `Door` let the app in to. False when the phone could not keep it.
+  /// A server that `Door` let the app in to. False when the phone could not keep it, or could not throw away what it
+  /// had of another one: then nothing is connected, and nothing was sent.
   public func enter(_ account: Account, _ about: About) async -> Bool {
-    guard account.keep(in: vault) else { return false }
-    clear()
-    await last.forgetAll()
+    leave()
+    let mine = life
+    guard await wipe(), life == mine, account.keep(in: vault) else { return false }
     self.about = about
-    await begin(account)
+    await begin(account, readsKept: false)
     return true
   }
 
-  private func begin(_ account: Account) async {
+  /// Whose things are in the folder.
+  private var whose: URL { folder.appendingPathComponent("server") }
+  private var owner: String? {
+    (try? Data(contentsOf: whose)).map { String(decoding: $0, as: UTF8.self) }
+  }
+  private func own(_ address: Address) {
+    Drafts.write(Data(address.origin.absoluteString.utf8), to: whose)
+  }
+  /// True once nothing of any server is left.
+  private func wipe() async -> Bool { await beginWipe().value }
+  /// (Begun at once: one that began later would take what the next server left.)
+  @discardableResult
+  private func beginWipe() -> Task<Bool, Never> {
+    let before = wiping
+    let task = Task { [last, folder, isWiped] in
+      _ = await before?.value
+      await last.forgetAll()
+      return isWiped(folder)
+    }
+    wiping = task
+    return task
+  }
+
+  private func begin(_ account: Account, readsKept: Bool) async {
     life += 1
     let mine = life
     let one = Connection(
@@ -207,7 +249,9 @@ public final class DevRex {
     stage = .reading
     hasAnswered = false
     reached = Reach()
-    if about == nil, let kept = await last.last("instance") {
+    own(account.address)
+    drafts.open()
+    if about == nil, readsKept, let kept = await last.last("instance") {
       about = JSON(parsing: kept.body).flatMap(About.init)
     }
     for topic in Topic.always { await showKept(topic) }
@@ -232,29 +276,35 @@ public final class DevRex {
     if reach == .unknown { reach = .notAnswering }
   }
 
-  /// *Disconnect*, and what a stopped token does: nothing of this server stays on the phone.
-  public func forget() {
-    Account.forget(in: vault)
+  /// *Disconnect*, and what a stopped token does: nothing of this server stays on the phone. False where the keychain
+  /// would not let the token go: it is there still, and the next start would use it.
+  @discardableResult
+  public func forget() -> Bool {
+    let isGone = Account.forget(in: vault)
+    leave()
+    beginWipe()
+    onForget?()
+    return isGone
+  }
+
+  /// Nothing is read, sent or typed any more, and nothing is shown.
+  private func leave() {
     life += 1
     let old = live
     live = nil
     listening?.cancel()
     opening?.cancel()
-    Task { [last] in
-      await old?.stop()
-      await last.forgetAll()
-    }
+    Task { await old?.stop() }
     connection = nil
     address = nil
     about = nil
     stage = .connect
     clear()
-    drafts.forgetAll()
-    onForget?()
+    drafts.close()
   }
 
   private func clear() {
-    for it in chats.values { it.close() }
+    for it in chats.values { it.end() }
     for it in lines.values { it.close() }
     (chats, lines) = ([:], [:])
     (power, log, load, sessions, history) = (nil, nil, nil, nil, nil)
@@ -271,6 +321,7 @@ public final class DevRex {
     heardAt = nil
     glanced = nil
     toldZone = nil
+    current = []
     vault.set(nil, for: Glance.key)
   }
 
@@ -279,12 +330,20 @@ public final class DevRex {
   /// The app is in front, or is not any more. Out of sight the line is let go after 30 seconds.
   public func sight(_ inFront: Bool) {
     self.inFront = inFront
+    if !inFront {
+      left = left ?? .now
+    } else if let since = left {
+      left = nil
+      // (iOS may have stopped the app meanwhile: nothing was heard for all that time)
+      if .now - since > pace.live.outOfSight { current = [] }
+    }
     tellPage()
     for it in chats.values { it.seen(inFront) }
     for it in lines.values { it.seen(inFront) }
+    if !inFront { drafts.write() }
     Task { [live, last] in
       await live?.sight(inFront)
-      if !inFront { await last.write() }
+      if !inFront, connection != nil { await last.write() }
     }
   }
   /// The phone has signal, or has none (`Signal` says it).
@@ -337,7 +396,12 @@ public final class DevRex {
       hears(answer: Date())
       tellPage()
       // (what it was told before it broke off comes as changes, but for what is too long ago)
-      if it["again"]?.bool != false || !hasAnswered { readAll() } else { readSoon(.power) }
+      if it["again"]?.bool != false || !hasAnswered {
+        readAll()
+      } else {
+        readSoon(.power)
+        readSoon(.sessions)
+      }
       if hasAnswered { Task { await readAbout() } }
     case .change(let data): if let it = JSON(parsing: data) { changes(it) }
     case .look:
@@ -352,6 +416,7 @@ public final class DevRex {
     case .resting:
       hasLine = false
       line = nil
+      current = []
     case .connecting, .other: break
     }
   }
@@ -367,7 +432,9 @@ public final class DevRex {
         // (a read that is on its way is older)
         if reading[.power] != nil { reading[.power] = true }
         show(new)
-        Task { [last] in await last.keep(value.data, for: Topic.power.path) }
+        current.insert(.power)
+        let mine = life
+        Task { if life == mine { await last.keep(value.data, for: Topic.power.path) } }
       }
     case "box":
       // devbox is there again: whatever it says may have changed while nobody listened
@@ -480,7 +547,7 @@ public final class DevRex {
   private func readSoon(_ topic: Topic) { Task { await fetch(topic) } }
 
   private func showKept(_ topic: Topic) async {
-    guard topic.isKept, !has(topic) else { return }
+    guard connection != nil, topic.isKept, !has(topic) else { return }
     let mine = life
     guard let kept = await last.last(topic.path), let it = await Self.understood(topic, kept.body),
       life == mine, !has(topic)
@@ -521,6 +588,7 @@ public final class DevRex {
         guard life == mine else { return }
         if missing[topic] != nil { missing[topic] = nil }
         if ages[topic] != age { ages[topic] = age }
+        if age == nil { current.insert(topic) } else { current.remove(topic) }
         answered()
       } catch {
         guard life == mine else { return }
@@ -637,13 +705,15 @@ public final class DevRex {
     guard old != new else { return }
     power = new
     if hasAnswered, let old, old.state != new.state {
+      // (what was kept from yesterday and is another today is no news)
+      let isNews = current.contains(.power)
       if new.state == .awake {
-        onNews?(.awake)
+        if isNews { onNews?(.awake) }
         readAll()
         for it in chats.values { it.again() }
         for it in lines.values where it.state != .open { it.again() }
       }
-      if new.state == .asleep { onNews?(.asleep) }
+      if isNews, new.state == .asleep { onNews?(.asleep) }
       readSoon(.log)
     }
     glance()
@@ -652,7 +722,7 @@ public final class DevRex {
     let old = sessions
     guard old != new else { return }
     sessions = new
-    if hasAnswered, let old, let onNews {
+    if current.contains(.sessions), let old, let onNews {
       let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
       for it in new {
         guard let was = before[it.id] else {
@@ -714,21 +784,22 @@ public final class DevRex {
     }
     guard mine.insert(deed.key).inserted else { return .busy }
     // (the sign of the press before it stays for its 400 ms, and that one is over)
+    let life = life
     while presses.isBusy(deed.key) { try? await Task.sleep(for: .milliseconds(20)) }
     return await withCheckedContinuation { ends in
       presses.press(deed.key) {
-        let outcome = await self.does(deed, passcode, accepted)
+        let outcome = await self.does(deed, passcode, life, accepted)
         self.mine.remove(deed.key)
         ends.resume(returning: outcome)
       }
     }
   }
 
-  private func does(_ deed: Deed, _ passcode: String?, _ accepted: @MainActor () -> Void) async
-    -> Outcome
-  {
-    guard let connection else { return .signedOut }
-    let mine = life
+  private func does(
+    _ deed: Deed, _ passcode: String?, _ mine: Int, _ accepted: @MainActor () -> Void
+  ) async -> Outcome {
+    // (what was pressed for one server never reaches another)
+    guard let connection, life == mine else { return .signedOut }
     let topics = deed.reads
     let back = shows(deed)
     if back != nil { for topic in topics { held[topic, default: 0] += 1 } }
@@ -743,6 +814,8 @@ public final class DevRex {
     do throws(Trouble) {
       let it = JSON(
         parsing: try await connection.act(to.method, to.path, to.query, body: to.body?.data))
+      // (whatever answers so is not the server, and nobody knows whether it was done)
+      if it?.object == nil { throw .notUnderstood }
       guard life == mine else { return .signedOut }
       letGo()
       accepted()

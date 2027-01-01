@@ -404,9 +404,9 @@ import Wire
 
   @Test(.timeLimit(.minutes(1))) func whatGoesOnStandsOnTheLockScreen() async throws {
     let hand = try await Hand.connected()
-    #expect(Going.all(hand.devrex).map(\.about).contains("session:list"))
+    #expect(Going.all(hand.devrex)?.map(\.about).contains("session:list") == true)
     let waking = try await Hand.connected(.long)
-    let it = try #require(Going.all(waking.devrex).first)
+    let it = try #require(Going.all(waking.devrex)?.first)
     #expect(it.what == .wake && it.done! > 0.4 && waking.devrex.power?.wake?.isLong() == true)
   }
 }

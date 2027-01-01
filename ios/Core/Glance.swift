@@ -116,7 +116,8 @@ public struct Glance: Codable, Equatable, Sendable {
     do throws(Trouble) {
       let body = try await connection(account, transport).act(
         to.method, to.path, to.query, body: to.body?.data)
-      return .done(Answer(JSON(parsing: body) ?? .null))
+      guard let it = JSON(parsing: body), it.object != nil else { return .unsure }
+      return .done(Answer(it))
     } catch {
       return Outcome(error)
     }

@@ -54,6 +54,8 @@ actor World: Transport, Sockets {
     case silent
     /// It does what is asked, and its answer is lost.
     case mute
+    /// It does what is asked, and something in between answers in its own words.
+    case babble
     /// Each answer takes this long.
     case slow(Duration)
     /// Something in front of it asks who it is.
@@ -261,7 +263,7 @@ actor World: Transport, Sockets {
   func behave(_ manner: Manner) {
     self.manner = manner
     switch manner {
-    case .well, .mute, .refuses, .slow: break
+    case .well, .mute, .babble, .refuses, .slow: break
     case .noSignal, .gone, .silent, .gate: cut()
     }
   }
@@ -470,7 +472,7 @@ actor World: Transport, Sockets {
   /// What comes instead of an answer, or nothing where it answers.
   private func behaves(_ request: URLRequest) async throws -> Reply? {
     switch manner {
-    case .well, .mute, .refuses: break
+    case .well, .mute, .babble, .refuses: break
     case .noSignal: throw URLError(.notConnectedToInternet)
     case .gone: throw URLError(.cannotConnectToHost)
     case .silent:
@@ -518,6 +520,7 @@ actor World: Transport, Sockets {
       path == "uploads"
       ? Self.yes(["id": .text("0a1b2c3d-" + (query(request)["name"] ?? "file"))])
       : does(method, parts, body, query(request))
+    if manner == .babble { return Reply(status: 200, body: Data("OK".utf8)) }
     if manner == .mute { throw URLError(.networkConnectionLost) }
     return reply
   }

@@ -51,6 +51,8 @@ public final class ChatLine {
   @ObservationIgnored private var retry: Task<Void, Never>?
   @ObservationIgnored private var tries = 0
   @ObservationIgnored private var runs = 0
+  /// Its server is forgotten: nothing is asked, sent or kept any more.
+  @ObservationIgnored private var isOver = false
   @ObservationIgnored private var away: ContinuousClock.Instant?
 
   private struct Sent {
@@ -96,8 +98,9 @@ public final class ChatLine {
 
   public func run() async {
     runs += 1
-    if items == nil, let kept = await devrex?.last.last(key), let it = JSON(parsing: kept.body),
-      items == nil
+    if !isOver, items == nil, let kept = await devrex?.last.last(key),
+      let it = JSON(parsing: kept.body),
+      items == nil, !isOver
     {
       take(whole: it)
     }
@@ -111,7 +114,7 @@ public final class ChatLine {
   }
 
   private func keep() async {
-    guard items != nil else { return }
+    guard items != nil, !isOver else { return }
     var it = rest
     it["items"] = .list(order.compactMap { raw[$0] })
     await devrex?.last.keep(JSON.object(it).data, for: key)
@@ -134,6 +137,12 @@ public final class ChatLine {
       open()
     }
   }
+  func end() {
+    isOver = true
+    close()
+    (sent, sending, items) = ([], [:], nil)
+    (raw, order, known, rest) = ([:], [], [:], [:])
+  }
   func close() {
     retry?.cancel()
     drop()
@@ -150,7 +159,8 @@ public final class ChatLine {
   private func open() {
     retry?.cancel()
     drop()
-    guard let devrex, let request = devrex.socket("sessions/\(Address.part(session))/chat") else {
+    guard !isOver, let devrex, let request = devrex.socket("sessions/\(Address.part(session))/chat")
+    else {
       return
     }
     if items == nil { state = .opening } else if state == .closed { state = .lost }
@@ -280,6 +290,7 @@ public final class ChatLine {
   @discardableResult
   public func send(_ text: String, images: [String] = [], planFirst: Bool = false) async -> Outcome
   {
+    if isOver { return .signedOut }
     let id = UUID().uuidString.lowercased()
     let item = Item(id: id, what: .you(text, images: images.map { "/api/v1/uploads/" + $0 }))
     sent.append(Sent(item: item, text: text, images: images, planFirst: planFirst))
@@ -309,11 +320,13 @@ public final class ChatLine {
     guard let devrex, let it = sent.first(where: { $0.item.id == id }) else { return .signedOut }
     var outcome = await devrex.says(it.text, id, it.images, it.planFirst, to: session)
     // no answer: with its id the same is never done twice
-    if outcome == .unsure {
+    if outcome == .unsure, !isOver {
       outcome = await devrex.says(it.text, id, it.images, it.planFirst, to: session)
     }
     // (the agent's own word may have come before the answer)
-    guard sent.contains(where: { $0.item.id == id }) else { return .done(Answer()) }
+    guard sent.contains(where: { $0.item.id == id }) else {
+      return isOver ? .signedOut : .done(Answer())
+    }
     sending[id] = outcome.isDone ? nil : .failed(outcome)
     return outcome
   }
@@ -321,7 +334,7 @@ public final class ChatLine {
   /// Its model and its effort, at once; back where it was when the server says no.
   @discardableResult
   public func choose(model: String, effort: String) async -> Outcome {
-    guard let devrex else { return .signedOut }
+    guard let devrex, !isOver else { return .signedOut }
     let (oldModel, oldEffort) = (self.model, self.effort)
     (self.model, self.effort) = (model, effort)
     let it = await devrex.press(.model(session: session, model: model, effort: effort))

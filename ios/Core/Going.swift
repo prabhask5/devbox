@@ -19,10 +19,14 @@ public struct Going: Identifiable, Hashable, Sendable {
   public let endsAt: Date?
   public var id: String { about }
 
-  @MainActor public static func all(_ it: DevRex, now: Date = Date()) -> [Going] {
+  /// All there are now. Nil while nobody knows: before the server has said how it stands, and while what is shown is
+  /// old or from before a sleep. Begin none then, and end none.
+  @MainActor public static func all(_ it: DevRex, now: Date = Date()) -> [Going]? {
+    guard it.isCurrent(.power) else { return nil }
     var out: [Going] = []
     if let wake = it.power?.wake, it.power?.state == .waking { out.append(Going(wake)) }
     if let down = it.power?.down, it.power?.state == .stopping { out.append(Going(down, now)) }
+    guard it.isCurrent(.sessions) else { return out.isEmpty ? nil : out }
     for one in it.sessions ?? [] where one.agent != .terminal {
       // (one that failed or is done needs no light)
       guard [.working, .asking, .paused].contains(one.state) else { continue }
