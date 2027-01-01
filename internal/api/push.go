@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -22,7 +23,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/devapi"
@@ -366,17 +366,37 @@ func (a *API) send(n Notice) {
 	})
 }
 
-// word is what is sent about something: counts says whether it is still the last, and with a turn
-// no try of an older one is on its way while a newer one is sent.
+// word is what is sent about something: counts says whether it is still the last.
 type word struct {
 	counts func() bool
-	turn   *sync.Mutex
+	turn   turn
+}
+
+// turn is whose try is on its way: an older one that was sent off a moment before a newer one could
+// arrive after it. nil: there is nothing to wait for.
+type turn chan struct{}
+
+// turnWaits is how long a newer one waits for that at the most: a service that hangs does not hold it up.
+const turnWaits = time.Second
+
+// take waits for the turn, and gives back what ends it.
+func (t turn) take(ctx context.Context) func() {
+	if t == nil {
+		return func() {}
+	}
+	select {
+	case t <- struct{}{}:
+		return func() { <-t }
+	case <-ctx.Done():
+	case <-time.After(turnWaits):
+	}
+	return func() {}
 }
 
 // said is what was sent about one tag: how many, and whose turn it is.
 type said struct {
 	n    int
-	turn sync.Mutex
+	turn turn
 }
 
 // lastWord makes what is sent now the last word of its tag.
@@ -391,12 +411,12 @@ func (a *API) lastWord(tag string) word {
 	}
 	about := a.said[tag]
 	if about == nil {
-		about = &said{}
+		about = &said{turn: make(turn, 1)}
 		a.said[tag] = about
 	}
 	about.n++
 	is := about.n
-	return word{turn: &about.turn, counts: func() bool {
+	return word{turn: about.turn, counts: func() bool {
 		a.saying.Lock()
 		defer a.saying.Unlock()
 		return about.n == is
@@ -420,40 +440,68 @@ func (a *API) behind(push func()) {
 // flush sends what waited: a kind that comes together every 30 minutes, and what waited for
 // another reason (its kind comes at once by now) with the next look.
 func (a *API) flush(ctx context.Context) {
-	rows, err := a.db.QueryContext(ctx, `SELECT at, kind, body FROM notices ORDER BY at`)
+	rows, err := a.db.QueryContext(ctx, `SELECT kind, min(at) FROM notices GROUP BY kind`)
 	if err != nil {
 		return
 	}
 	first := map[string]int64{}
-	all := map[string][]Notice{}
 	for rows.Next() {
 		var at int64
-		var kind, body string
-		var n Notice
-		if rows.Scan(&at, &kind, &body) != nil || json.Unmarshal([]byte(body), &n) != nil {
-			continue
-		}
-		if _, ok := first[kind]; !ok {
+		var kind string
+		if rows.Scan(&kind, &at) == nil {
 			first[kind] = at
 		}
-		all[kind] = append(all[kind], n)
 	}
 	_ = rows.Close()
-	if rows.Err() != nil || len(all) == 0 {
+	if rows.Err() != nil || len(first) == 0 {
 		return
 	}
 	var kinds map[string]string
 	_ = a.setting(ctx, "notify", &kinds)
-	for kind, list := range all {
-		if kinds[kind] == "batched" && a.now().UnixMilli()-first[kind] < noticeEvery.Milliseconds() {
+	for kind, since := range first {
+		if kinds[kind] == "batched" && a.now().UnixMilli()-since < noticeEvery.Milliseconds() {
 			continue
 		}
-		if _, err := a.db.ExecContext(ctx, `DELETE FROM notices WHERE kind = ?`, kind); err != nil {
+		// (what is taken out is what is sent: another may have come since the list was read)
+		list, err := a.takeNotices(ctx, kind)
+		if err != nil {
 			a.log.Warn("the notifications that waited were not cleared", "error", err)
 			continue
 		}
-		a.send(summary(kind, list))
+		if len(list) > 0 {
+			a.send(summary(kind, list))
+		}
 	}
+}
+
+// takeNotices takes out what waited of a kind, the oldest first.
+func (a *API) takeNotices(ctx context.Context, kind string) ([]Notice, error) {
+	rows, err := a.db.QueryContext(ctx, `DELETE FROM notices WHERE kind = ? RETURNING at, rowid, body`, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	type waited struct {
+		at, row int64
+		n       Notice
+	}
+	var all []waited
+	for rows.Next() {
+		var w waited
+		var body string
+		if err := rows.Scan(&w.at, &w.row, &body); err != nil {
+			return nil, err
+		}
+		if json.Unmarshal([]byte(body), &w.n) == nil {
+			all = append(all, w)
+		}
+	}
+	slices.SortFunc(all, func(x, y waited) int { return cmp.Or(cmp.Compare(x.at, y.at), cmp.Compare(x.row, y.row)) })
+	var list []Notice
+	for _, w := range all {
+		list = append(list, w.n)
+	}
+	return list, rows.Err()
 }
 
 // summary is one notification for several. The last word on each thing counts, and devbox is one
@@ -549,10 +597,7 @@ var (
 
 // tell asks the push service once, where it is still the last word.
 func (a *API) tell(req *http.Request, is word) (*http.Response, error) {
-	if is.turn != nil {
-		is.turn.Lock()
-		defer is.turn.Unlock()
-	}
+	defer is.turn.take(req.Context())()
 	if !is.counts() {
 		return nil, errOver
 	}

@@ -38,6 +38,7 @@ type Relay struct {
 
 	mu    sync.Mutex
 	next  map[string][]int
+	slow  time.Duration
 	got   []Got
 	phone *ecdh.PrivateKey
 	auth  []byte
@@ -84,6 +85,20 @@ func (r *Relay) Answers(to string, all ...int) {
 	r.next[to] = all
 }
 
+// Slow has the next push take so long to get there.
+func (r *Relay) Slow(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.slow = d
+}
+
+// Sent says that the slow push is on its way.
+func (r *Relay) Sent() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.slow == 0
+}
+
 // Got is what came to an address.
 func (r *Relay) Got(to string) (out []Got) {
 	r.mu.Lock()
@@ -110,6 +125,11 @@ func (r *Relay) Says(to string) (out []string) {
 // RoundTrip is the way there.
 func (r *Relay) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, _ := io.ReadAll(req.Body)
+	r.mu.Lock()
+	late := r.slow
+	r.slow = 0
+	r.mu.Unlock()
+	time.Sleep(late)
 	g := Got{To: req.URL.String(), Head: req.Header, Size: len(body), At: time.Now()}
 	if req.URL.Host != Host || req.Method != http.MethodPost || req.Header.Get("TTL") == "" {
 		r.T.Errorf("it came as %s %s with %v", req.Method, req.URL, req.Header)

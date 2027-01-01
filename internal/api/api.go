@@ -148,7 +148,7 @@ type API struct {
 	// the last any more is not sent.
 	powerSends sync.Mutex
 	powerSaid  atomic.Int64
-	// said has what was sent about each tag: one tag for a session, so it stays small.
+	// said has what was sent about each tag: one tag for a session or a sign-in, so it stays small.
 	saying   sync.Mutex
 	said     map[string]*said
 	closing  context.Context

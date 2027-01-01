@@ -371,7 +371,7 @@ func (a *API) testApps(w http.ResponseWriter, r *http.Request, app string) (out 
 		if to.app != app {
 			continue
 		}
-		err := a.toApp(ctx, to, appAlert(n), 1, always)
+		err := a.toApp(ctx, to, appAlert(n), 1, word{counts: always})
 		switch {
 		case err == nil:
 			out.Sent++
@@ -480,7 +480,7 @@ func (a *API) registered(ctx context.Context, to appTo) (yes bool, err error) {
 
 // toApp hands one push to the relay of an app, and again where it stumbles or says nothing, while it
 // counts and the app is registered. errPushGone: the address is no more.
-func (a *API) toApp(ctx context.Context, to appTo, p appPush, tries int, counts func() bool) error {
+func (a *API) toApp(ctx context.Context, to appTo, p appPush, tries int, last word) error {
 	body, kind := plainJSON(p.says), "application/json"
 	if to.kind == "device" {
 		sealed, err := to.s.seal(body)
@@ -491,27 +491,27 @@ func (a *API) toApp(ctx context.Context, to appTo, p appPush, tries int, counts 
 	}
 	until := a.now().Add(p.lasts)
 	pause := a.o.Timings.Push
-	last := errors.New("too many others are still on their way")
+	why := errors.New("too many others are still on their way")
 	for try := range tries {
 		if try > 0 {
 			select {
 			case <-ctx.Done():
-				return last
+				return why
 			case <-time.After(pause):
 			}
 		}
 		select { // (not while it pauses: others have the slot then)
 		case <-ctx.Done():
-			return last
+			return why
 		case a.apps.slots <- struct{}{}:
 		}
-		status, after, err := a.askRelay(ctx, to, p, body, kind, until, try > 0, counts)
+		status, after, err := a.askRelay(ctx, to, p, body, kind, until, try > 0, last)
 		<-a.apps.slots
 		if err != nil {
 			if errors.Is(err, errOver) || errors.Is(err, errPushGone) {
 				return err
 			}
-			last = err
+			why = err
 		}
 		pause = max(a.o.Timings.Push<<(2*try), after)
 		switch status {
@@ -521,17 +521,18 @@ func (a *API) toApp(ctx context.Context, to appTo, p appPush, tries int, counts 
 			return errPushGone
 		case 0: // no answer, or none of its own
 		case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-			last = fmt.Errorf("the relay of the app answered %d", status)
+			why = fmt.Errorf("the relay of the app answered %d", status)
 		default:
 			return fmt.Errorf("the relay of the app answered %d", status)
 		}
 	}
-	return last
+	return why
 }
 
 // askRelay is one request. What Go says of one that failed names the address, and is left out.
-func (a *API) askRelay(ctx context.Context, to appTo, p appPush, body []byte, kind string, until time.Time, again bool, counts func() bool) (status int, after time.Duration, err error) {
-	if !counts() {
+func (a *API) askRelay(ctx context.Context, to appTo, p appPush, body []byte, kind string, until time.Time, again bool, last word) (status int, after time.Duration, err error) {
+	defer last.turn.take(ctx)()
+	if !last.counts() {
 		return 0, 0, errOver
 	}
 	switch is, err := a.registered(ctx, to); {
@@ -587,19 +588,24 @@ type appSend struct {
 	about  string
 	counts func() bool
 	done   func(error) // what became of it; nil: nobody asks
+	turn   turn
+	over   bool // another about the same gives way to it, and did not arrive yet: dropped, it would leave neither
 }
 
 // lane is what goes to one address: what waits holds up no other address, and takes nothing from it.
 type lane struct {
 	waiting []appSend
 	running int
+	going   []string // what those that run are about, between two tries too
 	came    int
-	newest  map[string]int // the number of the last one about each thing
+	newest  map[string]int  // the number of the last one about each thing
+	turns   map[string]turn // and whose turn it is
 }
 
 // sendApp sends one push to one app in the background. No browser's notification waits for it, and neither
 // does another phone. `ordered`: after what was sent there before, so that a sleep that is tried once more
-// does not take the place of the wake after it.
+// does not take the place of the wake after it. Two about the same may come here in either order: what is not
+// the last word any more takes the place of nothing.
 func (a *API) sendApp(s appSend, ordered bool) {
 	key, most := s.to.s.Endpoint, appAtOnce
 	if ordered {
@@ -609,24 +615,35 @@ func (a *API) sendApp(s appSend, ordered bool) {
 	a.apps.mu.Lock()
 	l := a.apps.lanes[key]
 	if l == nil {
-		l = &lane{newest: map[string]int{}}
+		l = &lane{newest: map[string]int{}, turns: map[string]turn{}}
 		a.apps.lanes[key] = l
 	}
+	// (here, where the lane is held: whoever is newer said so before it came)
+	if !s.counts() {
+		if l.running == 0 {
+			delete(a.apps.lanes, key)
+		}
+		a.apps.mu.Unlock()
+		if s.done != nil {
+			s.done(errOver)
+		}
+		return
+	}
+	s.over = slices.Contains(l.going, s.about)
 	l.waiting = slices.DeleteFunc(l.waiting, func(o appSend) bool {
 		if o.about != s.about {
 			return false
 		}
-		left = append(left, o)
+		s.over, left = true, append(left, o)
 		return true
 	})
-	if len(l.waiting) >= appWaits {
-		left = append(left, l.waiting[0])
-		l.waiting = slices.Delete(l.waiting, 0, 1)
-		a.log.Warn("a push did not reach an iPhone app", "app", s.to.name, "error", "too many newer ones wait")
-	}
 	l.came++
 	n, counts := l.came, s.counts
 	l.newest[s.about] = n
+	if l.turns[s.about] == nil {
+		l.turns[s.about] = make(turn, 1)
+	}
+	s.turn = l.turns[s.about]
 	s.counts = func() bool { // what is late would stand over what is newer
 		a.apps.mu.Lock()
 		last := l.newest[s.about] == n
@@ -634,6 +651,13 @@ func (a *API) sendApp(s appSend, ordered bool) {
 		return last && counts()
 	}
 	l.waiting = append(l.waiting, s)
+	// Where too many wait the oldest goes that no other gave way to. Where each has one that did, all stay: they are
+	// no more than there may be and those that run.
+	if i := slices.IndexFunc(l.waiting, func(o appSend) bool { return !o.over }); len(l.waiting) > appWaits && i >= 0 {
+		left = append(left, l.waiting[i])
+		l.waiting = slices.Delete(l.waiting, i, i+1)
+		a.log.Warn("a push did not reach an iPhone app", "app", s.to.name, "error", "too many others wait")
+	}
 	if l.running < most {
 		l.running++
 		go a.runLane(key, l)
@@ -658,14 +682,19 @@ func (a *API) runLane(key string, l *lane) {
 		}
 		s := l.waiting[0]
 		l.waiting = slices.Delete(l.waiting, 0, 1)
+		l.going = append(l.going, s.about)
 		lasts := 2 * time.Minute
 		if a.apps.ended {
 			lasts = appMoment
 		}
 		a.apps.mu.Unlock()
 		ctx, done := context.WithTimeout(context.Background(), lasts)
-		err := a.toApp(ctx, s.to, s.p, appTries, s.counts)
+		err := a.toApp(ctx, s.to, s.p, appTries, word{counts: s.counts, turn: s.turn})
 		done()
+		a.apps.mu.Lock()
+		i := slices.Index(l.going, s.about)
+		l.going = slices.Delete(l.going, i, i+1)
+		a.apps.mu.Unlock()
 		switch {
 		case err == nil, errors.Is(err, errOver):
 		case errors.Is(err, errPushGone):

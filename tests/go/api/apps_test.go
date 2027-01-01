@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -162,7 +163,9 @@ func TestAnIPhoneAppIsToldWhatABrowserIsTold(t *testing.T) {
 		t.Errorf("%v %v", g.Says, g.Head)
 	}
 	w.api.Notify(going("Idle"))
-	eventually(t, "the sleep", func() bool { return len(r.Got(power)) == 1 && len(r.Got(all)) == 3 })
+	eventually(t, "the sleep", func() bool {
+		return len(r.Got(power)) == 1 && len(r.Got(all)) == 3 && len(w.services.Got(onMac)) == 3
+	})
 	if g := r.Got(power)[0]; g.Says["level"] != "time-sensitive" || g.Says["url"] != "/devbox?sleeps=5" || g.Head.Get("TTL") != "3600" {
 		t.Errorf("%v %v", g.Says, g.Head)
 	}
@@ -431,6 +434,137 @@ func TestWhatIsLateGivesWayToWhatIsNewer(t *testing.T) {
 	time.Sleep(2300 * time.Millisecond) // the first one is given up after 2 s, and would be tried again
 	if got := r.Says(at); len(got) != 2 || !strings.HasPrefix(got[1], "new") {
 		t.Errorf("it got %v", got)
+	}
+}
+
+// Two about the same at the same moment go off side by side, and may come to an address's line in either order:
+// the newer one always arrives, and nothing stands over it. So on the Mac as on the iPhone.
+func TestTwoAtOnceLeaveTheNewerOne(t *testing.T) {
+	w, b, a, r, _ := withApp(t)
+	b.takes(onMac)
+	at := a.registers(r, nil)
+	stands := func(all []string, tag string) string {
+		for _, said := range slices.Backward(all) {
+			if strings.Contains(said, tag+" ") {
+				return said
+			}
+		}
+		return ""
+	}
+	for i := range 100 {
+		tag := fmt.Sprintf("s%d", i)
+		for _, which := range []string{"older", "newer"} {
+			w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: tag + " " + which, Body: "x", Path: "/", Tag: tag})
+		}
+		newer := tag + " newer"
+		eventually(t, newer, func() bool {
+			return strings.HasPrefix(stands(r.Says(at), tag), newer) && strings.HasPrefix(stands(w.services.Got(onMac), tag), newer)
+		})
+	}
+	time.Sleep(50 * time.Millisecond)
+	for i := range 100 {
+		tag := fmt.Sprintf("s%d", i)
+		for where, all := range map[string][]string{"iPhone": r.Says(at), "Mac": w.services.Got(onMac)} {
+			if said := stands(all, tag); !strings.HasPrefix(said, tag+" newer") {
+				t.Errorf("on the %s stands %q", where, said)
+			}
+		}
+	}
+}
+
+// One that is on its way and slow does not arrive after the newer one; one that never arrives holds the newer one
+// up for a moment only.
+func TestTheNewerOneWaitsForTheOneOnItsWay(t *testing.T) {
+	w, b, a, r, _ := withApp(t)
+	b.takes(onMac)
+	at := a.registers(r, nil)
+	ask := func(text string) {
+		w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: text, Body: "x", Path: "/", Tag: "s1"})
+	}
+	r.Slow(150 * time.Millisecond)
+	w.services.Slow(150 * time.Millisecond)
+	ask("older")
+	eventually(t, "the older one on its way", func() bool { return r.Sent() && w.services.Sent() })
+	ask("newer")
+	for where, got := range map[string]func() []string{"iPhone": func() []string { return r.Says(at) }, "Mac": func() []string { return w.services.Got(onMac) }} {
+		eventually(t, "both, on the "+where, func() bool { return len(got()) == 2 })
+		if all := got(); !strings.HasPrefix(all[1], "newer") {
+			t.Errorf("on the %s: %v", where, all)
+		}
+	}
+}
+
+// How a session stands on the lock screen is not told again once it stands otherwise.
+func TestHowItStoodGivesWayToHowItStands(t *testing.T) {
+	w, _, a, r, _ := withApp(t)
+	one := devapi.Session{ID: "s1", Title: "One", State: devapi.Working}
+	s := w.sessions(one)
+	shown := a.registers(r, map[string]any{"kind": "activity", "about": "session:s1"})
+	r.Answers(shown, relay.Hangs)
+	w.box.set("awake")
+	w.api.PowerChanged()
+	eventually(t, "the first try", func() bool { return len(r.Got(shown)) == 1 })
+	one.State = devapi.Idle
+	s.are(one)
+	eventually(t, "how it stands", func() bool { return len(r.Got(shown)) >= 2 })
+	time.Sleep(300 * time.Millisecond)
+	got := r.Got(shown)
+	if first, last := fmt.Sprint(got[0].Says["content-state"]), fmt.Sprint(got[1].Says["content-state"]); len(got) != 2 || first == last {
+		t.Errorf("%d came: first %s, then %s", len(got), first, last)
+	}
+}
+
+// Where too many wait, none goes that another gave way to: neither would arrive.
+func TestWhatTookAnothersPlaceIsNotDropped(t *testing.T) {
+	w, _, a, r, _ := withApp(t)
+	at := a.registers(r, nil)
+	r.Answers(at, relay.Hangs, relay.Hangs, relay.Hangs, relay.Hangs)
+	ask := func(tag, text string) {
+		w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: text, Body: "x", Path: "/", Tag: tag})
+	}
+	for i := range 4 {
+		ask(fmt.Sprintf("s%d", i), "older")
+	}
+	eventually(t, "four that hang", func() bool { return len(r.Got(at)) == 4 })
+	ask("s0", "newer")
+	time.Sleep(20 * time.Millisecond)
+	for i := range 60 {
+		ask(fmt.Sprintf("other%d", i), "other")
+	}
+	eventually(t, "the newer one", func() bool { return slices.Contains(r.Says(at), "newer | x | /") })
+}
+
+// What comes while the others are being sent together waits for the next time, and is not lost.
+func TestWhatComesWhileTheOthersAreSentIsNotLost(t *testing.T) {
+	w, b, _, _, _ := withApp(t)
+	b.takes(onMac)
+	b.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "now", "system": "batched", "power": "now"}})
+	told := 0
+	tell := func() {
+		told++
+		w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "one", Body: "x", Path: fmt.Sprintf("/%d", told), Tag: fmt.Sprint(told)})
+	}
+	came := func() (n int) {
+		for _, said := range w.services.Got(onMac) {
+			if many, _, ok := strings.Cut(said, " notices from devbox"); ok {
+				k, _ := strconv.Atoi(many)
+				n += k
+			} else if strings.HasPrefix(said, "one ") {
+				n++
+			}
+		}
+		return n
+	}
+	for range 60 {
+		tell()
+		w.clock.Advance(31 * time.Minute)
+		for range 12 { // about as long as until the next look
+			tell()
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond) // what was sent together is there before the next
+		w.clock.Advance(31 * time.Minute)
+		eventually(t, "every one of them", func() bool { return came() == told })
 	}
 }
 
