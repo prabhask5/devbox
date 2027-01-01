@@ -274,7 +274,7 @@ struct ShotPage: View {
     .contentShape(.rect)
     .position(x: size.width * at, y: size.height / 2)
     .gesture(
-      DragGesture(minimumDistance: 0, coordinateSpace: .named("shot")).onChanged {
+      DragGesture(minimumDistance: 0, coordinateSpace: .global).onChanged {
         at = min(0.98, max(0.02, at + ($0.translation.width - pulled) / size.width))
         pulled = $0.translation.width
       }
