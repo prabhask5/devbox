@@ -38,7 +38,7 @@ func (g *Gateway) startAPI() {
 		g.log.Error("DevRex is off: its database cannot be opened", "error", err)
 		return
 	}
-	made, err := api.New(ctx, api.Options{DB: db, Clock: g.clock, Log: g.log, Devbox: (*devbox)(g), Version: g.opt.Version, Timings: g.t.API, Web: g.opt.Web,
+	made, err := api.New(ctx, api.Options{DB: db, Clock: g.clock, Log: g.log, Devbox: (*devbox)(g), Version: g.opt.Version, Timings: g.t.API, Web: g.opt.Web, Relays: g.opt.Relays,
 		Health: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { g.serveHealth(w) })})
 	if err != nil {
 		g.log.Error("DevRex is off: its database cannot be read", "error", err)

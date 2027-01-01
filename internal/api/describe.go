@@ -30,8 +30,14 @@ func (a *API) getInstance(w http.ResponseWriter, r *http.Request) {
 		a.failed(w, r, err)
 		return
 	}
+	push, err := a.pushPublic(r.Context())
+	if err != nil {
+		a.failed(w, r, err)
+		return
+	}
 	devapi.Write(w, http.StatusOK, devapi.Instance{
-		Name: "DevRex", Version: a.o.Version, APIVersion: APIVersion, Configured: key || code.hash != "", Power: a.o.Devbox.Power().State,
+		Name: "DevRex", Version: a.o.Version, APIVersion: APIVersion, Configured: key || code.hash != "", Power: a.o.Devbox.Power().State, PushKey: push,
+		Proof: []string{"passcode"},
 	})
 }
 
@@ -210,6 +216,13 @@ type (
 		Answers [][]string `json:"answers"`
 	}
 	nothing struct{}
+	// withProof goes beside what a route takes, where a token asks for what it may not do alone. A
+	// browser leaves it out.
+	withProof struct {
+		Proof *struct {
+			Passcode string `json:"passcode"`
+		} `json:"proof,omitempty"`
+	}
 )
 
 // inSession are the paths that devbox's own commands use inside a session; they pass here because
@@ -222,6 +235,7 @@ type operation struct {
 	or      any    // what it answers with instead, where `about` says when
 	query   string // names of its parameters, with what each is: "after: the last number seen"
 	kind    string // what it answers with when that is not JSON
+	proof   bool   // a token needs the passcode with it, as `proof`
 }
 
 var described = map[string]operation{
@@ -233,8 +247,8 @@ var described = map[string]operation{
 	"POST auth/passcode": {about: "Signs in with the passcode.", in: struct {
 		Passcode string `json:"passcode"`
 	}{}, out: devapi.Me{}},
-	"PUT auth/passcode": {about: "Chooses the passcode, 6 to 12 digits; `was` is the one there is.", in: givenPasscode{}, out: devapi.Me{}},
-	"POST auth/passcode/check": {about: "Whether a passcode is the right one.", in: struct {
+	"PUT auth/passcode": {proof: true, about: "Chooses the passcode, 6 to 12 digits; `was` is the one there is, from a browser.", in: givenPasscode{}, out: devapi.Me{}},
+	"POST auth/passcode/check": {proof: true, about: "Whether a passcode is the right one.", in: struct {
 		Passcode string `json:"passcode"`
 	}{}, out: nothing{}},
 	"POST auth/passcode/later":  {about: "Not to be asked for a passcode again, where there is none.", out: nothing{}},
@@ -242,21 +256,21 @@ var described = map[string]operation{
 	"POST auth/passkey":         {about: "Signs in with a passkey's answer.", in: map[string]any{}, out: devapi.Me{}},
 	"PUT auth/passkey":          {about: "Adds a passkey.", in: map[string]any{}, out: nothing{}},
 	"GET auth/passkeys":         {about: "The passkeys.", out: []devapi.Passkey{}},
-	"DELETE auth/passkeys/{id}": {about: "Removes a passkey.", out: nothing{}},
+	"DELETE auth/passkeys/{id}": {proof: true, about: "Removes a passkey.", out: nothing{}},
 	"GET auth/link/{key}":       {about: "What became of a link of the server's: new, open, used or gone.", out: map[string]string{}},
 	"POST auth/link/{key}":      {about: "Opens a link of the server's.", out: devapi.Me{}},
 	"POST auth/ticket": {about: "An address that signs this device in at the editor's.", in: struct {
 		Next string `json:"next"`
 	}{}, out: urlOf{}},
-	"POST auth/out":            {about: "Signs this device out.", out: nothing{}},
-	"POST auth/out/everywhere": {about: "Signs every device out. Tokens go on working.", out: nothing{}},
+	"POST auth/out":            {proof: true, about: "Signs this device out. For a token: stops it.", out: nothing{}},
+	"POST auth/out/everywhere": {proof: true, about: "Signs every device out. Tokens go on working.", out: nothing{}},
 
 	"GET devices":         {about: "The devices that are signed in, this one first.", out: []devapi.Device{}},
-	"POST devices":        {about: "A link that lets one more device in, once, for ten minutes.", out: urlOf{}},
-	"DELETE devices/{id}": {about: "Signs a device out.", out: nothing{}},
+	"POST devices":        {proof: true, about: "A link that lets one more device in, once, for ten minutes.", out: urlOf{}},
+	"DELETE devices/{id}": {proof: true, about: "Signs a device out.", out: nothing{}},
 	"GET tokens":          {about: "The tokens of this API.", out: []devapi.Token{}},
-	"POST tokens":         {about: "Makes a token. The answer is the only time it is shown.", in: nameOf{}, out: devapi.NewToken{}},
-	"DELETE tokens/{id}":  {about: "Stops a token, and ends what it has open.", out: nothing{}},
+	"POST tokens":         {proof: true, about: "Makes a token. The answer is the only time it is shown.", in: nameOf{}, out: devapi.NewToken{}},
+	"DELETE tokens/{id}":  {proof: true, about: "Stops a token, and ends what it has open.", out: nothing{}},
 
 	"GET power":        {about: "Whether devbox is there, and what it does on the way. Needs nothing; signed in it says more.", out: devapi.Power{}},
 	"GET power/log":    {about: "Every sleep and wake kept, the newest first.", out: []devapi.PowerNote{}},
@@ -276,7 +290,13 @@ var described = map[string]operation{
 	"GET push":       {about: "The key a browser subscribes to notifications with.", out: map[string]string{}},
 	"PUT push":       {about: "Sends notifications to this browser.", in: map[string]any{}, out: nothing{}},
 	"DELETE push":    {about: "Sends none to it any more.", out: nothing{}},
-	"POST push/test": {about: "Sends one to this browser, and answers whether its push service took it.", out: nothing{}},
+	"POST push/test": {about: "Sends one to this device, a browser or the iPhone of an app, and answers whether its push service took it.", out: nothing{}},
+	"POST push/app": {
+		about: "An iPhone app says where it is reached while it is closed: the address that the standards dashboard it was installed from gave it. Only with an API token, which it goes with. Send it at each launch: the last one counts. `kind`: device, notifications (what it is when left out), with the `keys` they are sealed with; activity, one Live Activity that is shown, with its `about`; activity_start, lets DevRex start them. `wants` are the kinds of notifications (needs, system, power), or for activity_start `session`; left out, all.",
+		in:    appIn{}, out: okay{},
+	},
+	"DELETE push/app":    {about: "It is not reached there any more. Also right where it never was.", in: appOut{}, out: okay{}},
+	"POST push/app/test": {about: "Sends the test to the iPhones registered with this token, and says what became of it. Once in five seconds.", out: appTested{}},
 
 	"GET schedules":           {about: "The sessions that begin by themselves.", out: []devapi.Schedule{}},
 	"POST schedules":          {about: "Adds one.", in: devapi.Schedule{}, out: devapi.Schedule{}},
@@ -394,6 +414,14 @@ var description = sync.OnceValue(func() map[string]any {
 		if op.in != nil {
 			one["requestBody"] = map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": shapes.of(reflect.TypeOf(op.in))}}}
 		}
+		if op.proof {
+			one["x-proof"] = "passcode"
+			body := shapes.of(reflect.TypeFor[withProof]())
+			if op.in != nil {
+				body = map[string]any{"allOf": []any{shapes.of(reflect.TypeOf(op.in)), body}}
+			}
+			one["requestBody"] = map[string]any{"required": op.in != nil, "content": map[string]any{"application/json": map[string]any{"schema": body}}}
+		}
 		good := map[string]any{"description": "Done."}
 		status := "200"
 		switch {
@@ -418,6 +446,10 @@ var description = sync.OnceValue(func() map[string]any {
 			good["content"] = map[string]any{"application/json": map[string]any{"schema": is}}
 		}
 		one["responses"] = map[string]any{status: good, "default": map[string]any{"$ref": "#/components/responses/Problem"}}
+		if op.proof {
+			one["responses"].(map[string]any)["403"] = map[string]any{"$ref": "#/components/responses/NeedsPasscode"} //nolint:forcetypeassert // made above
+			one["responses"].(map[string]any)["429"] = map[string]any{"$ref": "#/components/responses/Waits"}         //nolint:forcetypeassert // made above
+		}
 		at := devapi.Version + "/" + strings.ReplaceAll(path, "...}", "}")
 		if paths[at] == nil {
 			paths[at] = map[string]any{}
@@ -437,22 +469,28 @@ var description = sync.OnceValue(func() map[string]any {
 				"token":  map[string]any{"type": "http", "scheme": "bearer", "description": "From Settings, API tokens; it begins with dr_."},
 				"device": map[string]any{"type": "apiKey", "in": "cookie", "name": cookieIn},
 			},
-			"responses": map[string]any{"Problem": map[string]any{
-				"description": "It did not work: a word to act on, and a sentence to show. 401 `sign-in`: the token or the sign-in is over. 429 `wait` and 503 `asleep` have Retry-After, in seconds.",
-				"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
-					"type": "object", "required": []string{"error"},
-					"properties": map[string]any{"error": map[string]any{
-						"type": "object", "required": []string{"code", "message"},
-						"properties": map[string]any{
-							"code":    map[string]any{"type": "string", "enum": []string{devapi.CodeSignIn, devapi.CodeAsleep, devapi.CodeLine, devapi.CodeGone, devapi.CodeRefused, devapi.CodeWrong, devapi.CodeWait, devapi.CodeRex}},
-							"message": map[string]any{"type": "string"},
-						},
-					}},
-				}}},
-			}},
+			"responses": map[string]any{
+				"NeedsPasscode": problem("A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`. Neither ends the token."),
+				"Waits":         problem("Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds."),
+				"Problem":       problem("It did not work: a word to act on, and a sentence to show. 401 `sign-in`: the token or the sign-in is over. 429 `wait` and 503 `asleep` have Retry-After, in seconds.")},
 		},
 	}
 })
+
+// problem is an answer in the one shape that every error has.
+func problem(says string) map[string]any {
+	return map[string]any{"description": says, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+		"type": "object", "required": []string{"error"},
+		"properties": map[string]any{"error": map[string]any{
+			"type": "object", "required": []string{"code", "message"},
+			"properties": map[string]any{
+				"code":    map[string]any{"type": "string", "enum": []string{devapi.CodeSignIn, devapi.CodeAsleep, devapi.CodeLine, devapi.CodeGone, devapi.CodeRefused, devapi.CodeWrong, devapi.CodeWait, devapi.CodeRex, devapi.CodeNeedsProof, devapi.CodeWrongPasscode, devapi.CodeNoPasscode}},
+				"message": map[string]any{"type": "string"},
+				"wrong":   map[string]any{"type": "boolean", "description": "With `wait`, for a passcode that a token sent: whether it was looked at and was wrong, or was not looked at."},
+			},
+		}},
+	}}}}
+}
 
 // Description is what of it is the same everywhere.
 func Description() map[string]any { return copied(description()) }
@@ -460,7 +498,7 @@ func Description() map[string]any { return copied(description()) }
 // describe is the description, with who may ask for each route and the version that runs.
 func (a *API) describe() map[string]any {
 	who := map[string][]map[string][]string{
-		Anyone: {{}}, SignedIn: {{"token": {}}, {"device": {}}}, DeviceOnly: {{"device": {}}},
+		Anyone: {{}}, SignedIn: {{"token": {}}, {"device": {}}}, Proven: {{"token": {}}, {"device": {}}}, DeviceOnly: {{"device": {}}},
 	}
 	all := Description()
 	info := copied(all["info"].(map[string]any)) //nolint:forcetypeassert // made above

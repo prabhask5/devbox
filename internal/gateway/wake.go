@@ -70,7 +70,7 @@ func (g *Gateway) RequestWake(reason string, by api.By) <-chan struct{} {
 	defer g.mu.Unlock()
 	cause := by.Cause
 	if g.wakeDone != nil {
-		g.wakers = append(g.wakers, by.Device) // several may ask for one wake
+		g.wakers = append(g.wakers, by.Knows()) // several may ask for one wake
 		return g.wakeDone
 	}
 	// Before its save a sleep is called off at once, maintenance included; during the save, the
@@ -86,7 +86,7 @@ func (g *Gateway) RequestWake(reason string, by api.By) <-chan struct{} {
 		return closedChan
 	}
 	done := make(chan struct{})
-	g.wakeDone, g.wakers = done, []string{by.Device}
+	g.wakeDone, g.wakers = done, []string{by.Knows()}
 	stopping, maintaining := g.stopDone, g.maintainDone
 	if maintaining != nil {
 		stopping = nil // the sleep sees this wake and does not stop the VM

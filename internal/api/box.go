@@ -278,6 +278,9 @@ func (b *box) listen(ctx context.Context) bool {
 		case "ask-gateway":
 			go b.a.asked(ctx, e.V)
 		default:
+			if e.Kind == "session" {
+				b.a.apps.moved.Store(true)
+			}
 			b.a.Say(e.Kind, e.V)
 		}
 	}

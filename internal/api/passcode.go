@@ -68,39 +68,120 @@ func waitAfter(wrong int) time.Duration {
 	return wait
 }
 
-// right looks at a passcode, and answers itself for one that is not right. One is looked at at a
-// time: each takes 64 MiB.
-func (a *API) right(w http.ResponseWriter, r *http.Request, given string) bool {
+// tried is what became of a passcode that somebody gave.
+type tried struct {
+	right  bool
+	looked bool          // it was looked at: while everybody waits, none is
+	none   bool          // there is none that it could be
+	over   bool          // whoever sent it was let out meanwhile: it says nothing of the passcode
+	wait   time.Duration // before another is looked at
+}
+
+// attempt is who gives one.
+type attempt struct {
+	still func() (bool, error) // whether they are still in; nil: nobody in particular
+	token bool                 // it came with a token, which is told where there is no passcode
+	first bool                 // where there is none it is right: the first is chosen
+}
+
+var errUntold = errors.New("who asks cannot be looked up")
+
+// try looks at a passcode, and counts one that is wrong. One is looked at at a time: each takes
+// 64 MiB, and many at once are no more tries than one after another. That takes time, so whether
+// who gave it may still ask is looked at when its turn has come, and again when it was looked at.
+//
+// `then` is what it was given for, where that is another passcode: done before the next one's turn, so
+// that two changes at once are one after the other, and the second is held to what the first made.
+func (a *API) try(ctx context.Context, given string, by attempt, then func(context.Context) error) (tried, error) {
 	a.tries.Verifying.Lock()
 	defer a.tries.Verifying.Unlock()
-	is, err := a.passcode(r.Context())
+	is, err := a.lookAt(ctx, given, by)
+	if err == nil && is.right && then != nil {
+		err = then(ctx)
+	}
+	if errors.Is(err, errLetOut) {
+		return tried{over: true}, nil
+	}
+	return is, err
+}
+
+var errLetOut = errors.New("whoever asks was let out")
+
+// in is an error for who is not in any more.
+func (by attempt) in() error {
+	if by.still == nil {
+		return nil
+	}
+	switch still, err := by.still(); {
+	case err != nil:
+		return errors.Join(errUntold, err)
+	case !still:
+		return errLetOut
+	}
+	return nil
+}
+
+func (a *API) lookAt(ctx context.Context, given string, by attempt) (tried, error) {
+	if err := by.in(); err != nil {
+		return tried{}, err
+	}
+	is, err := a.passcode(ctx)
 	if err != nil {
-		a.failed(w, r, err)
-		return false
+		return tried{}, err
+	}
+	if is.hash == "" && by.first {
+		return tried{right: true}, nil
+	}
+	if is.hash == "" && by.token {
+		return tried{none: true}, nil
 	}
 	now := a.now()
 	if wait := is.waits(now); wait > 0 {
-		devapi.RefuseFor(w, http.StatusTooManyRequests, devapi.CodeWait, "Too many wrong tries. It waits a while.", wait)
-		return false
+		return tried{wait: wait}, nil
 	}
-	if good, _ := password.Verify(is.hash, given); is.hash == "" || !good {
+	good, _ := password.Verify(is.hash, given)
+	if err := by.in(); err != nil {
+		return tried{}, err
+	}
+	if is.hash == "" || !good {
 		wait := waitAfter(is.wrong + 1)
-		if _, err := a.db.ExecContext(r.Context(), `UPDATE pin SET wrong = wrong + 1, locked = ?`, now.Add(wait).UnixMilli()); err != nil {
-			a.failed(w, r, err)
-			return false
-		}
-		if wait > 0 {
-			devapi.RefuseFor(w, http.StatusUnauthorized, devapi.CodeRefused, "Not that one.", wait)
-		} else {
-			devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeRefused, "Not that one.")
-		}
-		return false
+		_, err := a.db.ExecContext(ctx, `UPDATE pin SET wrong = wrong + 1, locked = ?`, now.Add(wait).UnixMilli())
+		return tried{looked: true, wait: wait}, err
 	}
-	if _, err := a.db.ExecContext(r.Context(), `UPDATE pin SET wrong = 0, locked = 0`); err != nil {
+	_, err = a.db.ExecContext(ctx, `UPDATE pin SET wrong = 0, locked = 0`)
+	return tried{right: err == nil, looked: true}, err
+}
+
+// right looks at a browser's passcode, and answers itself for one that is not right. `in`: for
+// somebody who is signed in, and has to be still.
+func (a *API) right(w http.ResponseWriter, r *http.Request, given string, in bool) bool {
+	var by attempt
+	if in {
+		by.still = a.stillIn(r)
+	}
+	is, err := a.try(r.Context(), given, by, nil)
+	return a.opened(w, r, is, err)
+}
+
+// opened says whether a browser's passcode was right, and answers itself where it was not.
+func (a *API) opened(w http.ResponseWriter, r *http.Request, is tried, err error) bool {
+	switch {
+	case errors.Is(err, errUntold):
+		a.untold(w, r, err)
+	case err != nil:
 		a.failed(w, r, err)
-		return false
+	case is.over:
+		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, signInFirst)
+	case is.right:
+		return true
+	case !is.looked:
+		devapi.RefuseFor(w, http.StatusTooManyRequests, devapi.CodeWait, "Too many wrong tries. It waits a while.", is.wait)
+	case is.wait > 0:
+		devapi.RefuseFor(w, http.StatusUnauthorized, devapi.CodeRefused, "Not that one.", is.wait)
+	default:
+		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeRefused, "Not that one.")
 	}
-	return true
+	return false
 }
 
 type givenPasscode struct {
@@ -111,56 +192,100 @@ type givenPasscode struct {
 // usePasscode signs in with it.
 func (a *API) usePasscode(w http.ResponseWriter, r *http.Request) {
 	body, ok := read[givenPasscode](w, r)
-	if ok && a.right(w, r, body.Passcode) {
+	if ok && a.right(w, r, body.Passcode, false) {
 		a.enter(w, r, browser(r.UserAgent())+", passcode", nil)
 	}
 }
 
 // checkPasscode looks at it for somebody who is in: before it is changed, and for the lock of a
 // device whose passcode was changed on another.
-func (a *API) checkPasscode(w http.ResponseWriter, r *http.Request, _ *visitor) {
+func (a *API) checkPasscode(w http.ResponseWriter, r *http.Request, v *visitor) {
+	if v.isProgram() { // it was looked at, as the token's proof
+		devapi.Write(w, http.StatusOK, struct{}{})
+		return
+	}
 	body, ok := read[givenPasscode](w, r)
-	if ok && a.right(w, r, body.Passcode) {
+	if ok && a.right(w, r, body.Passcode, true) {
 		devapi.Write(w, http.StatusOK, struct{}{})
 	}
 }
 
+const linkIsOver = "The link is over. Run `devbox passcode` on your server for a new one."
+
 // setPasscode chooses it: with a link of the server's, which signs in as well, or signed in, with
-// the one there is.
+// the one there is. A token sends that one as its proof, and changes it for nobody but who knows it.
 func (a *API) setPasscode(w http.ResponseWriter, r *http.Request) {
-	link, v := a.linkIn(r), a.visitor(r)
-	if link == "" && v != nil && v.isProgram() {
-		devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, notForTokens)
+	link, token := a.linkIn(r), bearer(r) != ""
+	v, err := a.visitor(r)
+	if err != nil {
+		a.untold(w, r, err)
 		return
 	}
+	given := ""
+	if token {
+		if v == nil {
+			devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, tokenIsOver)
+			return
+		}
+		var ok bool
+		if given, ok = a.takeProof(w, r); !ok {
+			return
+		}
+		link = "" // (a token signs nobody in)
+	}
 	if link == "" && v == nil {
-		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, "The link is over. Run `devbox passcode` on your server for a new one.")
+		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, linkIsOver)
 		return
 	}
 	body, ok := read[givenPasscode](w, r)
 	if !ok {
 		return
 	}
-	if n := len(body.Passcode); n < leastDigits || n > mostDigits || strings.Trim(body.Passcode, "0123456789") != "" {
-		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, "A passcode is 6 to 12 digits.")
+	fits := func() bool {
+		if n := len(body.Passcode); n < leastDigits || n > mostDigits || strings.Trim(body.Passcode, "0123456789") != "" {
+			devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, "A passcode is 6 to 12 digits.")
+			return false
+		}
+		return true
+	}
+	// A browser hears at once that it does not fit; a token only with the right one.
+	if !token && !fits() {
 		return
 	}
-	if link == "" {
-		is, err := a.passcode(r.Context())
+	by := attempt{still: a.stillIn(r), token: token, first: !token}
+	if link != "" {
+		by = attempt{still: func() (bool, error) { return a.linkIn(r) == link, nil }}
+	}
+	misfit := errors.New("it does not fit")
+	change := func(ctx context.Context) error {
+		if token && !fits() {
+			return misfit
+		}
+		hash, err := password.Hash(body.Passcode)
 		if err != nil {
-			a.failed(w, r, err)
-			return
+			return err
 		}
-		if is.hash != "" && !a.right(w, r, body.Was) {
-			return
+		if err := by.in(); err != nil { // that took its time
+			return err
 		}
+		return a.keepPasscode(ctx, hash, len(body.Passcode), link)
 	}
-	hash, err := password.Hash(body.Passcode)
-	if err == nil {
-		err = a.keepPasscode(r.Context(), hash, len(body.Passcode), link)
+	if !token {
+		given = body.Was
 	}
-	if err != nil {
-		a.failed(w, r, err)
+	var is tried
+	if link != "" {
+		is, err = a.chosenByLink(r.Context(), by, change)
+	} else {
+		is, err = a.try(r.Context(), given, by, change)
+	}
+	switch {
+	case errors.Is(err, misfit): // answered
+		return
+	case link != "" && is.over:
+		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, linkIsOver)
+		return
+	case token && !a.granted(w, r, is, err), !token && !a.opened(w, r, is, err):
 		return
 	}
 	a.Say("settings", nil)
@@ -170,6 +295,20 @@ func (a *API) setPasscode(w http.ResponseWriter, r *http.Request) {
 	}
 	clearCookie(w, cookieLink)
 	a.enter(w, r, browser(r.UserAgent())+", passcode", nil)
+}
+
+// chosenByLink changes it in its turn, for a link that was not used meanwhile: that is its proof.
+func (a *API) chosenByLink(ctx context.Context, by attempt, change func(context.Context) error) (tried, error) {
+	a.tries.Verifying.Lock()
+	defer a.tries.Verifying.Unlock()
+	err := by.in()
+	if err == nil {
+		err = change(ctx)
+	}
+	if errors.Is(err, errLetOut) {
+		return tried{over: true}, nil
+	}
+	return tried{right: err == nil}, err
 }
 
 func (a *API) keepPasscode(ctx context.Context, hash string, digits int, link string) error {

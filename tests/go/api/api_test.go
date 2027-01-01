@@ -116,6 +116,8 @@ type world struct {
 	file     string
 	db       *sql.DB
 	close    func()
+	relays   http.RoundTripper // the way to the relays of iPhone apps; nil is the gateway's own
+	log      *slog.Logger      // nil: said to nobody
 }
 
 func start(t *testing.T) *world {
@@ -143,9 +145,13 @@ func (w *world) open() {
 		w.t.Fatal(err)
 	}
 	w.db = db
+	log := w.log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	w.api, err = api.New(w.t.Context(), api.Options{
-		DB: db, Clock: w.clock, Log: slog.New(slog.DiscardHandler), Devbox: w.box, Version: "2.0.0",
-		Timings: api.Timings{Beat: 50 * time.Millisecond, Again: 5 * time.Millisecond, Longest: 20 * time.Millisecond, Answer: 2 * time.Second, Look: 10 * time.Millisecond, Push: 5 * time.Millisecond}, Web: w.services,
+		DB: db, Clock: w.clock, Log: log, Relays: w.relays, Devbox: w.box, Version: "2.0.0",
+		Timings: api.Timings{Beat: 50 * time.Millisecond, Again: 5 * time.Millisecond, Longest: 20 * time.Millisecond, Answer: 2 * time.Second, Look: 10 * time.Millisecond, Push: 5 * time.Millisecond, Relay: 2 * time.Second, Body: 2 * time.Second}, Web: w.services,
 	})
 	if err != nil {
 		w.t.Fatal(err)

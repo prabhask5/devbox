@@ -67,25 +67,35 @@ func bearer(r *http.Request) string {
 	return key
 }
 
-// visitor is who makes a request, or nil. A cookie counts only at the name it was set for.
-func (a *API) visitor(r *http.Request) *visitor {
+// visitor is who makes a request, or nil. A cookie counts only at the name it was set for. An error says
+// that it cannot be told now, which is not that somebody is out: an app forgets a token that is refused.
+func (a *API) visitor(r *http.Request) (*visitor, error) {
 	if key := bearer(r); key != "" {
 		return a.program(r.Context(), key)
 	}
 	c, err := r.Cookie(cookieIn)
 	if err != nil {
-		return nil
+		return nil, nil //nolint:nilerr // without a cookie it is nobody
 	}
 	host := httpx.RequestHost(r)
 	v := &visitor{hash: digest(c.Value), host: host}
-	v.device, v.until = a.in.find(v.hash+" "+host, func() (device string, until int64, err error) {
+	v.device, v.until, err = a.in.find(v.hash+" "+host, func() (device string, until int64, err error) {
 		err = a.db.QueryRowContext(r.Context(), `SELECT device, until FROM tokens WHERE hash = ? AND host = ?`, v.hash, host).Scan(&device, &until)
 		return device, until, err
 	})
-	if !v.until.After(a.now()) {
-		return nil
+	if err != nil || !v.until.After(a.now()) {
+		return nil, err
 	}
-	return v
+	return v, nil
+}
+
+// untold answers while it cannot be told who asks.
+func (a *API) untold(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	a.log.Error("who asks cannot be looked up", "path", r.URL.Path, "error", err)
+	devapi.RefuseFor(w, http.StatusServiceUnavailable, devapi.CodeLine, "DevRex cannot look up who you are right now. Try again in a moment.", 5*time.Second)
 }
 
 // signIns remembers who is in, so that the editor's every request does not ask the database.
@@ -102,17 +112,20 @@ type signedIn struct {
 
 const signInsMax = 256
 
-func (s *signIns) find(key string, ask func() (string, int64, error)) (string, time.Time) {
+func (s *signIns) find(key string, ask func() (string, int64, error)) (string, time.Time, error) {
 	s.mu.Lock()
 	is, ok := s.all[key]
 	turn := s.turn
 	s.mu.Unlock()
 	if ok {
-		return is.device, is.until
+		return is.device, is.until, nil
 	}
 	device, until, err := ask()
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", time.Time{}, nil
+	}
 	if err != nil {
-		return "", time.Time{}
+		return "", time.Time{}, err
 	}
 	is = signedIn{device, time.UnixMilli(until)}
 	s.mu.Lock()
@@ -123,7 +136,7 @@ func (s *signIns) find(key string, ask func() (string, int64, error)) (string, t
 		}
 		s.all[key] = is
 	}
-	return is.device, is.until
+	return is.device, is.until, nil
 }
 
 // forget has everybody looked up again: a device was removed, or a sign-in renewed.
@@ -137,7 +150,7 @@ func (s *signIns) forget() {
 // SignedIn says whether a request, at DevRex's address or the editor's, is somebody's who is in. A
 // token opens the API and not the editor.
 func (a *API) SignedIn(r *http.Request) bool {
-	v := a.visitor(r)
+	v, _ := a.visitor(r)
 	return v != nil && !v.isProgram()
 }
 
@@ -173,7 +186,11 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, how string, key []b
 	defer tx.Rollback() //nolint:errcheck // after a commit it does nothing
 	// The same browser signing in again is not another device.
 	fresh := true
-	if v := a.visitor(r); v != nil && !v.isProgram() {
+	v, err := a.visitor(r)
+	if err != nil {
+		return err
+	}
+	if v != nil && !v.isProgram() {
 		id, fresh = v.device, false
 		_, err = tx.ExecContext(r.Context(), `UPDATE devices SET how = ?, passkey = ?, seen = ? WHERE id = ?`, how, key, now.UnixMilli(), id)
 	} else {
@@ -281,7 +298,12 @@ func (a *API) whom(p Place) passkey.Party {
 
 func (a *API) getMe(w http.ResponseWriter, r *http.Request) {
 	me := devapi.Me{Version: a.o.Version}
-	if v := a.visitor(r); v != nil {
+	v, err := a.visitor(r)
+	switch {
+	case err != nil:
+		a.untold(w, r, err)
+		return
+	case v != nil:
 		a.seen(w, r, v)
 		me.Device = v.device
 		if !v.isProgram() {
@@ -292,10 +314,10 @@ func (a *API) getMe(w http.ResponseWriter, r *http.Request) {
 			}
 			me.Choose = choose
 		}
-	} else if bearer(r) != "" {
-		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, "This token is no good any more. Make another in Settings, API tokens.")
+	case bearer(r) != "":
+		devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, tokenIsOver)
 		return
-	} else {
+	default:
 		gate, err := a.gate(r)
 		if err != nil {
 			a.failed(w, r, err)
@@ -334,7 +356,7 @@ func read[T any](w http.ResponseWriter, r *http.Request) (v T, ok bool) {
 		err = json.Unmarshal(data, &v)
 	}
 	if err != nil {
-		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, "The request is not whole.")
+		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, notWhole)
 		return v, false
 	}
 	return v, true
@@ -651,7 +673,7 @@ func safeNext(next string) string {
 
 // SignOut signs out whoever makes a request at the editor's address: code-server's own "Sign out".
 func (a *API) SignOut(w http.ResponseWriter, r *http.Request) {
-	if v := a.visitor(r); v != nil {
+	if v, _ := a.visitor(r); v != nil {
 		if err := a.remove(r.Context(), v.device); err != nil {
 			a.log.Warn("a device could not be signed out", "error", err)
 		}
@@ -659,7 +681,16 @@ func (a *API) SignOut(w http.ResponseWriter, r *http.Request) {
 	clearCookie(w, cookieIn)
 }
 
+// signOut signs out whoever asks. An app is signed in by its token: that one is stopped.
 func (a *API) signOut(w http.ResponseWriter, r *http.Request, v *visitor) {
+	if v.isProgram() {
+		if err := a.stop(r.Context(), strings.TrimPrefix(v.device, tokenID)); err != nil {
+			a.failed(w, r, err)
+			return
+		}
+		devapi.Write(w, http.StatusOK, struct{}{})
+		return
+	}
 	if err := a.remove(r.Context(), v.device); err != nil {
 		a.failed(w, r, err)
 		return
@@ -669,7 +700,7 @@ func (a *API) signOut(w http.ResponseWriter, r *http.Request, v *visitor) {
 }
 
 // signOutAll signs every device out, this one too. Tokens go on working.
-func (a *API) signOutAll(w http.ResponseWriter, r *http.Request, _ *visitor) {
+func (a *API) signOutAll(w http.ResponseWriter, r *http.Request, v *visitor) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT id FROM devices`)
 	if err != nil {
 		a.failed(w, r, err)
@@ -695,6 +726,8 @@ func (a *API) signOutAll(w http.ResponseWriter, r *http.Request, _ *visitor) {
 			return
 		}
 	}
-	clearCookie(w, cookieIn)
+	if !v.isProgram() {
+		clearCookie(w, cookieIn)
+	}
 	devapi.Write(w, http.StatusOK, struct{}{})
 }

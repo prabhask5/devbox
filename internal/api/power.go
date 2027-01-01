@@ -13,7 +13,7 @@ import (
 // screen shows, and nothing of what runs or is called in it.
 func (a *API) getPower(w http.ResponseWriter, r *http.Request) {
 	p := a.powerNow()
-	if a.visitor(r) == nil {
+	if v, _ := a.visitor(r); v == nil {
 		p = forAnyone(p)
 	}
 	devapi.Write(w, http.StatusOK, p)
@@ -73,7 +73,7 @@ func (a *API) by(r *http.Request, v *visitor) By {
 	name := a.name(r, v)
 	by := By{Cause: "You, on " + name, Name: name, Device: v.device}
 	if v.isProgram() {
-		by.Name, by.Device = "the API token “"+name+"”", ""
+		by.Name, by.Device, by.App = "the API token “"+name+"”", "", v.device
 	}
 	return by
 }

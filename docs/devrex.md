@@ -60,6 +60,8 @@ An artifact is a Markdown file in `~/artifacts` on the devbox, with every versio
 
 *Settings, Notifications, On this device* turns all of them on or off for the device in your hand, and *Send a test* sends one there at once. Each kind comes at once, batched every 30 minutes, or not at all, at every hour. Nothing is sent about what is in front of you on a screen.
 
+**An iPhone app of DevRex** gets the same ones while it is closed, by the same settings, with nothing to set up on the server: they go through the standards dashboard the app was installed from. They are sealed for your phone, as a browser's are, so neither it nor Apple can read them. Only what stands on the Lock Screen while an agent works, the session's name and what it does, is readable on the way: iOS draws that without asking the app.
+
 **A tap on "devbox is going to sleep" keeps it awake**, as the notification says, until its memory begins to be saved. Later the tap only shows how it stands, and never wakes it. The device you press *Put to sleep* or *Wake* on is told nothing of its own press; your others are. Of several sleeps and wakes only the last one stays on the Lock Screen.
 
 ## Settings
