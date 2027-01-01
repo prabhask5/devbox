@@ -100,6 +100,8 @@ type Options struct {
 	Devrexd string
 	// Web is how DevRex reaches the internet: push services. Nil is directly.
 	Web http.RoundTripper
+	// Relays is how it reaches the relays of iPhone apps. Nil is directly.
+	Relays http.RoundTripper
 }
 
 // Gateway is one running gateway.

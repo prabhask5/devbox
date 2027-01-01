@@ -52,6 +52,31 @@ data: {"n":1205,"k":"session","v":"s-2f1","names":["sessions","sessions/s-2f1"]}
 - `POST /sessions` begins one: the agent, the repository, the branch, the model and its effort. Which models an agent has, with their versions and efforts, is in `GET /agents`.
 - `GET /sessions/{id}/closing` says what closing would lose. Show it before `DELETE /sessions/{id}`.
 
+## Notifications
+
+While the app is closed it is reached through the standards dashboard it was installed from, which has Apple's key. On DevRex's server there is nothing to set up. The app asks that dashboard for an address (*iPhone apps* in [its guide](https://github.com/prabhask5/standards/blob/main/docs/iphone-app.md)), for `push_key` of `GET /instance` as the sender, and gives it to DevRex:
+
+```
+POST /push/app
+{"endpoint": "https://<dashboard>/hooks/apps/push/<43 signs>", "kind": "device",
+ "keys": {"p256dh": "…", "auth": "…"}, "wants": ["needs", "system", "power"]}
+```
+
+- Send it at each launch. The last one counts, whole. `keys` are the app's own, as a browser's subscription has them. `wants` are the kinds that *Settings, Notifications* has; left out, all. It belongs to the API token it came with, and goes with it.
+- `DELETE /push/app` with `{"endpoint": "…"}` forgets it: that is *On this device*, switched off. `rings` in `GET /tokens` says whether an app is notified, as it does of a device in `GET /devices`.
+- `POST /push/test` is *Send a test*, with the page's own answers: `200`, `409` where notifications are off or the phone is not known any more, `502` where it was not taken. `POST /push/app/test` sends the same and says what became of it: in `removed` are the addresses the dashboard did not know any more, for which the app asks for others. Both are `429` within 5 seconds of the last one.
+- What comes, and when, follows the settings, as for a browser. What the app says it shows (`PUT /live/{line}`) and what was pressed in it are not sent to it.
+
+What comes is sealed as Web Push is (`aes128gcm`, RFC 8291). The app's notification service opens it: `title` and `body`, the words a browser gets; `url`, the page it leads to; `kind`, which is `category` and `thread` too; `level`, as iOS names it, where a question of an agent's and a sleep that can still be stopped are `time-sensitive`; and `about`: a later one about the same takes its place. A tap on `/devbox?sleeps=<ms>` calls `POST /power/stay?sleeps=<ms>`.
+
+**A session on the lock screen.** The type is `DevRexActivityAttributes`, with `{"what": "session", "about": "session:s-2f1", "url": "/sessions/s-2f1"}`. The content state, whole each time:
+
+```json
+{"state": "run", "title": "Fix the login", "text": "Running tests", "done": null, "started_at": 1798700400, "ends_at": null, "version": 1798700460000}
+```
+
+`state` is the session's, or `ended` for one that was closed. Read the times as `Int`, not as `Date`, and leave out what has no higher `version` than what is shown. An activity the app starts is registered with `"kind": "activity"` and its `about`, without `keys`; from then on DevRex sends what changes, and the end once the agent rests (`idle`, `fail`, `stop`). With `"kind": "activity_start"`, the push-to-start token's address, DevRex starts one when an agent begins to work. This alone is not sealed.
+
 ## When something goes wrong
 
 Every failure is `{"error": {"code": "…", "message": "…"}}`: a word to act on, and a sentence that can be shown as it is. `429` and `503` come with `Retry-After`, in seconds: ask again no sooner.
@@ -70,4 +95,4 @@ Nothing that changes something is kept for later: with no signal, show that it w
 
 ## What a token may not do
 
-Sign in or out, choose or change the passcode, add or remove a passkey, let a device in or out, make or stop a token, open the editor, or take a browser's notifications. Those are done in DevRex. Notifications to an app of your own go through Apple with a key of yours, which DevRex does not have.
+Sign in or out, choose or change the passcode, add or remove a passkey, let a device in or out, make or stop a token, open the editor, or take a browser's notifications. Those are done in DevRex.

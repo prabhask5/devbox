@@ -61,6 +61,15 @@ type By struct {
 	Cause  string // what the history says: "You, on Mac"
 	Name   string // what a notification says it was by: "Mac", "the schedule “Morning check”"
 	Device string // whose own press it is, and who is told nothing of it; "" for none
+	App    string // the same of an iPhone app or another program: its token, as a visitor's id
+}
+
+// Knows is who need not be told of it: a device, or an app.
+func (b By) Knows() string {
+	if b.Device != "" {
+		return b.Device
+	}
+	return b.App
 }
 
 // Options are what an [API] is made of.
@@ -73,6 +82,9 @@ type Options struct {
 	Timings Timings
 	// Web is how the gateway reaches the internet: push services. Nil is directly.
 	Web http.RoundTripper
+	// Relays is how it reaches the relays of iPhone apps, whose addresses come from the apps. Nil is directly,
+	// and only where such a one may be.
+	Relays http.RoundTripper
 	// Health answers any monitor how the gateway and devbox stand.
 	Health http.Handler
 }
@@ -85,11 +97,13 @@ type Timings struct {
 	Answer  time.Duration // for devrexd to answer a request that is no stream
 	Look    time.Duration // between looks at what is due
 	Push    time.Duration // before a push service is asked again
+	Relay   time.Duration // for the relay of an iPhone app to answer, whatever drips in
+	Body    time.Duration // for a request to arrive whole
 }
 
 // DefaultTimings are the production values.
 func DefaultTimings() Timings {
-	return Timings{Beat: 20 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: 5 * time.Second, Push: 2 * time.Second}
+	return Timings{Beat: 20 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: 5 * time.Second, Push: 2 * time.Second, Relay: appPatience, Body: 30 * time.Second}
 }
 
 // Schema are the API's tables in gateway.db.
@@ -107,6 +121,7 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, v BLOB NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS notices (at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL)`,
+	appsSchema,
 }, live.Schema...)
 
 // API serves /api/v1.
@@ -137,7 +152,10 @@ type API struct {
 	// One look at what is due at a time; when devbox was woken for a schedule, and when devrexd was
 	// last asked to start it.
 	web     *http.Client
-	vapid   *ecdsa.PrivateKey   // of its push notifications
+	vapid   *ecdsa.PrivateKey // of its push notifications
+	apps    apps              // the iPhone apps
+	appsEnd context.Context   // when the gateway stops, those on their way to one have a moment
+	endApps context.CancelFunc
 	lines   map[string]*watched // the open streams, by what "ready" called them
 	pushes  sync.WaitGroup
 	pushing sync.Mutex // guards ended, and that nothing joins pushes once they are waited for
@@ -159,6 +177,12 @@ func New(ctx context.Context, o Options) (*API, error) {
 		lines: map[string]*watched{}, web: &http.Client{Transport: o.Web, Timeout: 30 * time.Second},
 		wokeFor: map[string]time.Time{}, triedFor: map[string]time.Time{},
 	}
+	if o.Relays == nil {
+		o.Relays = a.relayWeb()
+	}
+	a.apps.web = &http.Client{Transport: o.Relays, Timeout: o.Timings.Relay, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	a.apps.slots, a.apps.tests, a.apps.turns = make(chan struct{}, appsAtOnce), map[string]time.Time{}, map[string]*turn{}
+	a.appsEnd, a.endApps = context.WithCancel(context.Background())
 	a.closing, a.endLines = context.WithCancel(context.Background())
 	a.box = newBox(a)
 	a.routes()
@@ -200,6 +224,7 @@ func (a *API) Run(ctx context.Context) {
 			case <-tick.C:
 				a.due(ctx)
 				a.flush(ctx)
+				a.lookActivities(ctx)
 			}
 		}
 	})
@@ -209,7 +234,10 @@ func (a *API) Run(ctx context.Context) {
 	a.pushing.Lock()
 	a.ended = true
 	a.pushing.Unlock()
+	last5 := time.AfterFunc(5*time.Second, a.endApps) // a relay that hangs does not hold up a restart
+	defer last5.Stop()
 	a.pushes.Wait()
+	a.endApps()
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := a.hub.Keep(last); err != nil {
@@ -356,7 +384,10 @@ func (a *API) routes() {
 	own("GET push", a.getPush)
 	own("PUT push", a.setPush)
 	own("DELETE push", a.dropPush)
-	own("POST push/test", a.testPush)
+	in("POST push/test", a.testPush)
+	in("POST push/app", a.ringApp)
+	in("DELETE push/app", a.hushApp)
+	in("POST push/app/test", a.testApp)
 
 	in("GET schedules", a.getSchedules)
 	in("POST schedules", a.putSchedule)

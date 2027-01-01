@@ -1,0 +1,436 @@
+package api_test
+
+import (
+	"bytes"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/prabhask5/devbox/internal/api"
+	"github.com/prabhask5/devbox/internal/devapi"
+	"github.com/prabhask5/devbox/tests/fakes/relay"
+)
+
+// withApp is a DevRex, somebody who is signed in, and an iPhone app with the relay it came from.
+func withApp(t *testing.T) (w *world, b, a *browser, r *relay.Relay, id string) {
+	t.Helper()
+	w = start(t)
+	r = relay.New(t)
+	w.close()
+	w.relays = r
+	w.open()
+	b = w.browser(mac)
+	b.arrive("KEY")
+	a, made := b.app("iPhone app")
+	r.Sender = a.want(200, "GET", "instance", nil)["push_key"].(string)
+	return w, b, a, r, made["id"].(string)
+}
+
+// registers has the app say where it is reached.
+func (b *browser) registers(r *relay.Relay, more map[string]any) string {
+	b.w.t.Helper()
+	at := r.Address()
+	b.want(200, "POST", "push/app", registration(r, at, more))
+	return at
+}
+
+func registration(r *relay.Relay, at string, more map[string]any) map[string]any {
+	in := map[string]any{"endpoint": at}
+	if k := more["kind"]; k == nil || k == "device" {
+		in["keys"] = r.Keys()
+	}
+	for k, v := range more {
+		in[k] = v
+	}
+	return in
+}
+
+func (w *world) phones(where string) (n int) {
+	w.t.Helper()
+	if err := w.db.QueryRowContext(w.t.Context(), `SELECT count(*) FROM app_phones WHERE `+where).Scan(&n); err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+// rings is what the list of tokens says of one.
+func (b *browser) rings(id string) any {
+	b.w.t.Helper()
+	for _, x := range b.want(200, "GET", "tokens", nil)["list"].([]any) {
+		if x := x.(map[string]any); x["id"] == id {
+			return x["rings"]
+		}
+	}
+	return nil
+}
+
+func TestAnIPhoneAppRegistersAndGoesWithItsToken(t *testing.T) {
+	w, b, a, r, id := withApp(t)
+	c, _ := b.app("another")
+	if v := b.want(200, "GET", "push", nil); v["key"] != r.Sender {
+		t.Errorf("a browser is given %v", v)
+	}
+	if b.rings(id) != false {
+		t.Error("it rings before it registered")
+	}
+	// What this gateway does not know is no reason to refuse it: the app may be newer.
+	at := a.registers(r, map[string]any{"wants": []string{"needs", "later"}, "colour": 7})
+	a.want(200, "POST", "push/app", registration(r, at, nil))
+	a.registers(r, map[string]any{"kind": "activity", "about": "session:s1"})
+	if w.phones("1") != 2 || b.rings(id) != true {
+		t.Errorf("%d registrations, and it rings: %v", w.phones("1"), b.rings(id))
+	}
+	key := at[strings.Index(at, "/hooks"):]
+	for _, wrong := range []map[string]any{
+		{"endpoint": "https://web.push.apple.com/x"},
+		{"endpoint": "http://" + relay.Host + key},
+		{"endpoint": "https://" + relay.Host + ":8443" + key},
+		{"endpoint": "https://me@" + relay.Host + key},
+		{"endpoint": "https://127.0.0.1" + key},
+		{"endpoint": "https://2130706433" + key},
+		{"endpoint": "https://localhost" + key},
+		{"endpoint": at + "/x"},
+		{"endpoint": at + "?x=1"},
+		{"keys": nil},
+		{"keys": map[string]string{"p256dh": "x", "auth": "x"}},
+		{"kind": "watch"},
+		{"wants": "needs"},
+		{"wants": make([]string, 51)},
+		{"about": "session:s1"},
+		{"kind": "activity"},
+	} {
+		a.want(400, "POST", "push/app", registration(r, at, wrong))
+	}
+	// A browser has notifications of its own, and one app takes nothing of another's away.
+	b.want(403, "POST", "push/app", registration(r, at, nil))
+	b.want(403, "DELETE", "push/app", map[string]string{"endpoint": at})
+	b.want(403, "POST", "push/app/test", map[string]string{})
+	c.want(200, "DELETE", "push/app", map[string]string{"endpoint": at})
+	if w.phones("1") != 2 {
+		t.Error("another app took it away")
+	}
+	// The oldest of its own go, and nothing of another's; and all of them together have an end.
+	c.registers(r, nil)
+	for range 6 {
+		a.registers(r, nil)
+	}
+	for range 20 {
+		a.registers(r, map[string]any{"kind": "activity", "about": "session:s1"})
+	}
+	if d, s := w.phones("kind = 'device'"), w.phones("kind = 'activity'"); d != 5 || s != 16 {
+		t.Errorf("there are %d and %d", d, s)
+	}
+	last := a.registers(r, nil)
+	for range 200 - w.phones("1") {
+		w.sql(`INSERT INTO app_phones SELECT hex(randomblob(20)), 'activity', '', '', 'null', 'x', app, made FROM app_phones WHERE endpoint = ?`, last)
+	}
+	c.want(409, "POST", "push/app", registration(r, r.Address(), nil))
+	a.want(200, "POST", "push/app", registration(r, last, nil))
+	b.want(200, "DELETE", "tokens/"+id, nil)
+	if n := w.phones("1"); n != 1 {
+		t.Errorf("after the token was stopped there are %d", n)
+	}
+}
+
+// What goes to a browser goes to an iPhone app: the same words, by the same settings, of what it wants.
+func TestAnIPhoneAppIsToldWhatABrowserIsTold(t *testing.T) {
+	w, b, a, r, id := withApp(t)
+	b.takes(onMac)
+	all := a.registers(r, nil)
+	power := a.registers(r, map[string]any{"wants": []string{"power"}})
+
+	w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: "Fix the login", Body: strings.Repeat("<Which> & ", 900), Path: "/sessions/s1", Tag: "s1"})
+	eventually(t, "the question", func() bool { return len(r.Got(all)) == 1 && len(w.services.Got(onMac)) == 1 })
+	g := r.Got(all)[0]
+	body, _ := g.Says["body"].(string)
+	if g.Says["title"] != "Fix the login" || !strings.HasSuffix(body, "…") || g.Size < 1500 || g.Says["url"] != "/sessions/s1" || g.Says["kind"] != "needs" || g.Says["about"] != "s1" || g.Says["thread"] != "needs" || g.Says["category"] != "needs" || g.Says["level"] != "time-sensitive" || len(g.Says) != 8 {
+		t.Errorf("it says %v in %d bytes", g.Says, g.Size)
+	}
+	if h := g.Head; h.Get("TTL") != "43200" || h.Get("Urgency") != "high" || len(h.Get("Topic")) != 24 {
+		t.Errorf("the relay is told %v", h)
+	}
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "devbox is full", Body: "12 GB left", Path: "/devbox", Tag: "full"})
+	eventually(t, "the full disk", func() bool { return len(r.Got(all)) == 2 })
+	if g := r.Got(all)[1]; g.Says["level"] != "active" || g.Head.Get("Urgency") != "normal" {
+		t.Errorf("%v %v", g.Says, g.Head)
+	}
+	w.api.Notify(going("Idle"))
+	eventually(t, "the sleep", func() bool { return len(r.Got(power)) == 1 && len(r.Got(all)) == 3 })
+	if g := r.Got(power)[0]; g.Says["level"] != "time-sensitive" || g.Says["url"] != "/devbox?sleeps=5" || g.Head.Get("TTL") != "3600" {
+		t.Errorf("%v %v", g.Says, g.Head)
+	}
+	// Who pressed it on the phone is not told of it there; the browser is.
+	w.api.Notify(awake("by the phone", "token."+id))
+	eventually(t, "it, on the Mac", func() bool { return len(w.services.Got(onMac)) == 4 })
+	time.Sleep(50 * time.Millisecond)
+	if n := len(r.Got(all)); n != 3 {
+		t.Errorf("the phone that did it was told: %d", n)
+	}
+	// The settings hold, as they do for a browser.
+	b.want(200, "PATCH", "settings", map[string]any{"notify": map[string]string{"needs": "off", "system": "batched", "power": "now"}})
+	w.api.Notify(api.Notice{Kind: api.NoticeNeeds, Title: "x", Body: "x", Path: "/"})
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "one", Body: "x", Path: "/1", Tag: "1"})
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "two", Body: "x", Path: "/2", Tag: "2"})
+	w.clock.Advance(31 * time.Minute)
+	eventually(t, "them together", func() bool { return len(r.Got(all)) == 4 })
+	if said := r.Says(all)[3]; said != "2 notices from devbox | one\ntwo | /devbox" {
+		t.Errorf("together: %s", said)
+	}
+	b.want(200, "DELETE", "tokens/"+id, nil)
+	w.api.Notify(api.Notice{Kind: api.NoticePower, Title: "after", Body: "x", Path: "/devbox"})
+	eventually(t, "it, on the Mac", func() bool { return slices.Contains(w.services.Got(onMac), "after | x | /devbox") })
+	time.Sleep(50 * time.Millisecond)
+	if slices.Contains(r.Says(power), "after | x | /devbox") {
+		t.Error("an app whose token was stopped was notified")
+	}
+}
+
+// The test and the switch of the page reach an app's iPhone, too: the same button, and the same words.
+func TestTheTestAndTheSwitchReachAnApp(t *testing.T) {
+	const test = "Notifications work | This is how DevRex reaches this device. | /settings/notifications"
+	w, b, a, r, id := withApp(t)
+	b.takes(onMac)
+	a.want(409, "POST", "push/test", nil) // it is off
+	again := func() { w.sql(`UPDATE api_tokens SET name = name`); time.Sleep(testPause) }
+	again()
+	at := a.registers(r, map[string]any{"wants": []string{}})
+	a.want(200, "POST", "push/test", nil)
+	if got := r.Says(at); !slices.Equal(got, []string{test}) || len(w.services.Got(onMac)) != 0 {
+		t.Errorf("the phone got %v, and the Mac %v", got, w.services.Got(onMac))
+	}
+	if got := r.Got(at)[0].Says; got["kind"] != "test" {
+		t.Errorf("%v", got)
+	}
+	// One at once is enough, by either address.
+	if status, _, head := a.raw("POST", "push/app/test", nil); status != 429 || head.Get("Retry-After") != "5" {
+		t.Errorf("a second one at once: %d", status)
+	}
+	again()
+	if v := a.want(200, "POST", "push/app/test", nil); v["sent"] != 1.0 || v["error"] != nil {
+		t.Errorf("%v", v)
+	}
+	again()
+	r.Answers(at, 503)
+	a.want(502, "POST", "push/test", nil)
+	again()
+	r.Answers(at, 410)
+	a.want(409, "POST", "push/test", nil)
+	if b.rings(id) != false {
+		t.Error("a phone that is no more still rings, the list says")
+	}
+	// The switch: off, and nothing comes; on, and it does.
+	at = a.registers(r, nil)
+	if b.rings(id) != true {
+		t.Error("it is on, and the list says no")
+	}
+	a.want(200, "DELETE", "push/app", map[string]string{"endpoint": at})
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "x", Body: "x", Path: "/"})
+	eventually(t, "it, on the Mac", func() bool { return len(w.services.Got(onMac)) == 1 })
+	time.Sleep(50 * time.Millisecond)
+	if b.rings(id) != false || len(r.Got(at)) != 0 {
+		t.Error("it is off, and rings")
+	}
+}
+
+const testPause = 5100 * time.Millisecond
+
+// kept is a log that a test reads.
+type kept struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *kept) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *kept) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestWhatTheRelayAnswersIsTakenForWhatItSays(t *testing.T) {
+	log := &kept{}
+	w, _, a, r, _ := withApp(t)
+	w.log = slog.New(slog.NewTextHandler(log, nil))
+	w.again()
+	for name, c := range map[string]struct {
+		answers      []int
+		asked, stays int
+	}{
+		"taken":            {nil, 1, 1},
+		"busy at first":    {[]int{429, 500, 503}, 4, 1},
+		"busy all along":   {[]int{503, 503, 503, 503}, 4, 1},
+		"gone":             {[]int{410}, 1, 0},
+		"not known":        {[]int{404}, 1, 0},
+		"refused for good": {[]int{403}, 1, 1},
+		"Apple refuses it": {[]int{502}, 1, 1},
+		"sent on":          {[]int{307}, 1, 1},
+	} {
+		at := a.registers(r, nil)
+		r.Answers(at, c.answers...)
+		w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: name, Body: "x", Path: "/", Tag: name})
+		there := func() int { return w.phones("endpoint = '" + at + "'") }
+		eventually(t, name, func() bool { return len(r.Got(at)) >= c.asked && there() == c.stays })
+		time.Sleep(20 * time.Millisecond)
+		if got := len(r.Got(at)); got != c.asked {
+			t.Errorf("%s: it was asked %d times", name, got)
+		}
+		a.want(200, "DELETE", "push/app", map[string]string{"endpoint": at})
+	}
+	if text := log.String(); !strings.Contains(text, "the relay of the app answered 403") || strings.Contains(text, "hooks/apps/push") || strings.Contains(text, "vapid") {
+		t.Errorf("the log says %s", text)
+	}
+}
+
+// A relay that hangs holds up neither the other phones nor a browser, also for what is told in order: the
+// sleep, and the wake after it.
+func TestAPhoneThatHangsHoldsUpNothingElse(t *testing.T) {
+	w, b, a, r, _ := withApp(t)
+	b.takes(onMac)
+	bad, good := a.registers(r, nil), a.registers(r, nil)
+	r.Answers(bad, relay.Hangs, relay.Hangs, relay.Hangs, relay.Hangs)
+	began := time.Now()
+	w.api.Notify(going("Idle"))
+	eventually(t, "it hangs", func() bool { return len(r.Got(bad)) == 1 })
+	w.api.Notify(awake("by the Mac", ""))
+	eventually(t, "both, on the others", func() bool { return len(r.Got(good)) == 2 && len(w.services.Got(onMac)) == 2 })
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("the others waited %s for the one that hangs", took)
+	}
+	// On that phone the wake comes after the sleep, which is not tried any more.
+	eventually(t, "the wake, on the one that hung", func() bool { return len(r.Got(bad)) >= 2 })
+	time.Sleep(50 * time.Millisecond)
+	got := r.Got(bad)
+	if last := got[len(got)-1]; !strings.Contains(last.Says["title"].(string), "awake") {
+		t.Errorf("the last on that phone is %v", last.Says)
+	}
+	// And a stop of the gateway does not wait for it.
+	r.Answers(bad, relay.Hangs, relay.Hangs, relay.Hangs, relay.Hangs)
+	w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "x", Body: "x", Path: "/"})
+	eventually(t, "it hangs again", func() bool { return len(r.Got(bad)) > len(got) })
+	began = time.Now()
+	w.again()
+	if took := time.Since(began); took > 7*time.Second {
+		t.Errorf("the gateway took %s to stop", took)
+	}
+}
+
+// Many that hang take the workers there are, and no more; a browser notices nothing.
+func TestTheWorkersForAppsAreBounded(t *testing.T) {
+	w, b, a, r, _ := withApp(t)
+	b.takes(onMac)
+	at := a.registers(r, nil)
+	r.Answers(at, slices.Repeat([]int{relay.Hangs}, 200)...)
+	for range 60 {
+		w.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: "x", Body: "x", Path: "/"})
+	}
+	eventually(t, "all, on the Mac", func() bool { return len(w.services.Got(onMac)) == 60 })
+	if n := len(r.Got(at)); n > 32 {
+		t.Errorf("%d are on their way at once", n)
+	}
+}
+
+// The name of a relay leads to nothing on this machine, and into this network only within the family of
+// DevRex's own.
+func TestARelayIsNoWayIn(t *testing.T) {
+	own := []string{"dev.example.com", "dev.home"}
+	for at, may := range map[string][2]bool{ // for a stranger's name, and for one of the family
+		"203.0.113.9": {true, true}, "2001:db8::1": {true, true}, "192.168.1.10": {false, true}, "10.0.0.1": {false, true}, "100.100.1.2": {false, true}, "fd00::1": {false, true},
+		"127.0.0.1": {}, "::1": {}, "0.0.0.0": {}, "::": {}, "169.254.169.254": {}, "fe80::1": {}, "224.0.0.1": {}, "255.255.255.255": {},
+	} {
+		ip := netip.MustParseAddr(at)
+		if got := [2]bool{api.MayCall(ip, "ci.example.org", own), api.MayCall(ip, "CI.example.com", own)}; got != may {
+			t.Errorf("%s: %v", at, got)
+		}
+	}
+	if api.MayCall(netip.MustParseAddr("192.168.1.1"), "router.home", own) {
+		t.Error("a name of one part is taken for a family")
+	}
+	// The real way there: a name that leads to this machine is not called, whatever listens there.
+	w := start(t)
+	b := w.browser(mac)
+	b.arrive("KEY")
+	a, _ := b.app("iPhone app")
+	r := relay.New(t)
+	in := registration(r, strings.Replace(r.Address(), relay.Host, "localhost.localdomain", 1), nil)
+	a.want(200, "POST", "push/app", in)
+	if v := a.want(200, "POST", "push/app/test", nil); v["failed"] != 1.0 || v["error"] != "The relay of the app cannot be reached." {
+		t.Errorf("%v", v)
+	}
+}
+
+// A session stands on the lock screen while its agent is at work, and says at the end how it ended.
+func TestASessionStandsOnTheLockScreen(t *testing.T) {
+	w, _, a, r, _ := withApp(t)
+	d := w.devrexd()
+	var mu sync.Mutex
+	sessions := []devapi.Session{{ID: "s1", Title: "Fix the login", State: devapi.Working, Status: "Thinking", Started: 5000}, {ID: "s2", Title: "At rest", State: devapi.Idle}}
+	set := func(all ...devapi.Session) {
+		mu.Lock()
+		sessions = all
+		mu.Unlock()
+		d.said <- `{"k":"session","v":{"id":"s1"}}`
+	}
+	w.inner.HandleFunc("GET /sessions", func(rw http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		devapi.Write(rw, http.StatusOK, sessions)
+	})
+	starts := a.registers(r, map[string]any{"kind": "activity_start", "wants": []string{"session"}})
+	none := a.registers(r, map[string]any{"kind": "activity_start", "wants": []string{}})
+	shown := a.registers(r, map[string]any{"kind": "activity", "about": "session:s1"})
+	time.Sleep(50 * time.Millisecond)
+	if len(r.Got(shown)) != 0 {
+		t.Fatal("something was read of a devbox that sleeps")
+	}
+	w.box.set("awake")
+	w.api.PowerChanged()
+	eventually(t, "how it stands", func() bool { return len(r.Got(shown)) == 1 })
+	first := r.Got(shown)[0]
+	is := first.Says["content-state"].(map[string]any)
+	if first.Says["event"] != "update" || is["state"] != "run" || is["title"] != "Fix the login" || is["text"] != "Thinking" || is["started_at"] != 5.0 || is["ends_at"] != nil {
+		t.Errorf("it shows %v", first.Says)
+	}
+	if h := first.Head; h.Get("Urgency") != "high" || h.Get("TTL") != "600" {
+		t.Errorf("the relay is told %v", h)
+	}
+	if len(r.Got(starts)) != 0 {
+		t.Error("what was at work before the first look was started")
+	}
+	// What is only another step waits; another session begins at once, where the app lets it.
+	set(devapi.Session{ID: "s1", Title: "Fix the login", State: devapi.Working, Status: "Running tests", Started: 5000}, devapi.Session{ID: "s2", Title: "At rest", State: devapi.Working, Status: "Starting"})
+	eventually(t, "the start", func() bool { return len(r.Got(starts)) == 1 })
+	start := r.Got(starts)[0].Says
+	if start["event"] != "start" || start["attributes-type"] != "DevRexActivityAttributes" || start["attributes"].(map[string]any)["about"] != "session:s2" || start["attributes"].(map[string]any)["url"] != "/sessions/s2" || start["alert"].(map[string]any)["title"] != "At rest" {
+		t.Errorf("it starts with %v", start)
+	}
+	if n := len(r.Got(shown)); n != 1 {
+		t.Errorf("another step came at once: %d", n)
+	}
+	w.clock.Advance(16 * time.Second)
+	eventually(t, "the other step", func() bool { return len(r.Got(shown)) == 2 })
+	if g := r.Got(shown)[1]; g.Head.Get("Urgency") != "normal" || g.Says["content-state"].(map[string]any)["text"] != "Running tests" {
+		t.Errorf("%v", g.Says)
+	}
+	// It asks: that is said at once. It is done: the end, and the activity is forgotten.
+	set(devapi.Session{ID: "s1", Title: "Fix the login", State: devapi.Asking, Status: "Waiting on you", Started: 5000})
+	eventually(t, "the question", func() bool { return len(r.Got(shown)) == 3 })
+	set(devapi.Session{ID: "s1", Title: "Fix the login", State: devapi.Idle, Status: "Finished", Started: 5000})
+	eventually(t, "the end", func() bool { return len(r.Got(shown)) == 4 })
+	end := r.Got(shown)[3].Says
+	if end["event"] != "end" || end["content-state"].(map[string]any)["state"] != "idle" || end["dismissal-date"].(float64)-end["timestamp"].(float64) != 300 {
+		t.Errorf("it ends with %v", end)
+	}
+	if left := w.phones("kind = 'activity'"); left != 0 || len(r.Got(none)) != 0 {
+		t.Errorf("%d activities are left", left)
+	}
+}

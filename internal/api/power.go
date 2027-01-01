@@ -73,7 +73,7 @@ func (a *API) by(r *http.Request, v *visitor) By {
 	name := a.name(r, v)
 	by := By{Cause: "You, on " + name, Name: name, Device: v.device}
 	if v.isProgram() {
-		by.Name, by.Device = "the API token “"+name+"”", ""
+		by.Name, by.Device, by.App = "the API token “"+name+"”", "", v.device
 	}
 	return by
 }

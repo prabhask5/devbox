@@ -179,6 +179,7 @@ type Instance struct {
 	APIVersion int    `json:"api_version"`
 	Configured bool   `json:"configured"` // somebody can sign in
 	Power      string `json:"power"`      // whether devbox is there: Power's state
+	PushKey    string `json:"push_key"`   // what an iPhone app names to its relay: only who signs with it reaches the phone
 }
 
 // Device is one that is signed in.
@@ -208,6 +209,7 @@ type Token struct {
 	Start string `json:"start"` // how it begins, to tell one from another
 	Made  int64  `json:"made"`
 	Seen  int64  `json:"seen,omitempty"` // when it was last used; 0: never
+	Rings bool   `json:"rings"`          // notifications go to the iPhone of its app
 }
 
 // NewToken is one that was just made: the only time all of it is shown.

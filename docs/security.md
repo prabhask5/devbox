@@ -29,6 +29,8 @@ devbox puts a machine with your code, your credentials and your agents on the in
 
 devbox keeps few: the gateway's key for the devbox, the sign-ins as hashes, and the key of the notifications in `/var/lib/devbox/gateway/`, readable by the gateway alone; a GitHub token you gave in `/etc/devbox/github-token` (mode 0600); and in the devbox, the keys of your connections in a file only you can read, which agents use through devbox and never see.
 
+An app with a token can have its notifications sent to an address at a standards dashboard. Only an address of that shape is called, over HTTPS, never one of this server itself, and one of your own network only under the domain DevRex is under, so a token opens no way into the rest of your network.
+
 Secrets are never in logs, `--json` output, status endpoints, the generated context, or error messages. In the code they are a type that prints as `***` however it is formatted, and tests look for each secret in every output.
 
 ## What the tests hold

@@ -68,6 +68,93 @@
         ],
         "type": "object"
       },
+      "AppIn": {
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/AppKeys"
+          },
+          "kind": {
+            "enum": [
+              "device",
+              "activity",
+              "activity_start"
+            ],
+            "type": "string"
+          },
+          "wants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "type": "object"
+      },
+      "AppKeys": {
+        "properties": {
+          "auth": {
+            "type": "string"
+          },
+          "p256dh": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "auth",
+          "p256dh"
+        ],
+        "type": "object"
+      },
+      "AppOut": {
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "type": "object"
+      },
+      "AppTested": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          },
+          "sent": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "error",
+          "failed",
+          "removed",
+          "sent"
+        ],
+        "type": "object"
+      },
       "ArtifactInfo": {
         "properties": {
           "by": {
@@ -896,6 +983,9 @@
           "power": {
             "type": "string"
           },
+          "push_key": {
+            "type": "string"
+          },
           "version": {
             "type": "string"
           }
@@ -905,6 +995,7 @@
           "configured",
           "name",
           "power",
+          "push_key",
           "version"
         ],
         "type": "object"
@@ -1230,6 +1321,9 @@
           "name": {
             "type": "string"
           },
+          "rings": {
+            "type": "boolean"
+          },
           "seen": {
             "type": "integer"
           },
@@ -1247,6 +1341,7 @@
           "id",
           "made",
           "name",
+          "rings",
           "start",
           "token",
           "url"
@@ -1255,6 +1350,17 @@
       },
       "Nothing": {
         "properties": {},
+        "type": "object"
+      },
+      "Okay": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
         "type": "object"
       },
       "Option": {
@@ -2019,6 +2125,9 @@
           "name": {
             "type": "string"
           },
+          "rings": {
+            "type": "boolean"
+          },
           "seen": {
             "type": "integer"
           },
@@ -2030,6 +2139,7 @@
           "id",
           "made",
           "name",
+          "rings",
           "start"
         ],
         "type": "object"
@@ -4587,6 +4697,111 @@
         "summary": "Sends notifications to this browser."
       }
     },
+    "/api/v1/push/app": {
+      "delete": {
+        "operationId": "deletePushApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppOut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Okay"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "It is not reached there any more. Also right where it never was."
+      },
+      "post": {
+        "operationId": "postPushApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Okay"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "An iPhone app says where it is reached while it is closed: the address that the standards dashboard it was installed from gave it. Only with an API token, which it goes with. Send it at each launch: the last one counts. `kind`: device, notifications (what it is when left out), with the `keys` they are sealed with; activity, one Live Activity that is shown, with its `about`; activity_start, lets DevRex start them. `wants` are the kinds of notifications (needs, system, power), or for activity_start `session`; left out, all."
+      }
+    },
+    "/api/v1/push/app/test": {
+      "post": {
+        "operationId": "postPushAppTest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTested"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Sends the test to the iPhones registered with this token, and says what became of it. Once in five seconds."
+      }
+    },
     "/api/v1/push/test": {
       "post": {
         "operationId": "postPushTest",
@@ -4607,10 +4822,13 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "Sends one to this browser, and answers whether its push service took it."
+        "summary": "Sends one to this device, a browser or the iPhone of an app, and answers whether its push service took it."
       }
     },
     "/api/v1/repos": {

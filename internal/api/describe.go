@@ -30,8 +30,13 @@ func (a *API) getInstance(w http.ResponseWriter, r *http.Request) {
 		a.failed(w, r, err)
 		return
 	}
+	push, err := a.pushPublic(r.Context())
+	if err != nil {
+		a.failed(w, r, err)
+		return
+	}
 	devapi.Write(w, http.StatusOK, devapi.Instance{
-		Name: "DevRex", Version: a.o.Version, APIVersion: APIVersion, Configured: key || code.hash != "", Power: a.o.Devbox.Power().State,
+		Name: "DevRex", Version: a.o.Version, APIVersion: APIVersion, Configured: key || code.hash != "", Power: a.o.Devbox.Power().State, PushKey: push,
 	})
 }
 
@@ -276,7 +281,13 @@ var described = map[string]operation{
 	"GET push":       {about: "The key a browser subscribes to notifications with.", out: map[string]string{}},
 	"PUT push":       {about: "Sends notifications to this browser.", in: map[string]any{}, out: nothing{}},
 	"DELETE push":    {about: "Sends none to it any more.", out: nothing{}},
-	"POST push/test": {about: "Sends one to this browser, and answers whether its push service took it.", out: nothing{}},
+	"POST push/test": {about: "Sends one to this device, a browser or the iPhone of an app, and answers whether its push service took it.", out: nothing{}},
+	"POST push/app": {
+		about: "An iPhone app says where it is reached while it is closed: the address that the standards dashboard it was installed from gave it. Only with an API token, which it goes with. Send it at each launch: the last one counts. `kind`: device, notifications (what it is when left out), with the `keys` they are sealed with; activity, one Live Activity that is shown, with its `about`; activity_start, lets DevRex start them. `wants` are the kinds of notifications (needs, system, power), or for activity_start `session`; left out, all.",
+		in:    appIn{}, out: okay{},
+	},
+	"DELETE push/app":    {about: "It is not reached there any more. Also right where it never was.", in: appOut{}, out: okay{}},
+	"POST push/app/test": {about: "Sends the test to the iPhones registered with this token, and says what became of it. Once in five seconds.", out: appTested{}},
 
 	"GET schedules":           {about: "The sessions that begin by themselves.", out: []devapi.Schedule{}},
 	"POST schedules":          {about: "Adds one.", in: devapi.Schedule{}, out: devapi.Schedule{}},

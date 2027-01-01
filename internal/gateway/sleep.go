@@ -79,7 +79,7 @@ func (g *Gateway) sleep(reason string, asked *api.By, maintain, force bool) <-ch
 	g.sleepsFor = 0
 	switch {
 	case asked != nil:
-		g.tellGoing("Put to sleep by "+asked.Name+".", asked.Device)
+		g.tellGoing("Put to sleep by "+asked.Name+".", asked.Knows())
 	case warned != nil:
 		g.sleepsFor = warned.SleepsAt // which its notification still calls off, until the save
 	}

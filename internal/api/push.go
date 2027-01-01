@@ -211,17 +211,22 @@ func (a *API) proof(ctx context.Context, endpoint string) (string, error) {
 }
 
 func (a *API) getPush(w http.ResponseWriter, r *http.Request, _ *visitor) {
-	key, err := a.pushKey(r.Context())
+	public, err := a.pushPublic(r.Context())
 	if err != nil {
 		a.failed(w, r, err)
 		return
+	}
+	devapi.Write(w, http.StatusOK, map[string]string{"key": public})
+}
+
+// pushPublic is DevRex's own key, as a browser makes its address with it.
+func (a *API) pushPublic(ctx context.Context) (string, error) {
+	key, err := a.pushKey(ctx)
+	if err != nil {
+		return "", err
 	}
 	public, err := key.PublicKey.Bytes()
-	if err != nil {
-		a.failed(w, r, err)
-		return
-	}
-	devapi.Write(w, http.StatusOK, map[string]string{"key": base64.RawURLEncoding.EncodeToString(public)})
+	return base64.RawURLEncoding.EncodeToString(public), err
 }
 
 func (a *API) setPush(w http.ResponseWriter, r *http.Request, v *visitor) {
@@ -254,9 +259,27 @@ func (a *API) dropPush(w http.ResponseWriter, r *http.Request, v *visitor) {
 	devapi.Write(w, http.StatusOK, struct{}{})
 }
 
+// What a device hears that got no test.
+const (
+	notOn    = "Notifications are off on this device."
+	notKnown = "The push service no longer knows this device. Switch notifications on again."
+	notTaken = "The push service did not take it. Try again in a moment."
+)
+
+// topicOf is what a notification is about, as a push service takes it: a newer one takes its place there
+// too.
+func topicOf(about string) string {
+	sum := sha256.Sum256([]byte(about))
+	return base64.RawURLEncoding.EncodeToString(sum[:18])
+}
+
 // testPush sends one to the device that asks, whatever the settings say of the kinds, and waits for what
 // its push service answers.
 func (a *API) testPush(w http.ResponseWriter, r *http.Request, v *visitor) {
+	if v.isProgram() {
+		a.testPushOfApp(w, r, strings.TrimPrefix(v.device, tokenID))
+		return
+	}
 	var data string
 	if err := a.db.QueryRowContext(r.Context(), `SELECT push FROM devices WHERE id = ?`, v.device).Scan(&data); err != nil {
 		a.failed(w, r, err)
@@ -264,21 +287,20 @@ func (a *API) testPush(w http.ResponseWriter, r *http.Request, v *visitor) {
 	}
 	var s subscription
 	if data == "" || json.Unmarshal([]byte(data), &s) != nil {
-		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, "Notifications are off on this device.")
+		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, notOn)
 		return
 	}
-	n := Notice{Kind: NoticeNeeds, Title: "Notifications work", Body: "This is how DevRex reaches this device.", Path: "/settings/notifications", Tag: "test"}
-	err := a.deliver(r.Context(), s, n, func() bool { return true })
+	err := a.deliver(r.Context(), s, theTest, always)
 	switch {
 	case errors.Is(err, errPushGone):
 		if _, err := a.db.ExecContext(r.Context(), `UPDATE devices SET push = '' WHERE id = ?`, v.device); err != nil {
 			a.failed(w, r, err)
 			return
 		}
-		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, "The push service no longer knows this device. Switch notifications on again.")
+		devapi.Refuse(w, http.StatusConflict, devapi.CodeRefused, notKnown)
 	case err != nil:
 		a.log.Warn("the test notification was not sent", "device", v.device, "error", err)
-		devapi.Refuse(w, http.StatusBadGateway, devapi.CodeRefused, "The push service did not take it. Try again in a moment.")
+		devapi.Refuse(w, http.StatusBadGateway, devapi.CodeRefused, notTaken)
 	default:
 		devapi.Write(w, http.StatusOK, struct{}{})
 	}
@@ -433,11 +455,6 @@ func summary(kind string, list []Notice) Notice {
 func (a *API) push(n Notice, counts func() bool) {
 	ctx, done := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer done()
-	rows, err := a.db.QueryContext(ctx, `SELECT id, push FROM devices WHERE push <> ''`)
-	if err != nil {
-		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
-		return
-	}
 	type to struct {
 		id string
 		s  subscription
@@ -448,6 +465,12 @@ func (a *API) push(n Notice, counts func() bool) {
 		knows = append(slices.Clone(knows), a.showing("/devbox")...)
 	}
 	n.Knows, n.Later = nil, nil
+	a.ringApps(ctx, n, knows, counts) // before the browsers' rows are open: two lists at once wait for each other's connection
+	rows, err := a.db.QueryContext(ctx, `SELECT id, push FROM devices WHERE push <> ''`)
+	if err != nil {
+		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
+		return
+	}
 	var all []to
 	for rows.Next() {
 		var t to
@@ -532,8 +555,7 @@ func (a *API) deliver(ctx context.Context, s subscription, n Notice, counts func
 		req.Header.Set("TTL", fmt.Sprint(int(lasts.Seconds())))
 		req.Header.Set("Urgency", urgency)
 		if n.Tag != "" {
-			sum := sha256.Sum256([]byte(n.Tag))
-			req.Header.Set("Topic", base64.RawURLEncoding.EncodeToString(sum[:18]))
+			req.Header.Set("Topic", topicOf(n.Tag))
 		}
 		resp, err := a.web.Do(req)
 		if err != nil {

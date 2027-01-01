@@ -36,7 +36,7 @@ func (a *API) program(ctx context.Context, key string) *visitor {
 }
 
 func (a *API) getTokens(w http.ResponseWriter, r *http.Request, _ *visitor) {
-	rows, err := a.db.QueryContext(r.Context(), `SELECT id, name, start, made, seen FROM api_tokens ORDER BY made DESC`)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT id, name, start, made, seen, EXISTS (SELECT 1 FROM app_phones WHERE app = api_tokens.id AND kind = 'device') FROM api_tokens ORDER BY made DESC`)
 	if err != nil {
 		a.failed(w, r, err)
 		return
@@ -45,7 +45,7 @@ func (a *API) getTokens(w http.ResponseWriter, r *http.Request, _ *visitor) {
 	list := []devapi.Token{}
 	for rows.Next() {
 		var t devapi.Token
-		if err := rows.Scan(&t.ID, &t.Name, &t.Start, &t.Made, &t.Seen); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Start, &t.Made, &t.Seen, &t.Rings); err != nil {
 			a.failed(w, r, err)
 			return
 		}
