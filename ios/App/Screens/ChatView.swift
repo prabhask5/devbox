@@ -55,7 +55,7 @@ struct ChatView: View {
     .scrollPosition($at)
     .scrollIndicators(.hidden)
     .scrollDismissesKeyboard(.interactively)
-    .dissolves(foot: under + 24)
+    .dissolves(keys: true, foot: under + 24)
     .ignoresSafeArea(.container)
     .onScrollGeometryChange(for: Bool.self) {
       $0.contentSize.height - $0.visibleRect.maxY < 60

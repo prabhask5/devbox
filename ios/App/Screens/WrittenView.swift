@@ -179,28 +179,31 @@ struct CodeBlock: View {
   }
 }
 
-/// A table whose columns find their own width.
+/// A table whose columns find their own width: they share the card where there is room, and else it is moved sideways.
 struct TableView: View {
   let rows: [[String]]
   var body: some View {
-    ScrollView(.horizontal) {
-      Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 0) {
-        ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-          GridRow {
-            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-              WordsView(line: cell, size: 14.5, weight: i == 0 ? .semibold : .regular)
-                .frame(maxWidth: 260, alignment: .leading).padding(.vertical, 9)
-            }
-          }
-          if i < rows.count - 1 {
-            Rectangle().fill(Ink.line).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+    ViewThatFits(in: .horizontal) {
+      grid(most: .infinity)
+      ScrollView(.horizontal) { grid(most: 260) }.scrollIndicators(.hidden)
+    }
+    .card(18)
+  }
+  private func grid(most: Double) -> some View {
+    Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 0) {
+      ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+        GridRow {
+          ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+            WordsView(line: cell, size: 14.5, weight: i == 0 ? .semibold : .regular)
+              .frame(maxWidth: most, alignment: .leading).padding(.vertical, 9)
           }
         }
+        if i < rows.count - 1 {
+          Rectangle().fill(Ink.line).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+        }
       }
-      .padding(.horizontal, 14)
     }
-    .scrollIndicators(.hidden)
-    .card(18)
+    .padding(.horizontal, 14)
   }
 }
 
@@ -266,7 +269,11 @@ struct Picture: View {
 /// Lines that came and went.
 struct DiffView: View {
   let lines: [DiffLine]
+  @State private var room = 340.0
+  /// (lines that are made as they are seen can't say how wide the longest is: each letter is as wide as the next)
+  private let letter = 7.6
   var body: some View {
+    let longest = lines.reduce(0) { max($0, $1.text.count) }
     ScrollView(.horizontal) {
       LazyVStack(alignment: .leading, spacing: 0) {
         ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
@@ -274,13 +281,18 @@ struct DiffView: View {
             .font(Letters.font(12.5, .medium, .code)).lineLimit(1)
             .foregroundStyle(line.what == .place ? Ink.faint : Ink.text)
             .padding(.horizontal, 12).frame(height: 21)
-            .frame(minWidth: 340, maxWidth: .infinity, alignment: .leading)
+            .frame(width: max(room, Double(longest + 2) * letter + 24), alignment: .leading)
             .background(
               line.what == .added ? Ink.added : line.what == .removed ? Ink.removed : .clear)
         }
       }
     }
     .scrollIndicators(.hidden)
+    .onGeometryChange(for: Double.self) {
+      $0.size.width
+    } action: {
+      room = $0
+    }
     .accessibilityElement(children: .combine)
   }
 }

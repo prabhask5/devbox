@@ -66,7 +66,7 @@ struct Page<End: View, Tools: View, Content: View>: View {
     .scrollPosition($at)
     .scrollIndicators(.hidden)
     .scrollDismissesKeyboard(.interactively)
-    .dissolves(foot: desk.top.place.hasBar ? 118 : foot > 0 ? foot + 30 : 0)
+    .dissolves(keys: isInner, foot: desk.top.place.hasBar ? 118 : foot > 0 ? foot + 30 : 0)
     .ignoresSafeArea(.container)
     .onScrollGeometryChange(for: Double.self) {
       $0.contentOffset.y + $0.contentInsets.top
@@ -147,9 +147,13 @@ struct Blocks<Content: View>: View {
 
 extension View {
   /// What scrolls dissolves before the clock and before what floats at the foot, so that no words stand under glass.
-  func dissolves(foot: Double = 0) -> some View { modifier(Dissolving(foot: foot)) }
+  /// Nor under the round keys at its top, where it has them.
+  func dissolves(keys: Bool, foot: Double = 0) -> some View {
+    modifier(Dissolving(keys: keys, foot: foot))
+  }
 }
 private struct Dissolving: ViewModifier {
+  let keys: Bool
   let foot: Double
   @Environment(\.screen) private var screen
   func body(content: Content) -> some View {
@@ -159,11 +163,11 @@ private struct Dissolving: ViewModifier {
         LinearGradient(
           stops: [
             .init(color: Ink.page, location: 0),
-            .init(color: Ink.page.opacity(0.9), location: 0.62),
+            .init(color: Ink.page.opacity(0.94), location: keys ? 0.72 : 0.62),
             .init(color: Ink.page.opacity(0), location: 1),
           ], startPoint: .top, endPoint: .bottom
         )
-        .frame(height: screen.top + 8).allowsHitTesting(false).ignoresSafeArea()
+        .frame(height: screen.top + (keys ? 62 : 8)).allowsHitTesting(false).ignoresSafeArea()
       }
       .overlay(alignment: .bottom) {
         if foot > 0 {

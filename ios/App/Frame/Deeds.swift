@@ -105,7 +105,9 @@ extension Desk {
       "Put devbox to sleep?",
       work.isEmpty
         ? "Nothing is at work. Everything goes on where it was when it wakes."
-        : "\(names) \(work.count == 1 ? "is" : "are") at work. It freezes with devbox, and goes on when it wakes.",
+        : work.count == 1
+          ? "\(names) is at work. It freezes with devbox, and goes on when it wakes."
+          : "\(names) are at work. They freeze with devbox, and go on when it wakes.",
       "Put it to sleep", mild: true, .sleep
     ) {
       Feel.play(.rise, .winddown)

@@ -86,7 +86,11 @@
         Account(address: address, token: World.token).keep(in: pocket)
         if how.manner != .well { await world.behave(how.manner) }
         await dev.start()
-        for _ in 0..<300 where how.waits && (dev.sessions == nil || dev.load == nil) {
+        // (while it sleeps nobody knows what its memory holds)
+        for _ in 0..<300
+        where how.waits
+          && (dev.sessions == nil || dev.load == nil && dev.power?.state ?? .awake == .awake)
+        {
           try? await Task.sleep(for: .milliseconds(10))
         }
       }
