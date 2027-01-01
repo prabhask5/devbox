@@ -40,7 +40,7 @@ const tap = (what: Find, among?: string): Does =>
 /** One of the places of the bar, or of the sidebar. */
 const place = (path: string): Does =>
   narrow ? tap(`.tab[data-p="${path}"]`) : tap(`.nav[href="${path}"]`);
-const back: Does = tap(narrow ? ".view:not(.push-out) .detailh .bk" : ".hd .bk");
+const back = tap(narrow ? ".view:not(.push-out) .detailh .bk" : ".hd .bk");
 /** Out of a session or an artifact, to its list. */
 const leave = (path: string): Does => (narrow ? back : place(path));
 const HOME = place("/");
@@ -54,7 +54,7 @@ const row = (name: string): Does => tap(() => find(new RegExp(`^${name}`), ".lis
 const inRow = (name: string, button: string): Does => tap(its(".srow", name, button));
 const session = (name: string): Does => tap(having(narrow ? "button.row" : "button.sc", name));
 const FAB = tap(narrow ? ".fab" : having("button.btn", "New session"));
-const shut: Does = does(() => {
+const shut = does(() => {
   dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
 });
 const visit = (to: string): Does =>

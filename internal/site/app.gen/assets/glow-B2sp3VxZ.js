@@ -1,0 +1,1 @@
+import{t}from"./rolldown-runtime-P3Pd_6ND.js";var e=t({glow:()=>n});function n(t){setTimeout(()=>{for(let e of t)for(let t of document.querySelectorAll(`[data-of="${CSS.escape(e)}"]`))t.classList.remove(`glows`),t.getBoundingClientRect(),t.classList.add(`glows`),setTimeout(()=>{t.classList.remove(`glows`)},1600)},350)}export{e as n,n as t};
