@@ -28,7 +28,7 @@ The empty pages, with `cam: .scene`: `.bays` no session, `.nut` nothing runs, `.
 
 Cameras: `.perch` over the first card of Home and the keypad (`floor: false`), `.ring` in the ring of a wake, `.hurt` with a fault, `.island` and `.bust` small, `.scene` for the empty pages, `.hero` alone.
 
-`RexPicture.image(.watch, cam: .bust, size:, scale:, night:)` is a still picture of him for a widget, the island or the Lock Screen. Ask for it in the app and keep it in the shared folder: a widget has no time for the model.
+`RexPicture.image(.watch, cam: .bust, size:, scale:, night:)` is a still picture of him for a widget, the island or the Lock Screen. Ask for it with `await` in the app and keep it in the shared folder: a widget has no time for the model.
 
 ## The opening
 
@@ -39,3 +39,9 @@ Cameras: `.perch` over the first card of Home and the keypad (`floor: false`), `
 ## To hear and to feel
 
 `Feel.play(.tap, .latch)`. `Feel.ready()` once, while the opening runs (it does that itself). `Feel.sounds` and `Feel.haptics` are the two switches of Settings. What goes with what is in the board's table of movements.
+
+## How it is made
+
+`Maths`, `Pose`, `Acts` (each state as a function of its time), `Habits` (how long, what follows, what is felt), `Shapes`, `Tree`, `RexBody`, `Props` (the things of his scenes), `Life` (his weight, his tail, the change from state to state), `Air` (light and camera) and `FilmPath` are plain Swift without a framework of Apple's: they can be compiled and looked at on any computer. `Rex.metal` draws what they say, `RexStage` holds what all pictures share, `RexCanvas` is one picture of him. He is about 34,000 triangles in two calls, and nothing new is made while he moves but what Metal itself asks for.
+
+A new state: its name in `RexState`, its function in `Acts`, a line in `Habits`.
