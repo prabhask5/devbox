@@ -73,9 +73,13 @@ nonisolated enum Acts {
   }
 
   static func off(_ p: inout Pose, _ t: Float, _ _: Given) {
+    // asleep: his chin on his chest, his tail round him, his eyes two closed lines. He breathes.
     dead(&p)
-    p.core = 0.06 + 0.05 * bump(mod(t, 3), 0, 1.4)
-    p.ty = 0.5
+    let breath: Float = 0.5 - 0.5 * cos(t / 3 * tau)
+    p.hy += 0.03 * breath
+    p.cp -= 0.03 * breath
+    p.yaw = 0.24
+    p.core = 0.12 + 0.2 * breath
   }
 
   static func boot(_ p: inout Pose, _ t: Float, _ c: Given) {
@@ -101,8 +105,10 @@ nonisolated enum Acts {
     p.p += Keys(u, 3.9, 0.1).to(4.05, 0.2).to(4.4, -0.05, .slow).to(4.8, 0).now
     p.np += Keys(u, 3.9, 0.16).to(4.4, 0, .slow).now
     let e: Float = u < 4.15 ? 0 : [0, 1, 0, 0.3, 1, 0.6, 1][Int(min(6, floor((u - 4.15) / 0.05)))]
-    p.eL = e
-    p.eR = u < 4.24 ? 0 : e
+    // (until they light up they are closed, as in his sleep)
+    p.eL = u < 4.15 ? asleep.eL : e
+    p.eR = u < 4.24 ? asleep.eR : e
+    p.ec = Keys(u, 4.1, 1).to(4.4, 0).now
     p.eh = Keys(u, 4.4, 0.022).to(4.75, 0.115, .slow).now
     p.lx = u > 4.4 ? 0.9 * sin((u - 4.4) * 10) * (1 - part(4.55)) : 0
   }
@@ -118,9 +124,9 @@ nonisolated enum Acts {
     p.fpR = Keys(t, 0.18, 0).to(0.4, 0.3).to(0.55, -0.3).to(0.66, 0, .fall).now
     p.fxR = -0.52
     p.cp =
-      Keys(t, 0, 0.1).to(0.5, 0.02).to(0.68, 0.36, .fall).to(1.1, -0.06, .slow).to(2.1, 0.1).now
-    p.p = Keys(t, 0, -0.22).to(0.68, 0, .fall).to(1.12, -0.34, .slow).to(2.1, -0.22).now
-    p.np = Keys(t, 0.6, 0.12).to(0.72, 0.3).to(1.1, 0, .slow).to(2.1, 0.12).now
+      Keys(t, 0, 0.1).to(0.5, 0.02).to(0.68, 0.36, .fall).to(1.1, 0, .slow).to(2.1, 0.1).now
+    p.p = Keys(t, 0, -0.22).to(0.68, 0, .fall).to(1.12, -0.24, .slow).to(2.1, -0.22).now
+    p.np = Keys(t, 0.6, 0.12).to(0.72, 0.3).to(1.1, 0.08, .slow).to(2.1, 0.12).now
     p.axL = Keys(t, 0.6, 0.6).to(1.1, 0.86, .slow).to(2.1, 0.6).now
     p.axR = Keys(t, 0.6, 0.6).to(1.1, 0.86, .slow).to(2.1, 0.6).now
     p.ayL = Keys(t, 0.6, -0.13).to(1.1, -0.3, .slow).to(2.1, -0.13).now
@@ -249,7 +255,7 @@ nonisolated enum Acts {
     p.eh =
       Keys(t, 0.05, 0.115).to(0.16, 0.17, .slow).to(4.5, 0.17).to(5, 0.115).now
       * (t > 2.3 && t < 2.42 ? 0.1 : 1)
-    p.ew = 0.47
+    p.ew = 0.5
     p.es = 0
     p.lx = 0
     p.ly = 0.1
@@ -347,9 +353,9 @@ nonisolated enum Acts {
     p.azR = 0.24
     p.agR = 0.1
     p.eL = f > 0.22 ? 0.9 : 0.12
-    p.eR = mod(t, 2.6) < 0.7 && f > 0.5 ? 0.7 : 0.05
+    p.eR = mod(t, 2.6) < 0.7 && f > 0.5 ? 0.7 : 0.3
     p.eh = 0.09
-    p.es = 0.02
+    p.es = -0.08
     p.ly = -0.3
     p.core = 0.3 + 0.5 * (f > 0.45 ? 1 : 0.3)
     p.iris = 0.25
@@ -370,13 +376,17 @@ nonisolated enum Acts {
     p = mixed(p, asleep, low)
     p.l = ten { i in 0.75 * (1 - part(0.08 + (9 - i) * 0.062, 0.12 + (9 - i) * 0.062)) }
     p.o = ten { i in lerp(1, 0.12, part(0.1 + (9 - i) * 0.062, 0.17 + (9 - i) * 0.062)) }
-    p.eh = lerp(0.115, 0.014, part(0.02, 0.14))
-    p.eL = 1 - part(0.2, 0.24)
-    p.eR = 1 - part(0.14, 0.17)
-    p.core = lerp(0.9, 0.07, part(0.4, 0.9))
-    p.iris = lerp(0.62, 0.05, part(0.55, 0.8))
-    p.p += 0.22 * bump(u, 0.7, 0.92)
-    p.jaw = 0.03 + 0.12 * bump(u, 0.73, 0.86)
+    // he is only drowsy until the end: his lids sink, come up once more, and his head stays up. Asleep he is in `off`
+    p.eh =
+      Keys(u, 0.02, 0.115).to(0.2, 0.05).to(0.5, 0.05).to(0.58, 0.085).to(0.72, 0.045).to(1, 0.03)
+      .now
+    (p.eL, p.eR, p.ec) = (lerp(1, 0.75, low), lerp(1, 0.75, low), 0)
+    p.es = lerp(0.07, 0, part(0.02, 0.2))
+    p.core = lerp(0.9, 0.35, part(0.4, 0.9))
+    p.iris = lerp(0.62, 0.2, part(0.55, 0.8))
+    p.p = lerp(-0.22, -0.52, low) + 0.16 * bump(u, 0.7, 0.92)
+    p.np = lerp(0.12, 0.1, low)
+    p.jaw = 0.05 + 0.1 * bump(u, 0.73, 0.86)
   }
 
   static func keys(_ p: inout Pose, _ t: Float, _ c: Given) {

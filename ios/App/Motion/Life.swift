@@ -190,7 +190,7 @@ nonisolated final class Life {
     p.cp += nod.x * 0.35
     p.np += nod.x * 0.5
     p.p += nod.x * 0.4
-    p.jaw = max(0, p.jaw + chin.x * 0.8)
+    p.jaw = max(0, p.jaw + chin.x * 0.4)
     p.ayL -= nod.x * 0.5
     p.ayR -= nod.x * 0.5
     pose = p

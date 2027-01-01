@@ -25,10 +25,11 @@ nonisolated func reach(_ p: inout Pose, _ side: Side, _ to: V3, _ much: Float = 
 
 nonisolated let asleep: Pose = {
   var p = Pose()
-  (p.hy, p.hz, p.hp, p.bp, p.cp, p.np, p.p, p.jaw) = (-0.5, -0.08, 0.34, 0.2, 0.3, 0.3, -0.3, 0)
+  (p.hy, p.hz, p.hp, p.bp, p.cp, p.np, p.p, p.jaw) = (-0.5, -0.08, 0.34, 0.2, 0.3, 0.34, -0.14, 0)
   (p.axL, p.axR, p.ayL, p.ayR, p.azL, p.azR) = (0.46, 0.46, -0.4, -0.4, 0.52, 0.52)
-  (p.agL, p.agR, p.ahL, p.ahR, p.ty, p.tc) = (0.75, 0.75, 0.5, 0.5, 0.5, -0.1)
-  (p.o, p.l, p.eL, p.eR, p.core, p.iris) = (all(0.12), all(0), 0, 0, 0.07, 0.05)
+  (p.agL, p.agR, p.ahL, p.ahR, p.ty, p.tc) = (0.75, 0.75, 0.5, 0.5, -1.3, -0.1)
+  (p.o, p.l, p.eL, p.eR, p.core, p.iris) = (all(0.3), all(0), 0.5, 0.5, 0.1, 0.05)
+  (p.eh, p.ec, p.es) = (0.016, 1, 0.07)
   return p
 }()
 nonisolated func mixed(_ a: Pose, _ b: Pose, _ t: Float) -> Pose {
@@ -304,8 +305,8 @@ nonisolated extension RexCam {
   /// From where, at what, and how wide (degrees).
   var view: (from: V3, at: V3, angle: Float) {
     switch self {
-    case .hero: (V3(4.1, 1.95, 4.0), V3(0, 1.62, -0.45), 45)
-    case .stage: (V3(4.2, 1.9, 4.2), V3(0.02, 1.58, -0.5), 44)
+    case .hero: (V3(4.6, 1.95, 3.3), V3(0, 1.58, -0.55), 46)
+    case .stage: (V3(4.95, 1.9, 3.15), V3(0.02, 1.56, -0.55), 45)
     case .leap: (V3(4.6, 2.0, 5.4), V3(0, 1.85, -0.5), 44)
     case .front: (V3(0, 1.9, 6.0), V3(0, 1.6, -0.2), 40)
     case .side: (V3(6.2, 1.7, -0.6), V3(0, 1.5, -0.6), 42)

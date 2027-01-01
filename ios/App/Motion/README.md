@@ -13,10 +13,10 @@ Everything is drawn from the time alone, stops while it is not seen, and stands 
 | `.alert` | Something asks. Amber |
 | `.confirm` | Answered. Goes on to `.watch` |
 | `.no` | Refused, a wrong passcode. Coral. Goes on to `.keys` |
-| `.off` | devbox sleeps |
+| `.off` | devbox sleeps: his chin is down, his eyes are two closed lines, he breathes |
 | `.boot` with `u` | It wakes: (phase + part) / 5 |
 | `.ready` | It is there. Goes on to `.watch` |
-| `.down` with `u` | It goes to sleep. Goes on to `.off` |
+| `.down` with `u` | It goes to sleep: he sits, drowsy, his eyes half open to the end. Goes on to `.off` |
 | `.fault` | It did not wake, an agent stopped. Coral |
 | `.keys` with `at`, `presses` | The keypad: he looks at the key that was pressed |
 | `.scan` | Face ID looks |

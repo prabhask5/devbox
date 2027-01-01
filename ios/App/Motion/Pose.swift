@@ -5,8 +5,8 @@ import Foundation
 /// hips: place `hx hy hz`, lean, turn and tilt `hp hyaw hr`. Belly and chest: `bp byaw`, `cp cyaw cr`. Neck and head:
 /// `np nyaw nr`, `p yaw r`, `jaw`. Hands, from the chest: `ax ay az`; `aw` is how much a hand goes to a place in the
 /// world instead, `wx wy wz`; `ah at ag` bend, turn and grip. Fins: `o` out, `l` light, two for each. Reactor: `core`,
-/// `iris`. Eyes: `eL eR` on, `ew eh es` width, height, slant, `lx ly` where they look. The visor's light: `beam bw bl`.
-/// Tail: `ty tc`. Feet: place `fx fy fz`, turn `fr`, tip `fp`.
+/// `iris`. Eyes: `eL eR` on, `ew eh es` width, height, slant, `ec` closed in sleep, `lx ly` where they look. The visor's
+/// light: `beam bw bl`. Tail: `ty tc`. Feet: place `fx fy fz`, turn `fr`, tip `fp`.
 nonisolated struct Pose {
   // (Nothing but numbers of four bytes without a gap: the change from one state to the next goes over all of them.)
   var o = SIMD16<Float>(repeating: 1)
@@ -24,7 +24,8 @@ nonisolated struct Pose {
   var ahL: Float = 0.15, ahR: Float = 0.15, atL: Float = 0, atR: Float = 0
   var agL: Float = 0.3, agR: Float = 0.3
   var core: Float = 0.85, iris: Float = 0.62
-  var eL: Float = 1, eR: Float = 1, ew: Float = 0.44, eh: Float = 0.115, es: Float = 0.07
+  var eL: Float = 1, eR: Float = 1, ew: Float = 0.44, eh: Float = 0.115, es: Float = 0.07,
+    ec: Float = 0
   var lx: Float = 0, ly: Float = 0, beam: Float = 0, bw: Float = 0.8, bl: Float = 3
   var ty: Float = 0, tc: Float = 0, turn: Float = 0
   // The feet come last: they are not blended, but lifted to where they have to go.

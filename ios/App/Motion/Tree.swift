@@ -98,7 +98,7 @@ nonisolated struct Slot {
   var world = Matrix()
   /// Its colour, and how much of it is there.
   var colour = V4()
-  /// The light it gives; the measures of an eye.
+  /// The light it gives; the measures of an eye, and how far it is bent.
   var glow = V4()
   /// rough, metal, kind, -
   var look = V4()
@@ -153,7 +153,7 @@ nonisolated class Tree {
         s.world = Matrix(V4(), V4(), V4(), V4(0, -9, 0, 1))
       }
       s.colour = V4(p.colour, p.alpha)
-      s.glow = p.kind == .eye ? V4(p.glow, 0) : V4(p.glow * p.power, 0)
+      s.glow = p.kind == .eye ? V4(p.glow, p.power) : V4(p.glow * p.power, 0)
       s.look = V4(p.rough, p.metal, p.kind.rawValue, 0)
       slots[i] = s
     }

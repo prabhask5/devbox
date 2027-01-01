@@ -20,7 +20,7 @@ nonisolated final class RexBody: Tree {
   let chest = Bone(V3(0, 0.09, 0))
   let head = Bone(V3(0, 1.08, 0.36))
   let hub: Bone
-  private let jaw = Bone(V3(0, 0, 0.02))
+  private let jaw = Bone(V3(0, 0.02, 0.03))
   private var shells: [Bone] = []
   private let core = Paint(0xFFFFFF, kind: .gem, casts: false)
   private let coreShine = Paint.halo()
@@ -151,7 +151,8 @@ nonisolated final class RexBody: Tree {
     let skin = dome
     let snout = Skin(
       rings: [
-        [0.0, 0.84, 0.3, 0.34, 0.5], [0.03, 0.86, 0.46, 0.54, 0.6], [0.12, 0.86, 0.53, 0.68, 0.7],
+        [0.0, 0.84, 0.42, 0.52, 0.57], [0.03, 0.86, 0.49, 0.61, 0.64],
+        [0.12, 0.86, 0.53, 0.68, 0.7],
         [0.24, 0.85, 0.53, 0.71, 0.7], [0.33, 0.82, 0.48, 0.69, 0.68],
         [0.39, 0.77, 0.4, 0.6, 0.62], [0.44, 0.69, 0.28, 0.45, 0.54],
         [0.475, 0.6, 0.12, 0.22, 0.44], [0.48, 0.58, 0.03, 0.04, 0.3],
@@ -205,11 +206,11 @@ nonisolated final class RexBody: Tree {
     put(head, ink, headInk)
     // the row of teeth: small, even, white, over the lip
     var teeth = Shape3()
-    for t: Float in [-1.45, -1.0, -0.58, -0.19, 0.19, 0.58, 1.0, 1.45] {
+    for t: Float in [-1.05, -0.64, -0.22, 0.22, 0.64, 1.05] {
       let q = snout.at(t, 0.05)
       teeth =
         teeth
-        + Shape3.spike(0.062, 0.135).placed(
+        + Shape3.spike(0.052, 0.105).placed(
           V3(q.x * 0.985, 0.055, 0.86 + (q.z - 0.86) * 0.985), V3(0, t, 0))
     }
     put(head, bone, teeth)
@@ -230,8 +231,8 @@ nonisolated final class RexBody: Tree {
     let chin = Skin(
       rings: [
         [-0.32, 0.78, 0.1, 0.1, 0.3], [-0.3, 0.76, 0.34, 0.34, 0.5],
-        [-0.22, 0.74, 0.5, 0.52, 0.62], [-0.1, 0.72, 0.56, 0.62, 0.68],
-        [0.0, 0.72, 0.555, 0.63, 0.68], [0.05, 0.72, 0.5, 0.57, 0.62],
+        [-0.22, 0.74, 0.47, 0.52, 0.62], [-0.1, 0.72, 0.52, 0.63, 0.68],
+        [-0.01, 0.72, 0.51, 0.645, 0.68], [0.03, 0.72, 0.47, 0.6, 0.62],
       ], power: 2.15)
     put(jaw, second, chin.solid(40, 12))
     put(jaw, seam, chin.plate(-1.5, 1.5, -0.1, -0.075, 0.006, across: 24, up: 3, cut: 0))
@@ -315,9 +316,9 @@ nonisolated final class RexBody: Tree {
     let lean = -Float.pi / 2 - 0.55
     fin(on: tail[5], 1.05, V3(0, -RexBody.link * 0.3, -RexBody.thick(5) * 0.92), lean)
     fin(on: tail[2], 1.25, V3(0, -RexBody.link * 0.3, -RexBody.thick(2) * 0.92), lean)
-    fin(on: chest, 1.6, V3(0, 1.0, -0.3), -1.25)
-    fin(on: head, 1.72, V3(0, 0.5, RexBody.skull - 0.84), -1.0)
-    fin(on: head, 1.62, V3(0, 1.0, RexBody.skull - 0.56), -0.52)
+    fin(on: chest, 1.85, V3(0, 0.98, -0.36), -1.3)
+    fin(on: head, 2.0, V3(0, 0.52, RexBody.skull - 0.86), -1.05)
+    fin(on: head, 1.75, V3(0, 1.0, RexBody.skull - 0.58), -0.6)
     for _ in 0..<2 {
       let (paint, shine) = (Paint(0x8DFFE6, kind: .eye), Paint.halo())
       let eye = head.add(Bone(RexBody.eye, paint))
@@ -352,20 +353,20 @@ nonisolated final class RexBody: Tree {
 
   // the visor
   private static let visorWide: Float = 1.17
-  private static func visorUp(_ th: Float) -> Float { 0.56 - 0.03 * min(1, abs(th)) }
+  private static func visorUp(_ th: Float) -> Float { 0.548 - 0.03 * min(1, abs(th)) }
   private static func visorHigh(_ th: Float) -> Float {
-    0.205 * max(0, 1 - pow(abs(th / visorWide), 3.4)).squareRoot()
+    0.222 * max(0, 1 - pow(abs(th / visorWide), 4)).squareRoot()
   }
   /// A flat square with round corners, one wide and one high to each side. The picture's program gives it its measures.
   private static let eye: Shape3 = {
     var s = Shape3()
-    let n = 28
-    func at(_ i: Int) -> V3 {
-      let a = Float(i % n) / Float(n) * tau
-      func bent(_ v: Float) -> Float { (v < 0 ? -1 : 1) * pow(abs(v), 0.3) }
-      return V3(bent(cos(a)), bent(sin(a)), 0)
+    // (in upright strips, so that it can be bent when it is closed)
+    let half: [Float] = [0, 0.2, 0.4, 0.6, 0.75, 0.86, 0.93, 0.97, 0.99, 1]
+    let all = half.dropFirst().reversed().map { -$0 } + half
+    func at(_ x: Float, _ s: Float) -> V3 { V3(x, s * pow(1 - pow(abs(x), 6.7), 0.15), 0) }
+    for (a, b) in zip(all, all.dropFirst()) {
+      s.places += [at(a, -1), at(b, -1), at(b, 1), at(a, -1), at(b, 1), at(a, 1)]
     }
-    for i in 0..<n { s.places += [V3(), at(i), at(i + 1)] }
     s.normals = [V3](repeating: V3(0, 0, 1), count: s.places.count)
     return s
   }()
@@ -397,10 +398,18 @@ nonisolated final class RexBody: Tree {
     let wide = 1 / squash.squareRoot()
     for s in shells { s.size = V3(wide, squash, wide) }
     head.at.y = 1.08 - (1 - squash) * 0.9
+    // He looks at whoever is there, a little from above. However far his back leans, his chin never goes up so far that
+    // one looks down his throat.
+    var nod = soft((p.p + 0.22) * 0.9 + (p.np - 0.12) * 0.55, 0.5) + 0.08
+    let lean =
+      soft((p.hp - 0.14) * 0.95 + (p.bp - 0.04) * 0.7, 0.34) + soft((p.cp - 0.1) * 1.05, 0.32)
+    let up = 0.08 - lean - nod
+    if up > 0 { nod += up - soft(up, 0.1) }
     head.face(
-      x: soft((p.p + 0.22) * 0.9 + (p.np - 0.12) * 0.55, 0.5), y: soft(p.yaw + p.nyaw * 0.6, 0.85),
+      x: nod, y: soft(p.yaw + p.nyaw * 0.6, 0.85),
       z: p.r + p.nr * 0.5)
-    jaw.face(x: max(0, p.jaw - 0.03) * 1.15, y: 0)
+    // (at rest it is shut: only what is more than that opens it)
+    jaw.face(x: max(0, p.jaw - 0.05) * 1.15, y: 0)
     root.settle()
   }
 
@@ -505,18 +514,30 @@ nonisolated final class RexBody: Tree {
     // his eyes find whoever looks
     var side = seen - atan2(head.world.z.x, head.world.z.z)
     side = atan2(sin(side), cos(side))
-    let seek = abs(side) > 2 ? 0 : clamp(side * 0.5, -0.5, 0.5)
+    let seek = abs(side) > 2 ? 0 : clamp(side * 0.55, -0.45, 0.45)
+    // (and both stay on the side of the glass that is seen, wherever he looks)
+    let middle = clamp(clamp(seek + p.lx * 0.15, side - 0.4, side + 0.4), -0.47, 0.47)
+    let wide = p.ew * 0.3
+    let tilted = (p.es - 0.07) * 1.3 * wide
+    let bend = p.ec * 0.045
+    // They lie in the glass, and dark glass is left all round them: no state makes them larger than that.
+    let edge = min(abs(middle) + 0.35 + wide * 1.1, RexBody.visorWide)
+    let room = max(0.008, RexBody.visorHigh(edge) - 0.055 - abs(tilted) - bend)
+    let high = min(p.eh * 0.92, room)
+    let up = clamp(0.03 + p.ly * 0.035, high - room, room - high)
     for (k, eye) in eyes.enumerated() {
       let s: Float = k == 0 ? 1 : -1
-      let on = clamp(k == 0 ? p.eL : p.eR)
-      let th = clamp(s * 0.36 + seek + p.lx * 0.16, -0.86, 0.86)
-      let y = RexBody.visorUp(th) + 0.045 + p.ly * 0.035
-      let c = dome.off(th, y, 0.075)
+      let th = s * 0.35 + middle
+      // (what is round the corner of the glass is not seen, and does not stand out over it)
+      let far = abs(atan2(sin(side - th), cos(side - th))) + wide
+      let on = clamp(k == 0 ? p.eL : p.eR) * (1 - smooth((far - 1) / 0.12))
+      let y = RexBody.visorUp(th) + up
+      let c = dome.off(th, y, 0.04)
       let front = V3(sin(th), 0, cos(th))
-      let wide = p.ew * 0.31
       eye.node.at = c
       eye.node.turn = Turn(th, about: V3(0, 1, 0))
-      eye.paint.glow = V3(wide, min(p.eh * 1.06, 0.18), (p.es - 0.07) * 1.3 * s * wide)
+      eye.paint.glow = V3(wide, high, tilted * s)
+      eye.paint.power = bend
       // (the web's eyes are a little lighter than its light)
       eye.paint.colour = mix(mix(tint, V3(1, 1, 1), 0.3), linear(0x8DFFE6), own)
       eye.paint.alpha = on > 0.02 ? on : 0

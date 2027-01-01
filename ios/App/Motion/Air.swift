@@ -51,10 +51,11 @@ nonisolated struct Air {
     lens.x.x = -lens.x.x
     sight = lens * view
     eye = V4(eyeAt, look.day ? 1 : 0)
-    right = V4(view.x.x, view.y.x, view.z.x, 0)
     up = V4(view.x.y, view.y.y, view.z.y, 0)
 
     let p = life.pose
+    // (in the air he throws no shadow close to him)
+    right = V4(view.x.x, view.y.x, view.z.x, look.floor * clamp(1 - min(p.fyL, p.fyR) * 1.4))
     key =
       Matrix.flat(left: -3.6, right: 3.6, bottom: -2.6, top: 4.2, near: 1, far: 16)
       * Matrix.look(from: Air.keyAt, at: V3(), up: V3(0, 1, 0))
@@ -66,7 +67,7 @@ nonisolated struct Air {
     gazeWay = V4(lights.gazeWay, 0.8 * min(1, look.dark * 1.3))
     ground = V4(look.floor, life.walked, life.goes ? 1 : 0, p.core * (look.day ? 0.3 : 1))
     tone = V4(
-      look.day ? 1.2 : 1.12, (look.day ? 1.25 : 1.0) * look.dark, look.day ? 0.26 : 0.55,
+      look.day ? 1 : 1.12, (look.day ? 0.95 : 1.0) * look.dark, look.day ? 0.3 : 0.55,
       shadow ? 1 : 0)
   }
 

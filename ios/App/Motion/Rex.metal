@@ -24,7 +24,7 @@ struct Air {
   float4x4 sight;  // from the world to the picture
   float4x4 key;    // from the world to the shadow map
   float4 eye;      // and 1 by day
-  float4 right;
+  float4 right;  // and how much he stands on the floor
   float4 up;
   float4 keyWay;  // to the key light, and how strong it is
   float4 tint;    // his light, and the rim's strength
@@ -163,7 +163,7 @@ vertex Point rexCorner(
   } else {
     if (kind > 4.5) {
       float slant = p.y > 0.05 ? p.x * s.glow.z : 0;
-      float high = p.y * s.glow.y + slant;
+      float high = p.y * s.glow.y + slant + s.glow.w * (2 * p.x * p.x - 1);
       p = float3(p.x * s.glow.x * (1 - 0.05 * p.y), high, -0.02 * high);
     }
     w = s.world * float4(p, 1);
@@ -218,6 +218,9 @@ fragment float4 rexSolid(
   s.rough = max(in.look.x, 0.0525);
   s.flat_ = in.colour.xyz * (1 - in.look.y);
   s.shine = mix(float3(0.04), in.colour.xyz, in.look.y);
+  // By day the ground is as light as he is: what of him looks down takes the web's steel blue, as in its drawing.
+  float below = smoothstep(0.55, -0.75, n.y);
+  s.flat_ *= mix(float3(1.0), float3(0.42, 0.50, 0.64), below * mix(0.25, 1.0, air.eye.w));
   float3 c = lit(s, key, float3(0.896, 0.921, 1.0) * air.keyWay.w * shaded(air, map, edge, in.world, n));
   c += lit(s, float3(-0.5145, 0.4410, -0.7350), float3(0.275, 0.807, 0.624) * air.tint.w);
   c += lit(s, float3(0.8422, 0.3369, -0.4211), float3(0.527, 0.445, 0.905) * air.gazeWay.w);
@@ -306,6 +309,11 @@ fragment float4 rexFloor(
   float a = saturate(here * (0.5 + l * 0.55) * 0.86 + glow * 0.35) * here * air.ground.x;
   float shade = (1 - shaded(air, map, edge, in.world, float3(0, 1, 0))) * air.tone.z * air.ground.x;
   shade *= smoothstep(4.4, 3.0, r) * margin(in.clip);
+  // and where he touches the floor it is dark, as far out as the picture goes
+  float2 q = (p - float2(0, -0.5)) / float2(1.0, 0.8);
+  float2 m = in.clip.xy / max(in.clip.w, 1e-4);
+  float under_ = exp(-dot(q, q) * 1.7) * air.right.w * smoothstep(1.0, 0.88, max(abs(m.x), abs(m.y)));
+  shade = 1 - (1 - shade) * (1 - under_ * mix(0.6, 0.42, air.eye.w));
   return float4(c * a * (1 - shade) + float3(0.001, 0.0015, 0.005) * shade, a + shade * (1 - a));
 }
 
