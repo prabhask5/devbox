@@ -371,7 +371,7 @@ private struct Reactor: View {
 enum MemoryInk {
   static func of(_ part: Load.Part, _ i: Int) -> Color {
     part.kind == .system
-      ? Ink.gray : [Ink.peach, Ink.blue, Ink.lilac, Ink.glow, Ink.amber, Ink.rose][i % 6]
+      ? Ink.gray : [Ink.peach, Ink.blue, Ink.lilac, Ink.mint, Ink.amber, Ink.rose][i % 6]
   }
 }
 

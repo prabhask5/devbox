@@ -37,6 +37,16 @@ final class FingerTests: XCTestCase {
     sees(app, "Who may open DevRex")
   }
 
+  /// VoiceOver reads the page on top, and nothing of the one under it.
+  @MainActor func testAPageThatIsCoveredIsNotRead() {
+    let app = opens("home")
+    sees(app, "3 things need you")
+    find(app, "Session list").tap()
+    XCTAssertTrue(app.buttons["Details"].waitForExistence(timeout: 15))
+    Thread.sleep(forTimeInterval: 1)
+    XCTAssertFalse(find(app, "3 things need you").exists)
+  }
+
   @MainActor func testAQuestionIsAnsweredWhereItStands() {
     let app = opens("home")
     sees(app, "How long should the sign-in cookie last?")

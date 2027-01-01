@@ -18,6 +18,7 @@ nonisolated enum Ink {
   static let onKey = two(0x0B1A17, 0xF4F6FF)
   static let coral = two(0xF2B0A9, 0xB4424F)
   static let gray = two(0x59638E, 0xB9C0D8)
+  static let shade = two(0x000000, 0x1B2140, 0, 0.1)
   static let pressed = two(0x7888CE, 0x1B2140, 0.22, 0.08)
   static let field = two(0x0E1225, 0xECEEF6, 0.55, 0.55)
   static let terminal = two(0x090C1A, 0x141A33)
@@ -115,8 +116,12 @@ extension View {
 
   /// A matte sheet that holds words. What floats has real glass.
   func card(_ radius: Double = 24) -> some View {
-    background(Ink.card, in: .rect(cornerRadius: radius, style: .continuous))
-      .clipShape(.rect(cornerRadius: radius, style: .continuous))
+    clipShape(.rect(cornerRadius: radius, style: .continuous))
+      .background {
+        // (by day a little shade under it, by night none)
+        RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Ink.card)
+          .shadow(color: Ink.shade, radius: 7, y: 6)
+      }
   }
 }
 
