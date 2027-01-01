@@ -50,9 +50,11 @@ public struct Glance: Codable, Equatable, Sendable {
     self.at = at
     self.power = power?.state ?? .unknown
     since = power?.since
-    let asking = sessions.filter { $0.state == .asking } + sessions.filter {
-      $0.needsYou && $0.state != .asking
-    }
+    let asking =
+      sessions.filter { $0.state == .asking }
+      + sessions.filter {
+        $0.needsYou && $0.state != .asking
+      }
     needs = asking.prefix(5).map(one)
     running = sessions.filter { $0.state == .working }.prefix(5).map(one)
     memoryUsed = load?.used
@@ -93,7 +95,8 @@ public struct Glance: Codable, Equatable, Sendable {
     let list = try? await one.read("sessions", etag: nil)
     let load = now.state == .awake ? try? await one.read("load", etag: nil) : nil
     let sessions = list.flatMap { JSON(parsing: $0.body)?.list?.compactMap(Session.init) }
-    var new = Glance(sessions ?? [], now, load.flatMap { JSON(parsing: $0.body) }.flatMap(Load.init))
+    var new = Glance(
+      sessions ?? [], now, load.flatMap { JSON(parsing: $0.body) }.flatMap(Load.init))
     if sessions == nil, let before { (new.needs, new.running) = (before.needs, before.running) }
     if load == nil { (new.memoryUsed, new.memory) = (before?.memoryUsed, before?.memory) }
     // (the app may have been told meanwhile that its token is stopped)

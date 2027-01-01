@@ -14,7 +14,9 @@ public struct Compared: Hashable, Sendable {
     let (a, b) = (Self.words(old), Self.words(new))
     var out: [Part] = []
     func add(_ what: What, _ text: Substring) {
-      if out.last?.what == what { out[out.count - 1].text += text } else {
+      if out.last?.what == what {
+        out[out.count - 1].text += text
+      } else {
         out.append(Part(what: what, text: String(text)))
       }
     }

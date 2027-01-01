@@ -133,7 +133,8 @@ actor World: Transport, Sockets {
     func wakes(_ phase: Int64, _ ago: Int64, _ more: [String: JSON] = [:]) {
       let took = [3100, 5800, 4100, 2900].prefix(Int(phase)).map { JSON.int($0) }
       let wake: [String: JSON] = [
-        "began": .int(now - ago), "phase": .int(phase), "part": .double(0.4), "took": .list(Array(took)),
+        "began": .int(now - ago), "phase": .int(phase), "part": .double(0.4),
+        "took": .list(Array(took)),
         "repos": [],
       ]
       powers([
@@ -243,7 +244,7 @@ actor World: Transport, Sockets {
             ? $0.with(["artifacts": ["passkey"], "artifact": "passkey"]) : $0
         })
     }
-      self.all = all
+    self.all = all
     self.chats = chats
     self.shots = shots
     self.wholes = wholes
@@ -317,7 +318,9 @@ actor World: Transport, Sockets {
   // MARK: Its parts
 
   private func rows(_ key: String) -> [JSON] { all[key]?.list ?? [] }
-  private func row(_ key: String, _ id: String) -> JSON? { rows(key).first { $0["id"]?.text == id } }
+  private func row(_ key: String, _ id: String) -> JSON? {
+    rows(key).first { $0["id"]?.text == id }
+  }
   private func edit(row id: String, of key: String, _ change: [String: JSON?]) {
     all[key] = .list(rows(key).map { $0["id"]?.text == id ? $0.with(change) : $0 })
   }
@@ -370,7 +373,9 @@ actor World: Transport, Sockets {
   private func chat(_ session: String, item: JSON) {
     var chat = chats[session] ?? Self.fresh(chats["list"])
     var items = chat["items"]?.list ?? []
-    if let i = items.firstIndex(where: { $0["id"] == item["id"] }) { items[i] = item } else {
+    if let i = items.firstIndex(where: { $0["id"] == item["id"] }) {
+      items[i] = item
+    } else {
       items.append(item)
     }
     chat = chat.with(["items": .list(items)])
@@ -407,7 +412,8 @@ actor World: Transport, Sockets {
       "n": .int(Int64(n)), "k": .text(kind), "names": .list(names.map(JSON.text)),
     ]
     it["v"] = value
-    let data = Data("event: change\nid: \(n)\ndata: ".utf8) + JSON.object(it).data + Data("\n\n".utf8)
+    let data =
+      Data("event: change\nid: \(n)\ndata: ".utf8) + JSON.object(it).data + Data("\n\n".utf8)
     events.append((n, data))
     for tap in taps.values { tap.yield(data) }
   }
@@ -661,7 +667,9 @@ actor World: Transport, Sockets {
         let isIn = x > w / 12 && x < w - w / 12
         let colour =
           isIn && y > 24 && y < 50 && x < w / 2
-          ? main : isIn && y > 80 && y < 320 && y % gap < 14 ? ink : isIn && y > 350 && y < 380 ? main : paper
+          ? main
+          : isIn && y > 80 && y < 320 && y % gap < 14
+            ? ink : isIn && y > 350 && y < 380 ? main : paper
         out += colour + [0xff]
       }
     }
@@ -742,7 +750,8 @@ actor World: Transport, Sockets {
   }
 
   /// Who may come in: each with the passcode.
-  private func lets(_ method: String, _ a: String, _ b: String, _ c: String, _ body: JSON) -> Reply {
+  private func lets(_ method: String, _ a: String, _ b: String, _ c: String, _ body: JSON) -> Reply
+  {
     if let no = proves(body) { return no }
     switch (method, a, b) {
     case ("POST", "tokens", _):
@@ -891,7 +900,8 @@ actor World: Transport, Sockets {
       self.chat(
         session,
         item: ["id": .text("k\(turn)"), "k": "tools", "tools": [tool.with(["ms": 120])]])
-      await self.says("I have read it. It is a small change, and I begin now.", in: session, id: "w\(turn)")
+      await self.says(
+        "I have read it. It is a small change, and I begin now.", in: session, id: "w\(turn)")
     }
   }
 
@@ -899,7 +909,9 @@ actor World: Transport, Sockets {
     -> Reply
   {
     if c == "resume", let old = row("history", id) {
-      if old["gone"] == true { return Self.no(409, "refused", "Its transcript is not kept any more.") }
+      if old["gone"] == true {
+        return Self.no(409, "refused", "Its transcript is not kept any more.")
+      }
       drop(id, of: "history")
       add(session: [
         "id": .text(id), "agent": old["agent"] ?? "cc", "title": old["title"] ?? "",
@@ -935,9 +947,11 @@ actor World: Transport, Sockets {
         ])
         tell(id, ["drop": .text(key)])
       }
-      chat(id, item: [
-        "id": .text("a\(n)"), "k": "you", "text": .text(words.joined(separator: "\n")),
-      ])
+      chat(
+        id,
+        item: [
+          "id": .text("a\(n)"), "k": "you", "text": .text(words.joined(separator: "\n")),
+        ])
       works(id)
     case (_, "messages"):
       guard let key = body["id"]?.text, saidIDs.insert(key).inserted else { return Self.yes() }
@@ -951,9 +965,11 @@ actor World: Transport, Sockets {
       works(id)
     case (_, "stop"):
       edit(id, ["state": "need", "status": "Waiting on you"])
-      chat(id, item: [
-        "id": .text("stop\(n)"), "k": "note", "icon": "stop", "text": "You stopped it after 41 s",
-      ])
+      chat(
+        id,
+        item: [
+          "id": .text("stop\(n)"), "k": "note", "icon": "stop", "text": "You stopped it after 41 s",
+        ])
     case (_, "wait"): meta(id, ["machine": nil])
     case (_, "model"): meta(id, ["model": body["model"], "effort": body["effort"]])
     case (_, "resume"):
@@ -1043,7 +1059,8 @@ actor World: Transport, Sockets {
             }),
         ])
     case ("DELETE", "comments"):
-      whole(id, ["comments_": .list(comments.filter { $0["id"]?.text != parts[3] })], isWritten: false)
+      whole(
+        id, ["comments_": .list(comments.filter { $0["id"]?.text != parts[3] })], isWritten: false)
     case (_, "comments") where parts.count == 3:
       whole(
         id, ["comments_": .list(comments + [body.with(["state": "draft"])])], isWritten: false)
@@ -1063,13 +1080,16 @@ actor World: Transport, Sockets {
           [
             "comments_": .list(
               (it["comments_"]?.list ?? []).map {
-                $0["state"] == "sent" ? $0.with(["state": "done", "answer": "Done as you said."]) : $0
+                $0["state"] == "sent"
+                  ? $0.with(["state": "done", "answer": "Done as you said."]) : $0
               }), "writing": nil, "by": "cc",
           ])
       }
       return Self.yes(["id": body["to"]?.text == "new" ? "list" : body["to"] ?? "list"])
     case (_, "comments"):
-      whole(id, ["comments_": comment(parts[3], ["reply": body["text"], "state": "draft"])], isWritten: false)
+      whole(
+        id, ["comments_": comment(parts[3], ["reply": body["text"], "state": "draft"])],
+        isWritten: false)
     case (_, "versions"):
       guard let old = find(parts.prefix(4).joined(separator: "/"), [:]) else { return Self.gone }
       let versions = it["versions"]?.list ?? []
@@ -1206,11 +1226,13 @@ actor World: Transport, Sockets {
       ]
       : id == "logs"
         ? [
-          "\(green)~/code/stellar\(off) tail -f dev.log", "\(dim)00:40:58\(off) dev server on :5173",
+          "\(green)~/code/stellar\(off) tail -f dev.log",
+          "\(dim)00:40:58\(off) dev server on :5173",
           "\(dim)00:41:02\(off) GET / 200", "",
         ]
         : [
-          "\(green)~/code/devrex\(off) qa web --route /sessions", "\(dim)dev stack up in 2.1 s\(off)",
+          "\(green)~/code/devrex\(off) qa web --route /sessions",
+          "\(dim)dev stack up in 2.1 s\(off)",
           "", "scrolled 500 rows in 4.1 s",
           "frame p50 \(green)4.2 ms\(off)  p95 \(green)6.8 ms\(off)  dropped \(green)0\(off)",
           "\(green)✓ passed\(off)", "", "\(green)~/code/devrex\(off) ",
@@ -1229,7 +1251,10 @@ nonisolated private final class WorldSocket: Socket {
   private actor Shell {
     var isIn = false
     var line = ""
-    func joins(_ world: World, _ request: URLRequest, _ tap: AsyncThrowingStream<Frame, any Error>.Continuation) async -> Bool {
+    func joins(
+      _ world: World, _ request: URLRequest,
+      _ tap: AsyncThrowingStream<Frame, any Error>.Continuation
+    ) async -> Bool {
       if isIn { return true }
       isIn = true
       return await world.joins(request, tap)

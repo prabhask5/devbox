@@ -379,7 +379,11 @@ public final class DevRex {
         show(sessions: (sessions ?? []).filter { $0.id != id })
       } else if let new = Session(value), sessions != nil {
         var all = sessions ?? []
-        if let i = all.firstIndex(where: { $0.id == id }) { all[i] = new } else { all.insert(new, at: 0) }
+        if let i = all.firstIndex(where: { $0.id == id }) {
+          all[i] = new
+        } else {
+          all.insert(new, at: 0)
+        }
         show(sessions: all)
       }
       if reading[.sessions] != nil {
@@ -490,7 +494,9 @@ public final class DevRex {
     guard reading[topic] == nil else {
       reading[topic] = true
       // whoever waits for it waits for the one that has the change
-      while reading[topic] != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+      while reading[topic] != nil, !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(20))
+      }
       return
     }
     let mine = life
@@ -759,8 +765,12 @@ public final class DevRex {
   /// Done is what the page shows: what it lists is read before anybody is told, for two seconds at most.
   private func readAgain(_ topics: [Topic]) async {
     guard !topics.isEmpty else { return }
-    let all = Task { for topic in topics where topics.count == 1 || self.has(topic) || self.followed[topic] != nil {
-      await self.fetch(topic) } }
+    let all = Task {
+      for topic in topics where topics.count == 1 || self.has(topic) || self.followed[topic] != nil
+      {
+        await self.fetch(topic)
+      }
+    }
     _ = try? await first(within: .seconds(2)) { await all.value }
   }
 

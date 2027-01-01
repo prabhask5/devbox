@@ -51,7 +51,8 @@ extension Session {
   init?(_ it: JSON) {
     guard let id = it.text("id") else { return nil }
     self.init(
-      id: id, agent: it.text("agent").flatMap(Agent.init) ?? .terminal, title: it.text("title") ?? "",
+      id: id, agent: it.text("agent").flatMap(Agent.init) ?? .terminal,
+      title: it.text("title") ?? "",
       place: it.text("place") ?? "", note: it.words("note"),
       state: it.text("state").flatMap(State.init) ?? .idle, status: it.text("status") ?? "",
       started: it.date("started") ?? longAgo,
@@ -72,7 +73,8 @@ extension Ended {
   init?(_ it: JSON) {
     guard let id = it.text("id") else { return nil }
     self.init(
-      id: id, agent: it.text("agent").flatMap(Agent.init) ?? .terminal, title: it.text("title") ?? "",
+      id: id, agent: it.text("agent").flatMap(Agent.init) ?? .terminal,
+      title: it.text("title") ?? "",
       summary: it.text("summary") ?? "", ended: it.date("ended") ?? longAgo,
       took: it.seconds("took") ?? 0, files: it.whole("files") ?? 0, tokens: it.whole("tokens") ?? 0,
       isGone: it.flag("gone"))
@@ -354,7 +356,8 @@ extension Artifact {
         c.text("id").map {
           Comment(
             id: $0, element: c.text("block") ?? "", words: c.words("words"),
-            text: c.text("text") ?? "", state: c.text("state").flatMap(Comment.State.init) ?? .draft,
+            text: c.text("text") ?? "",
+            state: c.text("state").flatMap(Comment.State.init) ?? .draft,
             answer: c.words("answer"), reply: c.words("reply"))
         }
       },
@@ -380,7 +383,8 @@ extension Power {
     guard let state = it.text("state") else { return nil }
     self.init(
       state: State(rawValue: state) ?? .unknown, since: it.date("since") ?? longAgo,
-      why: it.words("why"), wake: it.part("wake").map(Wake.init), down: it.part("down").map(Down.init),
+      why: it.words("why"), wake: it.part("wake").map(Wake.init),
+      down: it.part("down").map(Down.init),
       sleeps: it.date("sleeps"), after: it.seconds("after").flatMap { $0 > 0 ? $0 : nil },
       mismatch: it.part("mismatch").map {
         Mismatch(speaks: $0.whole("speaks") ?? 0, tested: $0.whole("tested") ?? 0)
@@ -477,7 +481,9 @@ extension SigningIn {
     self.init(
       step: step, label: it.words("label"),
       options: it.rows("options") { o in
-        o.text("value").map { Choice(value: $0, label: o.text("label") ?? $0, note: o.words("note")) }
+        o.text("value").map {
+          Choice(value: $0, label: o.text("label") ?? $0, note: o.words("note"))
+        }
       }, placeholder: it.words("placeholder"), isSecret: it.flag("secret"),
       url: it.words("url").flatMap { URL(string: $0) }.flatMap { $0.scheme == "https" ? $0 : nil },
       code: it.words("code"), takesCode: it.flag("takes"), text: it.words("text"))

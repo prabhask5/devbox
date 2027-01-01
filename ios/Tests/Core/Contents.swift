@@ -2,7 +2,7 @@
 
 /// What an invented server begins with. Its clock stands at `start`.
 enum Contents {
-  static let start: Double = 1798153800000
+  static let start: Double = 1_798_153_800_000
 
   static let base = #"""
     {"power":{"state":"awake","since":1798145755000,"after":300000},"log":[{"at":1798153800000,

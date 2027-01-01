@@ -33,7 +33,10 @@ import Wire
     #expect(await eventually { chat.state == .open })
     await hand.world.behave(.slow(.milliseconds(80)))
     let sending = Task { await chat.send("Go on", images: ["0a1b2c3d-a.png"]) }
-    #expect(await eventually { chat.items?.last?.what == .you("Go on", images: ["/api/v1/uploads/0a1b2c3d-a.png"]) })
+    #expect(
+      await eventually {
+        chat.items?.last?.what == .you("Go on", images: ["/api/v1/uploads/0a1b2c3d-a.png"])
+      })
     #expect(chat.sending.values.contains(.going))
     #expect(await sending.value.isDone)
     #expect(chat.sending.isEmpty)
@@ -86,9 +89,11 @@ import Wire
     #expect(chat.state == .closed && hand.devrex.chat("list") === chat)
   }
 
-  @Test(.timeLimit(.minutes(1)), arguments: [
-    World.Scene.helpers, .screens, .machine, .queue, .dead, .interrupted, .choices, .retry,
-  ])
+  @Test(
+    .timeLimit(.minutes(1)),
+    arguments: [
+      World.Scene.helpers, .screens, .machine, .queue, .dead, .interrupted, .choices, .retry,
+    ])
   func everyMomentOfAChatIsRead(scene: World.Scene) async throws {
     let hand = try await Hand.connected(scene)
     let chat = hand.devrex.chat("saved")
@@ -114,8 +119,11 @@ import Wire
         session: "saved", ask: ask.id, [["A computer", "A tablet"], ["My own words"]])
       #expect(await hand.devrex.press(deed).isDone)
       #expect(
-        await eventually { chat.items?.contains { if case .asks = $0.what { true } else { false } } == false })
-    default: #expect(has { if case .tools(let all) = $0 { all[0].state == .failed } else { false } })
+        await eventually {
+          chat.items?.contains { if case .asks = $0.what { true } else { false } } == false
+        })
+    default:
+      #expect(has { if case .tools(let all) = $0 { all[0].state == .failed } else { false } })
     }
   }
 

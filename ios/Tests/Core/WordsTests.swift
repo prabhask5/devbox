@@ -19,7 +19,10 @@ import Wire
       case .code(let code): "code \(code)"
       case .picture(let it): "picture \(it.source) \(it.says)"
       case .table(let table):
-        "table " + table.rows.map { $0.cells.map { $0.blocks.map(\.text).joined() }.joined(separator: "/") }.joined(separator: " ; ")
+        "table "
+          + table.rows.map {
+            $0.cells.map { $0.blocks.map(\.text).joined() }.joined(separator: "/")
+          }.joined(separator: " ; ")
       case .rule: "rule"
       default: "?"
       }
@@ -28,21 +31,25 @@ import Wire
   }
 
   @Test func blocks() {
-    #expect(shape("# One #\nwords\nmore\n\n***\n> said\n> - a\n") == [
-      "h1 One", "p words\nmore", "rule", "quote[p said,list[p a]]",
-    ])
-    #expect(shape("- a\n  - b\n\n    c\n- [x] d\n- [ ] e\n\nend") == [
-      "list[p a,list[p b,p c] | x p d | o p e]", "p end",
-    ])
+    #expect(
+      shape("# One #\nwords\nmore\n\n***\n> said\n> - a\n") == [
+        "h1 One", "p words\nmore", "rule", "quote[p said,list[p a]]",
+      ])
+    #expect(
+      shape("- a\n  - b\n\n    c\n- [x] d\n- [ ] e\n\nend") == [
+        "list[p a,list[p b,p c] | x p d | o p e]", "p end",
+      ])
     #expect(shape("3. a\n4. b\n   on") == ["list 3[p a | p b\non]"])
     #expect(shape("In 1994. It was.\n1994. no list") == ["p In 1994. It was.\n1994. no list"])
-    #expect(shape("| a | b |\n|---|--:|\n| `x|y` | 2 |\n| 3 |\nafter") == [
-      "table a/b ; x|y/2 ; 3/", "p after",
-    ])
+    #expect(
+      shape("| a | b |\n|---|--:|\n| `x|y` | 2 |\n| 3 |\nafter") == [
+        "table a/b ; x|y/2 ; 3/", "p after",
+      ])
     #expect(shape("a | b\nno table") == ["p a | b\nno table"])
-    #expect(shape("see ![it](/api/v1/artifacts/images/a.png) there") == [
-      "p see ", "picture /api/v1/artifacts/images/a.png it", "p  there",
-    ])
+    #expect(
+      shape("see ![it](/api/v1/artifacts/images/a.png) there") == [
+        "p see ", "picture /api/v1/artifacts/images/a.png it", "p  there",
+      ])
     #expect(shape("") == [] && shape("\n\n") == [])
   }
 
@@ -50,7 +57,8 @@ import Wire
   @Test func halfWrittenIsDrawnAsWhatItWillBe() {
     #expect(shape("```ts\nlet a = 1\n\nlet b") == ["code let a = 1\n\nlet b"])
     #expect(shape("~~~\n```\n~~~") == ["code ```"])
-    let whole = "## T\n\n- a **b** `c` [d](https://example.com)\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nx\n```\n[[Name]] ~~e~~"
+    let whole =
+      "## T\n\n- a **b** `c` [d](https://example.com)\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nx\n```\n[[Name]] ~~e~~"
     for end in 0...whole.count { _ = Written(markdown: String(whole.prefix(end))) }
     for mark in ["*", "_", "`", "[", "![", ">", "- ", "|", "~", "<", "[["] {
       _ = Written(markdown: String(repeating: mark, count: 3000))
@@ -74,15 +82,18 @@ import Wire
     #expect(runs("2 * 3 * 4") == ["0:2 * 3 * 4"])
     #expect(runs("``a`b`` `c*d*`") == ["16:a`b", "0: ", "16:c*d*"])
     #expect(runs("~~no~~ \\*yes\\*") == ["8:no", "0: *yes*"])
-    #expect(runs("[**x** y](https://example.com/a_(b)) z") == [
-      "1:x->https://example.com/a_(b)", "0: y->https://example.com/a_(b)", "0: z",
-    ])
-    #expect(runs("see https://example.com/a. Then") == [
-      "0:see ", "0:https://example.com/a->https://example.com/a", "0:. Then",
-    ])
-    #expect(runs("[[Sign-in rules]], [x](javascript:alert(1))") == [
-      "0:Sign-in rules->[[Sign-in rules]]", "0:, x",
-    ])
+    #expect(
+      runs("[**x** y](https://example.com/a_(b)) z") == [
+        "1:x->https://example.com/a_(b)", "0: y->https://example.com/a_(b)", "0: z",
+      ])
+    #expect(
+      runs("see https://example.com/a. Then") == [
+        "0:see ", "0:https://example.com/a->https://example.com/a", "0:. Then",
+      ])
+    #expect(
+      runs("[[Sign-in rules]], [x](javascript:alert(1))") == [
+        "0:Sign-in rules->[[Sign-in rules]]", "0:, x",
+      ])
     #expect(runs("**not ended") == ["0:**not ended"])
   }
 
@@ -110,7 +121,9 @@ import Wire
   @Test func times() {
     #expect(Say.span(65 * 60) == "1 h 5 min" && Say.span(3600) == "1 h" && Say.span(12) == "12 s")
     #expect(Say.took(0.42) == "0.4 s" && Say.took(112) == "1 min")
-    #expect(Say.ago(now - 30, now, zone: zone) == "now" && Say.when(now - 30, now, zone: zone) == "just now")
+    #expect(
+      Say.ago(now - 30, now, zone: zone) == "now"
+        && Say.when(now - 30, now, zone: zone) == "just now")
     #expect(Say.when(now - 125, now, zone: zone) == "2 min ago")
     #expect(Say.ago(now - 86_400, now, zone: zone) == "yesterday")
     #expect(Say.when(now - 3 * 86_400, now, zone: zone) == "on Monday")
@@ -120,7 +133,9 @@ import Wire
   @Test func numbers() {
     #expect(Say.size(1_181_116_006) == "1.1 GiB" && Say.size(775_946_240) == "740 MiB")
     #expect(Say.tokens(212_000) == "212k" && Say.needs(1) == "1 thing needs you")
-    #expect(Say.repeats(Schedule(agent: .claude, repeats: .weekly, at: "03:00", day: 1)) == "Mondays at 03:00")
+    #expect(
+      Say.repeats(Schedule(agent: .claude, repeats: .weekly, at: "03:00", day: 1))
+        == "Mondays at 03:00")
   }
   @Test func everyOutcomeHasItsWords() {
     for it: Outcome in [
@@ -133,14 +148,17 @@ import Wire
 
 @Suite struct RouteTests {
   @Test func everyPageIsFoundByItsAddress() {
-    let all: [Route] = [
-      .home, .devbox(sleeps: nil), .sessions, .scheduled, .session("a b"), .changes(session: "a"),
-      .screens(session: "a", shot: nil), .screens(session: "a", shot: "b"), .artifacts,
-      .artifact("x"), .artifactNamed("Sign-in rules"), .history, .settings(nil),
-    ] + Route.Setting.allCases.map { .settings($0) }
+    let all: [Route] =
+      [
+        .home, .devbox(sleeps: nil), .sessions, .scheduled, .session("a b"), .changes(session: "a"),
+        .screens(session: "a", shot: nil), .screens(session: "a", shot: "b"), .artifacts,
+        .artifact("x"), .artifactNamed("Sign-in rules"), .history, .settings(nil),
+      ] + Route.Setting.allCases.map { .settings($0) }
     for it in all { #expect(Route(it.page) == it) }
     #expect(Route("https://devrex.example.com/sessions/a") == .session("a"))
-    #expect(Route("/devbox?sleeps=1798153800000") == .devbox(sleeps: Date(timeIntervalSince1970: 1_798_153_800)))
+    #expect(
+      Route("/devbox?sleeps=1798153800000")
+        == .devbox(sleeps: Date(timeIntervalSince1970: 1_798_153_800)))
     #expect(Route("/elsewhere") == .nowhere && Route("/settings/nothing") == .nowhere)
   }
 }

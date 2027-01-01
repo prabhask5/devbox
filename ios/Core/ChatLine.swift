@@ -278,7 +278,8 @@ public final class ChatLine {
 
   /// Shows it at once, pale until the server has it. `images` are what `DevRex.upload` gave.
   @discardableResult
-  public func send(_ text: String, images: [String] = [], planFirst: Bool = false) async -> Outcome {
+  public func send(_ text: String, images: [String] = [], planFirst: Bool = false) async -> Outcome
+  {
     let id = UUID().uuidString.lowercased()
     let item = Item(id: id, what: .you(text, images: images.map { "/api/v1/uploads/" + $0 }))
     sent.append(Sent(item: item, text: text, images: images, planFirst: planFirst))
@@ -308,7 +309,9 @@ public final class ChatLine {
     guard let devrex, let it = sent.first(where: { $0.item.id == id }) else { return .signedOut }
     var outcome = await devrex.says(it.text, id, it.images, it.planFirst, to: session)
     // no answer: with its id the same is never done twice
-    if outcome == .unsure { outcome = await devrex.says(it.text, id, it.images, it.planFirst, to: session) }
+    if outcome == .unsure {
+      outcome = await devrex.says(it.text, id, it.images, it.planFirst, to: session)
+    }
     // (the agent's own word may have come before the answer)
     guard sent.contains(where: { $0.item.id == id }) else { return .done(Answer()) }
     sending[id] = outcome.isDone ? nil : .failed(outcome)

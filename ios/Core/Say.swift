@@ -82,7 +82,8 @@ public enum Say {
   public static func size(_ bytes: Int64) -> String {
     let gib = Double(bytes) / 1_073_741_824
     return gib >= 1
-      ? String(format: "%.1f GiB", gib) : "\(Int((Double(bytes) / 1_048_576 / 10).rounded()) * 10) MiB"
+      ? String(format: "%.1f GiB", gib)
+      : "\(Int((Double(bytes) / 1_048_576 / 10).rounded()) * 10) MiB"
   }
   /// "60 GiB"
   public static func wholeSize(_ bytes: Int64) -> String {
@@ -136,7 +137,9 @@ public enum Say {
 
   /// Said of an outcome that is not done. Nil where a sheet, and no sentence, answers it: the passcode is asked for, or
   /// it was pressed twice.
-  public static func sentence(_ it: Outcome, _ now: Date = Date()) -> (title: String, text: String?)? {
+  public static func sentence(_ it: Outcome, _ now: Date = Date()) -> (
+    title: String, text: String?
+  )? {
     switch it {
     case .done, .busy, .needsPasscode: nil
     case .unsure: ("No answer yet.", "It may be done all the same. Look before you try again.")

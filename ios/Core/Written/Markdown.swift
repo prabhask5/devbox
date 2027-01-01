@@ -306,7 +306,9 @@ struct Markdown {
       zip(mark.indices, mark).allSatisfy { all[at + $0] == $1 }
     }
   }
-  private static func isWord(_ it: Character?) -> Bool { it.map { $0.isLetter || $0.isNumber } ?? false }
+  private static func isWord(_ it: Character?) -> Bool {
+    it.map { $0.isLetter || $0.isNumber } ?? false
+  }
 
   private static func read(
     _ all: [Character], _ style: Run.Style, _ link: Run.Link?, _ out: inout [Run], _ depth: Int
@@ -428,15 +430,20 @@ struct Markdown {
           continue
         }
       }
-      if letter == "<" || letter == "h", link == nil, letter == "<" || !isWord(at > 0 ? all[at - 1] : nil) {
+      if letter == "<" || letter == "h", link == nil,
+        letter == "<" || !isWord(at > 0 ? all[at - 1] : nil)
+      {
         let from = letter == "<" ? at + 1 : at
-        if all[from...].starts(with: Array("https://")) || all[from...].starts(with: Array("http://")) {
+        if all[from...].starts(with: Array("https://"))
+          || all[from...].starts(with: Array("http://"))
+        {
           var to = from
           while to < all.count, !all[to].isWhitespace, !"<>\"`".contains(all[to]) { to += 1 }
           let isClosed = letter == "<" && to < all.count && all[to] == ">"
           if letter == "h" {
-            while to > from, ".,;:!?'*_".contains(all[to - 1])
-              || all[to - 1] == ")" && !all[from..<to].contains("(")
+            while to > from,
+              ".,;:!?'*_".contains(all[to - 1])
+                || all[to - 1] == ")" && !all[from..<to].contains("(")
             { to -= 1 }
           }
           let address = String(all[from..<to])
@@ -460,7 +467,8 @@ struct Markdown {
   }
 
   /// `[words](address "title")`: where the words end, the address, and where all of it ends.
-  private static func address(_ all: [Character], from: Int) -> (words: Int, to: String, end: Int)? {
+  private static func address(_ all: [Character], from: Int) -> (words: Int, to: String, end: Int)?
+  {
     var (at, depth) = (from, 0)
     while at < all.count {
       if all[at] == "\\" {

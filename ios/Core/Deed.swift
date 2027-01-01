@@ -7,7 +7,9 @@ public enum Deed: Hashable, Sendable {
   case wake, sleep
   /// Calls off the sleep that was announced, by its time where a notification named it.
   case stay(Date?)
-  case stopKeeper(String), keep(String), stopRest
+  case stopKeeper(String)
+  case keep(String)
+  case stopRest
 
   // Sessions
   case start(Start)
@@ -23,13 +25,15 @@ public enum Deed: Hashable, Sendable {
   case sendNotes(session: String)
   /// Makes one where its id is "", else changes it.
   case schedule(Schedule)
-  case runSchedule(String), deleteSchedule(String)
+  case runSchedule(String)
+  case deleteSchedule(String)
 
   // Artifacts
   case newArtifact(title: String?)
   case renameArtifact(String, String)
   case pin(String, Bool)
-  case deleteArtifact(String), restoreArtifact(String)
+  case deleteArtifact(String)
+  case restoreArtifact(String)
   case edit(artifact: String, element: String, markdown: String)
   /// While the user writes in an element an agent leaves it alone.
   case hold(artifact: String, element: String, Bool)
@@ -44,17 +48,24 @@ public enum Deed: Hashable, Sendable {
   // Settings
   case rings([RingKind: Ring])
   case startWith(Agent?)
-  case models([Agent: String]), efforts([Agent: String])
+  case models([Agent: String])
+  case efforts([Agent: String])
   case keys([String])
   case look(ServerSettings.Look)
   case zone(String)
   case syncRepos
-  case signIn(Agent), signInSays(Agent, String), endSignIn(Agent)
-  case connect(address: String), signInTo(link: String), removeLink(String)
+  case signIn(Agent)
+  case signInSays(Agent, String)
+  case endSignIn(Agent)
+  case connect(address: String)
+  case signInTo(link: String)
+  case removeLink(String)
 
   // Who may come in: each with the web app's passcode
-  case makeToken(String), stopToken(String)
-  case addDevice, signOutDevice(String)
+  case makeToken(String)
+  case stopToken(String)
+  case addDevice
+  case signOutDevice(String)
   case removePasskey(String)
   case changePasscode(to: String)
   /// Whether the passcode is right, and nothing else.
@@ -62,7 +73,9 @@ public enum Deed: Hashable, Sendable {
   case signOutHere, signOutEverywhere
 
   // Notifications
-  case ring(RingAddress), hush(String), testRing
+  case ring(RingAddress)
+  case hush(String)
+  case testRing
 
   public static let newSession = "new"
 }
@@ -268,13 +281,16 @@ extension Deed {
   private var bare: Request {
     let part = Address.part
     func to(
-      _ method: String, _ path: String, _ body: [String: JSON]? = nil, _ query: [String: String] = [:]
+      _ method: String, _ path: String, _ body: [String: JSON]? = nil,
+      _ query: [String: String] = [:]
     ) -> Request {
       Request(method: method, path: path, query: query, body: body.map(JSON.object))
     }
     func session(_ id: String, _ rest: String) -> String { "sessions/\(part(id))\(rest)" }
     func artifact(_ id: String, _ rest: String) -> String { "artifacts/\(part(id))\(rest)" }
-    func setting(_ name: String, _ value: JSON) -> Request { to("PATCH", "settings", [name: value]) }
+    func setting(_ name: String, _ value: JSON) -> Request {
+      to("PATCH", "settings", [name: value])
+    }
     func byAgent(_ it: [Agent: String]) -> JSON {
       .object(
         Dictionary(uniqueKeysWithValues: Agent.bots.map { ($0.rawValue, .text(it[$0] ?? "")) }))

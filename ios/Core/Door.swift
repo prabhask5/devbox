@@ -87,7 +87,9 @@ public struct Door: Sendable {
       address: found.address, token: token, transport: transport, limits: limits)
     do throws(Trouble) {
       let body = try await one.read("settings", etag: nil)?.body
-      guard body.flatMap({ JSON(parsing: $0) }).flatMap(ServerSettings.init) != nil else { throw .notUnderstood }
+      guard body.flatMap({ JSON(parsing: $0) }).flatMap(ServerSettings.init) != nil else {
+        throw .notUnderstood
+      }
       return Account(address: found.address, token: token)
     } catch {
       switch error {

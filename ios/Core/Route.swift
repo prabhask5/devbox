@@ -35,7 +35,8 @@ public enum Route: Hashable, Sendable {
     case (nil, _): self = .home
     case ("devbox", 1):
       let sleeps = it.queryItems?.first { $0.name == "sleeps" }?.value.flatMap(Double.init)
-      self = .devbox(sleeps: sleeps.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil })
+      self = .devbox(
+        sleeps: sleeps.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil })
     case ("sessions", 1): self = .sessions
     case ("scheduled", 1): self = .scheduled
     case ("sessions", 2): self = .session(second ?? "")
@@ -46,7 +47,8 @@ public enum Route: Hashable, Sendable {
       self = .screens(session: parts[1], shot: parts[3])
     case ("artifacts", 1): self = .artifacts
     case ("artifacts", 2):
-      self = parts[1].hasPrefix("~") ? .artifactNamed(String(parts[1].dropFirst())) : .artifact(parts[1])
+      self =
+        parts[1].hasPrefix("~") ? .artifactNamed(String(parts[1].dropFirst())) : .artifact(parts[1])
     case ("history", 1): self = .history
     case ("settings", 1): self = .settings(nil)
     case ("settings", 2): self = Setting(rawValue: parts[1]).map(Route.settings) ?? .nowhere

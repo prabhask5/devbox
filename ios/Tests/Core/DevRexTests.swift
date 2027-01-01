@@ -76,7 +76,9 @@ import Wire
   @Test(.timeLimit(.minutes(1))) func nothingButAPressWakesIt() async throws {
     let hand = try await Hand.connected(.asleep)
     let it = hand.devrex
-    for topic in [Topic.load, .artifacts, .history, .artifact("passkey"), .repos] { hand.look(topic) }
+    for topic in [Topic.load, .artifacts, .history, .artifact("passkey"), .repos] {
+      hand.look(topic)
+    }
     let chat = it.chat("list")
     _ = hand.opens(chat)
     it.terminal("code").resize(.init(columns: 80, rows: 24))
@@ -123,7 +125,9 @@ import Wire
     #expect(both.contains { $0.isDone } && both.contains(.busy))
     #expect(it.session("passkey")?.state == .working && it.session("passkey")?.ask == nil)
     #expect(await hand.count("POST sessions/passkey/answer") == 1)
-    #expect(await it.press(.answer(session: "init", ask: "old", [["x"]])) == .refused("It does not ask that any more."))
+    #expect(
+      await it.press(.answer(session: "init", ask: "old", [["x"]]))
+        == .refused("It does not ask that any more."))
   }
 
   @Test(.timeLimit(.minutes(1))) func aSwitchThatIsRefusedGoesBack() async throws {
@@ -137,12 +141,15 @@ import Wire
     schedule.isOn = false
     await hand.world.behave(.refuses("Not now."))
     let element = try #require(
-      it.artifact("passkey")?.elements.first { if case .task(_, false) = $0.what { true } else { false } })
+      it.artifact("passkey")?.elements.first {
+        if case .task(_, false) = $0.what { true } else { false }
+      })
     let (pins, settings) = (it.artifacts, it.settings)
     #expect(await it.press(.schedule(schedule)) == .refused("Not now."))
     #expect(await it.press(.pin("rules", true)) == .refused("Not now."))
     #expect(await it.press(.look(.day)) == .refused("Not now."))
-    #expect(await it.press(.tick(artifact: "passkey", element: element.id, true)) == .refused("Not now."))
+    #expect(
+      await it.press(.tick(artifact: "passkey", element: element.id, true)) == .refused("Not now."))
     #expect(it.schedules?.first?.isOn == true && it.artifacts == pins && it.settings == settings)
     #expect(it.artifact("passkey")?.elements.first { $0.id == element.id } == element)
 
@@ -199,8 +206,10 @@ import Wire
       .models([.claude: "claude-sonnet-5-6"]), .efforts([.claude: "Low"]),
       .keys(["esc", "tab"]), .zone("Europe/London"), .syncRepos, .signIn(.opencode),
       .signInSays(.opencode, "sub"), .endSignIn(.opencode),
-      .connect(address: "https://mcp.example.com/"), .signInTo(link: "sentry"), .removeLink("linear"),
-      .ring(RingAddress(endpoint: "https://ci.example.com/x", p256dh: "k", auth: "a", wants: [.needs])),
+      .connect(address: "https://mcp.example.com/"), .signInTo(link: "sentry"),
+      .removeLink("linear"),
+      .ring(
+        RingAddress(endpoint: "https://ci.example.com/x", p256dh: "k", auth: "a", wants: [.needs])),
       .testRing, .hush("https://ci.example.com/x"), .checkPasscode, .makeToken("Watch"),
       .stopToken("t1"), .addDevice, .signOutDevice("d2"), .removePasskey("p1"), .signOutEverywhere,
       .changePasscode(to: "1234567"),
@@ -222,7 +231,8 @@ import Wire
     let hand = try await Hand.connected()
     let it = hand.devrex
     let made = await it.press(.makeToken("Watch"), passcode: World.passcode)
-    #expect(made.answer?.token == "dr_FAKE3xQ8mWk2" && made.answer?.url == "https://devrex.example.com")
+    #expect(
+      made.answer?.token == "dr_FAKE3xQ8mWk2" && made.answer?.url == "https://devrex.example.com")
     #expect(!"\(made)".contains("FAKE") && !"\(Deed.changePasscode(to: "999999"))".contains("999"))
     #expect(it.tokens?.contains { $0.name == "Watch" } == true)
     for _ in 0..<5 {
@@ -346,8 +356,10 @@ import Wire
     hand.look(.artifact("passkey"))
     #expect(await eventually { hand.devrex.artifact("passkey") != nil })
     let old = try #require(hand.devrex.artifact("passkey"))
-    let element = try #require(old.elements.first { if case .paragraph = $0.what { true } else { false } })
-    _ = await hand.devrex.press(.edit(artifact: "passkey", element: element.id, markdown: element.words + " Always."))
+    let element = try #require(
+      old.elements.first { if case .paragraph = $0.what { true } else { false } })
+    _ = await hand.devrex.press(
+      .edit(artifact: "passkey", element: element.id, markdown: element.words + " Always."))
     let new = try #require(hand.devrex.artifact("passkey"))
     #expect(hand.devrex.stirred["passkey"] != nil)
     #expect(new.changes(since: old).changed[element.id]?.parts.last?.what == .new)
@@ -360,7 +372,8 @@ import Wire
     let hand = try await Hand.connected()
     #expect(await hand.devrex.upload(Data("x".utf8), name: "a b.png") == .taken("0a1b2c3d-a b.png"))
     await hand.world.behave(.refuses("Files up to 50 MB can be sent."))
-    #expect(await hand.devrex.upload(Data("x".utf8), name: "b") == .not("Files up to 50 MB can be sent."))
+    #expect(
+      await hand.devrex.upload(Data("x".utf8), name: "b") == .not("Files up to 50 MB can be sent."))
   }
 
   @Test(.timeLimit(.minutes(1))) func aWidgetReadsAndPressesByItself() async throws {
