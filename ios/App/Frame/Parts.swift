@@ -388,7 +388,7 @@ struct Row<Lead: View, End: View>: View {
   private var inside: some View {
     let big = type.isAccessibilitySize
     let way =
-      big && End.self != Forward.self && End.self != Turn.self
+      big && End.self != Forward.self && End.self != Switch.self
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
       : AnyLayout(HStackLayout(spacing: 12))
     return way {
@@ -576,7 +576,7 @@ struct Filters: View {
 }
 
 /// A switch. It moves over at once; who uses it puts it back when it fails.
-struct Turn: View {
+struct Switch: View {
   let words: String
   let on: Bool
   let turn: (Bool) -> Void

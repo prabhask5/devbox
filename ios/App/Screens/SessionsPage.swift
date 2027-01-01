@@ -136,7 +136,7 @@ private struct Scheduled: View {
             one.title.isEmpty ? one.text : one.title, Self.when(one), wraps: true,
             action: { desk.opens { ScheduleSheet(one) } }, lead: { Badge(one.agent) }
           ) {
-            Turn(one.title, one.isOn) { desk.turn(one, on: $0) }
+            Switch(one.title, one.isOn) { desk.turn(one, on: $0) }
           }
         }
       }

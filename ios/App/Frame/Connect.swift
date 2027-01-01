@@ -26,7 +26,7 @@ struct ConnectPage: View {
 
   var body: some View {
     let side = min(340, screen.height * (desk.keyboard > 0 ? 0.24 : 0.4))
-    Stage {
+    StageView {
       ZStack {
         Rex(
           isIn ? .ready : found != nil ? .boot : .off, cam: .ring,

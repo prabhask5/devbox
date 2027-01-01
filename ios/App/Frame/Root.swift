@@ -269,7 +269,7 @@ private struct PageOf: View {
 private struct OnItsWay: View {
   @State private var seen = false
   var body: some View {
-    Stage {
+    StageView {
       Spacer()
       if seen { Rex(.way, cam: .scene).frame(height: 440).padding(.horizontal, -20) }
       Spacer()
@@ -337,7 +337,7 @@ private struct Shut: View {
 /// All that is seen of DevRex in the app switcher when it has a lock.
 private struct Cover: View {
   var body: some View {
-    Stage {
+    StageView {
       Spacer()
       Eyes(.calm, wide: 120)
       Spacer()

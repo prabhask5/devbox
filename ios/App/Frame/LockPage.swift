@@ -22,7 +22,7 @@ struct LockPage: View {
 
   var body: some View {
     let side = min(300, screen.height * 0.36)
-    Stage {
+    StageView {
       ZStack {
         Rex(
           looks && !isOpening ? .scan : him, cam: him == .off || him == .boot ? .ring : .look,
@@ -178,7 +178,7 @@ struct ChoosePage: View {
         ? ("Choose a passcode", "6 to 12 digits. Only this phone has it.")
         : ("Once more", "So that it is the one you meant.")
     let side = min(250, screen.height * 0.29)
-    Stage {
+    StageView {
       ZStack {
         Rex(him, cam: .look, at: typing.at, presses: typing.presses)
         Ring(
@@ -266,7 +266,7 @@ struct OfferPage: View {
   @State private var asks = false
   let leaves: () -> Void
   var body: some View {
-    Stage {
+    StageView {
       Rex(.key, cam: .scene).frame(height: min(360, screen.height * 0.42))
       Text("Open it with Face ID?").face(30, .bold, .title, most: 1.2).padding(.bottom, 6)
         .accessibilityAddTraits(.isHeader)

@@ -52,7 +52,7 @@ nonisolated struct Arc: Shape {
 }
 
 /// A whole screen with him large in a ring: the lock, a wake, a sleep, what has gone wrong. It is night there always.
-struct Stage<Content: View>: View {
+struct StageView<Content: View>: View {
   let bad: Bool
   let content: Content
   @Environment(\.screen) private var screen
@@ -91,7 +91,7 @@ struct StagePage<Content: View>: View {
 
   var body: some View {
     let side = min(340, screen.width - 40, screen.height * 0.4)
-    Stage(bad: bad) {
+    StageView(bad: bad) {
       ZStack {
         Rex(him, cam: cam, u: u, feels: true).padding(-4)
         Ring(parts, done, color: bad ? Ink.fault : Ink.glow)
