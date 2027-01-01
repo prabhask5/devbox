@@ -13,13 +13,14 @@ struct Main: App {
 
 /// What the app is made of, once.
 @MainActor
-enum Made {
+enum Once {
   static let desk: Desk = {
     let choices = Choices()
     let ringer = Ringer(choices)
     let folder = URL.applicationSupportDirectory.appending(path: "devrex")
     let dev = DevRex(vault: Standards.shared, folder: folder)
-    let desk = Desk(dev, lock: Lock(in: Standards.shared, marks: .standard), choices: choices, ringer: ringer)
+    let desk = Desk(
+      dev, lock: Lock(in: Standards.shared, marks: .standard), choices: choices, ringer: ringer)
     ringer.begins(with: dev)
     dev.onNews = { [weak desk] in desk?.tells($0) }
     dev.onForget = { [weak desk] in desk?.forgets() }
@@ -45,14 +46,14 @@ struct Start: View {
   }
 
   private var app: some View {
-    Root(desk: Made.desk, opens: true)
+    Root(desk: Once.desk, opens: true)
       .task {
-        _ = (Made.signal, Made.outside)
-        await Made.desk.dev.start()
-        await Made.desk.ringer.renews()
+        _ = (Once.signal, Once.outside)
+        await Once.desk.dev.start()
+        await Once.desk.ringer.renews()
       }
       .onChange(of: phase, initial: true) { _, now in
-        let desk = Made.desk
+        let desk = Once.desk
         desk.dev.sight(now == .active)
         switch now {
         case .active:
@@ -62,9 +63,9 @@ struct Start: View {
         default: break
         }
       }
-      .onChange(of: Made.desk.dev.sessions) { Made.outside.follows() }
-      .onChange(of: Made.desk.dev.power) { Made.outside.follows() }
-      .onOpenURL { Made.desk.open(url: $0) }
+      .onChange(of: Once.desk.dev.sessions) { Once.outside.follows() }
+      .onChange(of: Once.desk.dev.power) { Once.outside.follows() }
+      .onOpenURL { Once.desk.open(url: $0) }
   }
 }
 
@@ -85,7 +86,7 @@ final class Scenes: NSObject, UIWindowSceneDelegate {
     return true
   }
   static func does(_ type: String) {
-    let desk = Made.desk
+    let desk = Once.desk
     guard type == "new" else { return desk.open(path: type) }
     desk.beginsSoon()
   }
@@ -101,7 +102,7 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     // (a button outside DevRex may have started it, without a window)
-    _ = Made.outside
+    _ = Once.outside
     application.shortcutItems = [
       Self.item("new", "New session", "plus"), Self.item("/sessions", "Sessions", "terminal"),
       Self.item("/devbox", "devbox", "server.rack"),
@@ -118,10 +119,10 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
 
   func application(
     _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data
-  ) { Made.desk.ringer.gets(token) }
+  ) { Once.desk.ringer.gets(token) }
   func application(
     _ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error
-  ) { Made.desk.ringer.gets(nil) }
+  ) { Once.desk.ringer.gets(nil) }
 
   /// Held on the icon.
   private static func item(_ type: String, _ title: String, _ image: String)
@@ -160,7 +161,7 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
   @MainActor private static func shows(
     _ kind: String, _ title: String, _ words: String, _ url: String?
   ) -> UNNotificationPresentationOptions {
-    let desk = Made.desk
+    let desk = Once.desk
     guard !desk.lock.isLocked else { return [.banner, .list, .sound] }
     // (an agent's question, a wake and a sleep come by the line already)
     guard !["needs", "power", "sleeps"].contains(kind) else { return [] }
@@ -217,7 +218,7 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
         UNNotificationRequest(identifier: "stay", content: content, trigger: nil))
       return
     }
-    let desk = Made.desk
+    let desk = Once.desk
     await desk.dev.start()
     desk.open(path: path)
   }

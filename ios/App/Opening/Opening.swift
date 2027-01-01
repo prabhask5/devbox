@@ -99,7 +99,7 @@ private struct EyeShape {
 }
 
 /// All but the eye: the page shows through it.
-private struct EyeHole: Shape {
+private nonisolated struct EyeHole: Shape {
   var open: Double
   func path(in rect: CGRect) -> Path {
     var p = Path(rect)
@@ -107,7 +107,7 @@ private struct EyeHole: Shape {
     return p
   }
 }
-private struct EyeDoor: Shape {
+private nonisolated struct EyeDoor: Shape {
   var open: Double
   var animatableData: Double {
     get { open }

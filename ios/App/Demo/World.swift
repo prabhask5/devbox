@@ -1327,7 +1327,7 @@
     func close() { tap.finish() }
   }
 
-  extension JSON {
+  nonisolated extension JSON {
     /// With these others; nil takes one away.
     fileprivate func with(_ change: [String: JSON?]) -> JSON {
       var it = object ?? [:]

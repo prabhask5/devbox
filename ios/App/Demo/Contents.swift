@@ -3,7 +3,7 @@
   // Made from the web app's own demo (devbox: web/devrex/src/demo). Everything in it is invented.
 
   /// What an invented server begins with. Its clock stands at `start`.
-  enum Contents {
+  nonisolated enum Contents {
     static let start: Double = 1_798_153_800_000
 
     static let base = #"""
