@@ -47,8 +47,9 @@ const LEFT = "devrex-demo-left";
 /** From here on the page has a sidebar, and the bar of the demo stands in the middle. */
 /** A phone on its side is none: there it asks to be turned, and what is under that stays as it was. */
 const wide = (): boolean =>
-  matchMedia("(min-width: 900px) and (min-height: 501px), (min-width: 900px) and (pointer: fine)")
-    .matches;
+  matchMedia(
+    "(min-width: 900px) and (min-height: 501px), (min-width: 900px) and (pointer: fine), (min-width: 1000px)",
+  ).matches;
 const really = (ms: number): Promise<void> => new Promise((done) => real.setTimeout(done, ms));
 const rest = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
@@ -223,9 +224,9 @@ export class Player {
         await hand.rest();
       }
       // What goes on by itself is watched to its end.
-      const end = real.now() + 60_000;
+      const end = watched() + 60_000;
       while (last() && s.until?.(w) === false) {
-        if (real.now() > end) {
+        if (watched() > end) {
           this.missed.push(`“${j.name}”, step ${String(i + 1)}: it does not come to its end.`);
           break;
         }

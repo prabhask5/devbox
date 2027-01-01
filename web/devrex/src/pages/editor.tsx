@@ -27,7 +27,9 @@ export function Editor({ backend }: { backend: Devbox }): JSX.Element {
     () => ({
       store: backend.store,
       backend,
-      phone: matchMedia("(max-width: 899px), (max-height: 500px) and (pointer: coarse)").matches,
+      phone: matchMedia(
+        "(max-width: 899px), (max-width: 999px) and (max-height: 500px) and (pointer: coarse)",
+      ).matches,
       now: Date.now,
       go: () => undefined,
       toast: (text) => {
