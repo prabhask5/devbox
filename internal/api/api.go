@@ -5,10 +5,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"database/sql"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -61,6 +63,15 @@ type By struct {
 	Cause  string // what the history says: "You, on Mac"
 	Name   string // what a notification says it was by: "Mac", "the schedule “Morning check”"
 	Device string // whose own press it is, and who is told nothing of it; "" for none
+	App    string // the same of an iPhone app or another program: its token, as a visitor's id
+}
+
+// Knows is who need not be told of it: a device, or an app.
+func (b By) Knows() string {
+	if b.Device != "" {
+		return b.Device
+	}
+	return b.App
 }
 
 // Options are what an [API] is made of.
@@ -73,6 +84,9 @@ type Options struct {
 	Timings Timings
 	// Web is how the gateway reaches the internet: push services. Nil is directly.
 	Web http.RoundTripper
+	// Relays is how it reaches the relays of iPhone apps, whose addresses come from the apps. Nil is directly,
+	// and only where such a one may be.
+	Relays http.RoundTripper
 	// Health answers any monitor how the gateway and devbox stand.
 	Health http.Handler
 }
@@ -85,11 +99,13 @@ type Timings struct {
 	Answer  time.Duration // for devrexd to answer a request that is no stream
 	Look    time.Duration // between looks at what is due
 	Push    time.Duration // before a push service is asked again
+	Relay   time.Duration // for the relay of an iPhone app to answer, whatever drips in
+	Body    time.Duration // for a request to arrive whole; twelve times as long for what devrexd gets
 }
 
 // DefaultTimings are the production values.
 func DefaultTimings() Timings {
-	return Timings{Beat: 20 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: 5 * time.Second, Push: 2 * time.Second}
+	return Timings{Beat: 20 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: 5 * time.Second, Push: 2 * time.Second, Relay: appPatience, Body: 10 * time.Second}
 }
 
 // Schema are the API's tables in gateway.db.
@@ -107,6 +123,7 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, v BLOB NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS notices (at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL)`,
+	appsSchema,
 }, live.Schema...)
 
 // API serves /api/v1.
@@ -138,6 +155,7 @@ type API struct {
 	// last asked to start it.
 	web     *http.Client
 	vapid   *ecdsa.PrivateKey   // of its push notifications
+	apps    apps                // the iPhone apps
 	lines   map[string]*watched // the open streams, by what "ready" called them
 	pushes  sync.WaitGroup
 	pushing sync.Mutex // guards ended, and that nothing joins pushes once they are waited for
@@ -159,6 +177,13 @@ func New(ctx context.Context, o Options) (*API, error) {
 		lines: map[string]*watched{}, web: &http.Client{Transport: o.Web, Timeout: 30 * time.Second},
 		wokeFor: map[string]time.Time{}, triedFor: map[string]time.Time{},
 	}
+	if o.Relays == nil {
+		o.Relays = a.relayWeb()
+	}
+	a.apps.web = &http.Client{Transport: o.Relays, Timeout: o.Timings.Relay, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	a.apps.slots, a.apps.tests, a.apps.lanes = make(chan struct{}, appsAtOnce), map[string]time.Time{}, map[string]*lane{}
+	a.apps.shown, a.apps.owed = map[string]*shownActivity{}, map[string]*owedStart{}
+	a.apps.moved.Store(true) // what ended while no gateway ran is owed
 	a.closing, a.endLines = context.WithCancel(context.Background())
 	a.box = newBox(a)
 	a.routes()
@@ -203,6 +228,18 @@ func (a *API) Run(ctx context.Context) {
 			}
 		}
 	})
+	all.Go(func() { // by itself: a devbox that does not answer holds up no schedule
+		tick := time.NewTicker(a.o.Timings.Look)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				a.lookActivities(ctx)
+			}
+		}
+	})
 	<-ctx.Done()
 	a.endLines()
 	all.Wait()
@@ -210,6 +247,7 @@ func (a *API) Run(ctx context.Context) {
 	a.ended = true
 	a.pushing.Unlock()
 	a.pushes.Wait()
+	a.leaveApps()
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := a.hub.Keep(last); err != nil {
@@ -266,36 +304,88 @@ func (a *API) Place(host string) (p Place, code, ok bool) {
 // Route is a path of the API: its method and the rest of it after /api/v1/, and who it answers.
 type Route struct {
 	Pattern string
-	Who     string // Anyone, SignedIn or DeviceOnly
+	Who     string // Anyone, SignedIn, Proven or DeviceOnly
 }
 
 // Who may ask for a route.
 const (
 	Anyone     = "anyone"
-	SignedIn   = "signed in" // a device, or a program with a token
-	DeviceOnly = "a device"  // never a token: who may come in, and what lets them
+	SignedIn   = "signed in"                              // a device, or a program with a token
+	Proven     = "a device, or a token with the passcode" // who may come in (proof.go)
+	DeviceOnly = "a device"                               // never a token: it is about the browser itself
 )
 
-const notForTokens = "A token can't do that. Do it in DevRex, in Settings."
+const (
+	notForTokens = "A token can't do that. Do it in DevRex, in Settings."
+	tokenIsOver  = "This token is no good any more. Make another in Settings, API tokens."
+)
 
 // Routes are the gateway's own, for the API's description.
 func (a *API) Routes() []Route { return a.all }
+
+const (
+	signInFirst = "Sign in first."
+	notWhole    = "The request is not whole."
+)
+
+// whole takes the body of a request in, for as long as one may take, before anything is done with it. It
+// answers itself for one that does not arrive.
+func (a *API) whole(w http.ResponseWriter, r *http.Request) bool {
+	return takeIn(w, r, bodyLimit, a.o.Timings.Body)
+}
+
+// wholeForBox is the same for what goes on to devrexd, which may be longer. A file alone goes through as
+// it arrives.
+func (a *API) wholeForBox(w http.ResponseWriter, r *http.Request) bool {
+	return a.box.part(r) == "uploads" || takeIn(w, r, boxLimit, 12*a.o.Timings.Body)
+}
+
+func takeIn(w http.ResponseWriter, r *http.Request, most int64, within time.Duration) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		return true
+	}
+	c := http.NewResponseController(w)
+	_ = c.SetReadDeadline(time.Now().Add(within))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, most))
+	if err != nil { // the time stays over: the server would wait for the rest before it answers
+		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, notWhole)
+		return false
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(data)), int64(len(data))
+	return true
+}
 
 // routes ties each path to what answers it.
 func (a *API) routes() {
 	m := http.NewServeMux()
 	open := func(pattern string, h http.HandlerFunc) {
 		a.all = append(a.all, Route{pattern, Anyone})
-		m.HandleFunc(at(pattern), h)
+		m.HandleFunc(at(pattern), func(w http.ResponseWriter, r *http.Request) {
+			if a.whole(w, r) {
+				h(w, r)
+			}
+		})
 	}
-	with := func(pattern, who string, h func(http.ResponseWriter, *http.Request, *visitor)) {
+	// `take` waits for the whole request before anything is done. Whoever was let out meanwhile is out.
+	with := func(pattern, who string, take func(http.ResponseWriter, *http.Request) bool, h func(http.ResponseWriter, *http.Request, *visitor)) {
 		a.all = append(a.all, Route{pattern, who})
 		m.HandleFunc(at(pattern), func(w http.ResponseWriter, r *http.Request) {
-			v := a.visitor(r)
+			v, err := a.visitor(r)
+			if v != nil {
+				if !take(w, r) {
+					return
+				}
+				v, err = a.visitor(r)
+			}
+			if err != nil {
+				a.untold(w, r, err)
+				return
+			}
 			if v == nil {
-				text := "Sign in first."
+				text := signInFirst
 				if bearer(r) != "" {
-					text = "This token is no good any more. Make another in Settings, API tokens."
+					text = tokenIsOver
 				}
 				devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, text)
 				return
@@ -304,15 +394,21 @@ func (a *API) routes() {
 				devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, notForTokens)
 				return
 			}
+			if who == Proven && v.isProgram() && !a.proven(w, r) {
+				return
+			}
 			a.seen(w, r, v)
 			h(w, r, v)
 		})
 	}
 	in := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
-		with(pattern, SignedIn, h)
+		with(pattern, SignedIn, a.whole, h)
 	}
 	own := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
-		with(pattern, DeviceOnly, h)
+		with(pattern, DeviceOnly, a.whole, h)
+	}
+	proof := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
+		with(pattern, Proven, a.whole, h)
 	}
 
 	open("GET instance", a.getInstance)
@@ -320,24 +416,24 @@ func (a *API) routes() {
 	open("GET me", a.getMe)
 	open("POST auth/passcode", a.usePasscode)
 	open("PUT auth/passcode", a.setPasscode)
-	own("POST auth/passcode/check", a.checkPasscode)
+	proof("POST auth/passcode/check", a.checkPasscode)
 	own("POST auth/passcode/later", a.notNow)
 	open("GET auth/passkey", a.askPasskey)
 	open("POST auth/passkey", a.usePasskey)
 	own("PUT auth/passkey", a.makePasskey)
 	in("GET auth/passkeys", a.getPasskeys)
-	own("DELETE auth/passkeys/{id}", a.dropPasskey)
+	proof("DELETE auth/passkeys/{id}", a.dropPasskey)
 	open("GET auth/link/{key}", a.linkState)
 	open("POST auth/link/{key}", a.openLink)
 	own("POST auth/ticket", a.makeTicket)
-	own("POST auth/out", a.signOut)
-	own("POST auth/out/everywhere", a.signOutAll)
+	proof("POST auth/out", a.signOut)
+	proof("POST auth/out/everywhere", a.signOutAll)
 	in("GET devices", a.getDevices)
-	own("POST devices", a.addDevice)
-	own("DELETE devices/{id}", a.dropDevice)
+	proof("POST devices", a.addDevice)
+	proof("DELETE devices/{id}", a.dropDevice)
 	in("GET tokens", a.getTokens)
-	own("POST tokens", a.makeToken)
-	own("DELETE tokens/{id}", a.stopToken)
+	proof("POST tokens", a.makeToken)
+	proof("DELETE tokens/{id}", a.stopToken)
 
 	if a.o.Health != nil {
 		open("GET health", a.o.Health.ServeHTTP)
@@ -356,7 +452,10 @@ func (a *API) routes() {
 	own("GET push", a.getPush)
 	own("PUT push", a.setPush)
 	own("DELETE push", a.dropPush)
-	own("POST push/test", a.testPush)
+	in("POST push/test", a.testPush)
+	in("POST push/app", a.ringApp)
+	in("DELETE push/app", a.hushApp)
+	in("POST push/app/test", a.testApp)
 
 	in("GET schedules", a.getSchedules)
 	in("POST schedules", a.putSchedule)
@@ -364,10 +463,10 @@ func (a *API) routes() {
 	in("DELETE schedules/{id}", a.dropSchedule)
 	in("POST schedules/{id}/run", a.runSchedule)
 
-	// Everything else that devrexd knows.
+	// Everything else that devrexd knows. Pictures go through it too, as they arrive.
 	for _, part := range boxParts {
-		in(part, a.box.serve)
-		in(part+"/{rest...}", a.box.serve)
+		with(part, SignedIn, a.wholeForBox, a.box.serve)
+		with(part+"/{rest...}", SignedIn, a.wholeForBox, a.box.serve)
 	}
 	a.all = slices.DeleteFunc(a.all, func(r Route) bool { return !strings.Contains(r.Pattern, " ") })
 	m.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
@@ -385,7 +484,10 @@ func at(pattern string) string {
 	return method + " " + devapi.Version + "/" + path
 }
 
-const bodyLimit = 1 << 20
+const (
+	bodyLimit = 1 << 20
+	boxLimit  = 32 << 20 // the most devrexd reads
+)
 
 // editors says whether the editor's pages may ask for something, at DevRex's address or at their
 // own: what the boot screen and the warning of a sleep need, and no more. Any page may run at the

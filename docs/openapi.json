@@ -1,6 +1,53 @@
 {
   "components": {
     "responses": {
+      "NeedsPasscode": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "error": {
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "sign-in",
+                        "asleep",
+                        "line",
+                        "gone",
+                        "refused",
+                        "wrong",
+                        "wait",
+                        "rex",
+                        "needs_proof",
+                        "wrong_passcode",
+                        "no_passcode"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "wrong": {
+                      "description": "With `wait`, for a passcode that a token sent: whether it was looked at and was wrong, or was not looked at.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`. Neither ends the token."
+      },
       "Problem": {
         "content": {
           "application/json": {
@@ -17,12 +64,19 @@
                         "refused",
                         "wrong",
                         "wait",
-                        "rex"
+                        "rex",
+                        "needs_proof",
+                        "wrong_passcode",
+                        "no_passcode"
                       ],
                       "type": "string"
                     },
                     "message": {
                       "type": "string"
+                    },
+                    "wrong": {
+                      "description": "With `wait`, for a passcode that a token sent: whether it was looked at and was wrong, or was not looked at.",
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -40,6 +94,53 @@
           }
         },
         "description": "It did not work: a word to act on, and a sentence to show. 401 `sign-in`: the token or the sign-in is over. 429 `wait` and 503 `asleep` have Retry-After, in seconds."
+      },
+      "Waits": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "error": {
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "sign-in",
+                        "asleep",
+                        "line",
+                        "gone",
+                        "refused",
+                        "wrong",
+                        "wait",
+                        "rex",
+                        "needs_proof",
+                        "wrong_passcode",
+                        "no_passcode"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "wrong": {
+                      "description": "With `wait`, for a passcode that a token sent: whether it was looked at and was wrong, or was not looked at.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds."
       }
     },
     "schemas": {
@@ -65,6 +166,93 @@
           "kind",
           "models",
           "signedIn"
+        ],
+        "type": "object"
+      },
+      "AppIn": {
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/AppKeys"
+          },
+          "kind": {
+            "enum": [
+              "device",
+              "activity",
+              "activity_start"
+            ],
+            "type": "string"
+          },
+          "wants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "type": "object"
+      },
+      "AppKeys": {
+        "properties": {
+          "auth": {
+            "type": "string"
+          },
+          "p256dh": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "auth",
+          "p256dh"
+        ],
+        "type": "object"
+      },
+      "AppOut": {
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "type": "object"
+      },
+      "AppTested": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          },
+          "sent": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "error",
+          "failed",
+          "removed",
+          "sent"
         ],
         "type": "object"
       },
@@ -896,6 +1084,15 @@
           "power": {
             "type": "string"
           },
+          "proof": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "push_key": {
+            "type": "string"
+          },
           "version": {
             "type": "string"
           }
@@ -905,6 +1102,8 @@
           "configured",
           "name",
           "power",
+          "proof",
+          "push_key",
           "version"
         ],
         "type": "object"
@@ -1230,11 +1429,17 @@
           "name": {
             "type": "string"
           },
+          "rings": {
+            "type": "boolean"
+          },
           "seen": {
             "type": "integer"
           },
           "start": {
             "type": "string"
+          },
+          "this": {
+            "type": "boolean"
           },
           "token": {
             "type": "string"
@@ -1247,7 +1452,9 @@
           "id",
           "made",
           "name",
+          "rings",
           "start",
+          "this",
           "token",
           "url"
         ],
@@ -1255,6 +1462,17 @@
       },
       "Nothing": {
         "properties": {},
+        "type": "object"
+      },
+      "Okay": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
         "type": "object"
       },
       "Option": {
@@ -2019,18 +2237,26 @@
           "name": {
             "type": "string"
           },
+          "rings": {
+            "type": "boolean"
+          },
           "seen": {
             "type": "integer"
           },
           "start": {
             "type": "string"
+          },
+          "this": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "made",
           "name",
-          "start"
+          "rings",
+          "start",
+          "this"
         ],
         "type": "object"
       },
@@ -2142,6 +2368,22 @@
           "took",
           "usual"
         ],
+        "type": "object"
+      },
+      "WithProof": {
+        "properties": {
+          "proof": {
+            "properties": {
+              "passcode": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "passcode"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -3170,6 +3412,16 @@
     "/api/v1/auth/out": {
       "post": {
         "operationId": "postAuthOut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -3181,21 +3433,41 @@
             },
             "description": "Done."
           },
+          "403": {
+            "$ref": "#/components/responses/NeedsPasscode"
+          },
+          "429": {
+            "$ref": "#/components/responses/Waits"
+          },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "Signs this device out."
+        "summary": "Signs this device out. For a token: stops it.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/auth/out/everywhere": {
       "post": {
         "operationId": "postAuthOutEverywhere",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -3207,16 +3479,26 @@
             },
             "description": "Done."
           },
+          "403": {
+            "$ref": "#/components/responses/NeedsPasscode"
+          },
+          "429": {
+            "$ref": "#/components/responses/Waits"
+          },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "Signs every device out. Tokens go on working."
+        "summary": "Signs every device out. Tokens go on working.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/auth/passcode": {
@@ -3266,7 +3548,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GivenPasscode"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/GivenPasscode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
+                  }
+                ]
               }
             }
           },
@@ -3283,6 +3572,12 @@
             },
             "description": "Done."
           },
+          "403": {
+            "$ref": "#/components/responses/NeedsPasscode"
+          },
+          "429": {
+            "$ref": "#/components/responses/Waits"
+          },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
@@ -3290,7 +3585,8 @@
         "security": [
           {}
         ],
-        "summary": "Chooses the passcode, 6 to 12 digits; `was` is the one there is."
+        "summary": "Chooses the passcode, 6 to 12 digits; `was` is the one there is, from a browser.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/auth/passcode/check": {
@@ -3300,15 +3596,22 @@
           "content": {
             "application/json": {
               "schema": {
-                "properties": {
-                  "passcode": {
-                    "type": "string"
+                "allOf": [
+                  {
+                    "properties": {
+                      "passcode": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "passcode"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
                   }
-                },
-                "required": [
-                  "passcode"
-                ],
-                "type": "object"
+                ]
               }
             }
           },
@@ -3325,16 +3628,26 @@
             },
             "description": "Done."
           },
+          "403": {
+            "$ref": "#/components/responses/NeedsPasscode"
+          },
+          "429": {
+            "$ref": "#/components/responses/Waits"
+          },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "Whether a passcode is the right one."
+        "summary": "Whether a passcode is the right one.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/auth/passcode/later": {
@@ -3501,6 +3814,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -3512,16 +3835,26 @@
             },
             "description": "Done."
           },
+          "403": {
+            "$ref": "#/components/responses/NeedsPasscode"
+          },
+          "429": {
+            "$ref": "#/components/responses/Waits"
+          },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "Removes a passkey."
+        "summary": "Removes a passkey.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/auth/ticket": {
@@ -3927,6 +4260,16 @@
       },
       "post": {
         "operationId": "postDevices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -3938,16 +4281,26 @@
             },
             "description": "Done."
           },
+          "403": {
+            "$ref": "#/components/responses/NeedsPasscode"
+          },
+          "429": {
+            "$ref": "#/components/responses/Waits"
+          },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "A link that lets one more device in, once, for ten minutes."
+        "summary": "A link that lets one more device in, once, for ten minutes.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/devices/{id}": {
@@ -3963,6 +4316,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -3974,16 +4337,26 @@
             },
             "description": "Done."
           },
+          "403": {
+            "$ref": "#/components/responses/NeedsPasscode"
+          },
+          "429": {
+            "$ref": "#/components/responses/Waits"
+          },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "Signs a device out."
+        "summary": "Signs a device out.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/docs/images/{name}": {
@@ -4587,6 +4960,111 @@
         "summary": "Sends notifications to this browser."
       }
     },
+    "/api/v1/push/app": {
+      "delete": {
+        "operationId": "deletePushApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppOut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Okay"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "It is not reached there any more. Also right where it never was."
+      },
+      "post": {
+        "operationId": "postPushApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Okay"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "An iPhone app says where it is reached while it is closed: the address that the standards dashboard it was installed from gave it. Only with an API token, which it goes with. Send it at each launch: the last one counts. `kind`: device, notifications (what it is when left out), with the `keys` they are sealed with; activity, one Live Activity that is shown, with its `about`; activity_start, lets DevRex start them. `wants` are the kinds of notifications (needs, system, power), or for activity_start `session`; left out, all."
+      }
+    },
+    "/api/v1/push/app/test": {
+      "post": {
+        "operationId": "postPushAppTest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTested"
+                }
+              }
+            },
+            "description": "Done."
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Sends the test to the iPhones registered with this token, and says what became of it. Once in five seconds."
+      }
+    },
     "/api/v1/push/test": {
       "post": {
         "operationId": "postPushTest",
@@ -4607,10 +5085,13 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "Sends one to this browser, and answers whether its push service took it."
+        "summary": "Sends one to this device, a browser or the iPhone of an app, and answers whether its push service took it."
       }
     },
     "/api/v1/repos": {
@@ -6190,7 +6671,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NameOf"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/NameOf"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
+                  }
+                ]
               }
             }
           },
@@ -6207,16 +6695,26 @@
             },
             "description": "Done."
           },
+          "403": {
+            "$ref": "#/components/responses/NeedsPasscode"
+          },
+          "429": {
+            "$ref": "#/components/responses/Waits"
+          },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "Makes a token. The answer is the only time it is shown."
+        "summary": "Makes a token. The answer is the only time it is shown.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/tokens/{id}": {
@@ -6232,6 +6730,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -6243,16 +6751,26 @@
             },
             "description": "Done."
           },
+          "403": {
+            "$ref": "#/components/responses/NeedsPasscode"
+          },
+          "429": {
+            "$ref": "#/components/responses/Waits"
+          },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "device": []
           }
         ],
-        "summary": "Stops a token, and ends what it has open."
+        "summary": "Stops a token, and ends what it has open.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/uploads": {
