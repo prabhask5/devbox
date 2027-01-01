@@ -78,7 +78,7 @@ private final class Film {
 }
 
 /// The shape of his eye, from nothing to larger than the screen.
-private struct EyeShape {
+private nonisolated struct EyeShape {
   static func path(_ open: Double, in r: CGRect) -> Path {
     guard open > 0.0005 else { return Path() }
     let c = CGPoint(x: r.midX, y: r.minY + r.height * 0.48)

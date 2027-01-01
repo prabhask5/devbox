@@ -35,7 +35,7 @@ struct KeysSettings: View {
       }
       Heading("Letters")
       Rows(inset: 14) {
-        Row("Their size", "\(desk.choices.letters.formatted()) points") {
+        Leads("Their size", "\(desk.choices.letters.formatted()) points") {
           desk.opens { LettersSheet() }
         }
       }

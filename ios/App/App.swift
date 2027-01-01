@@ -7,7 +7,7 @@ import UserNotifications
 struct Main: App {
   @UIApplicationDelegateAdaptor(Delegate.self) private var delegate
   var body: some Scene {
-    WindowGroup { Start() }
+    WindowGroup { Whole() }
   }
 }
 
@@ -31,7 +31,7 @@ enum Once {
 }
 
 /// The app itself, or in a test and a preview the step it was opened with.
-struct Start: View {
+struct Whole: View {
   #if STEPS
     @State private var step = Standards.demo
   #endif

@@ -8,7 +8,9 @@ extension Desk {
   /// Does it, and says what went wrong, with the same again where that helps. Nil where it was not done.
   @discardableResult
   func does(_ deed: Deed, again: Bool = true) async -> Answer? {
-    says(await dev.press(deed), again: again ? { await self.does(deed) } : nil)
+    let how = await dev.press(deed)
+    guard again else { return says(how) }
+    return says(how) { await self.does(deed) }
   }
 
   @discardableResult

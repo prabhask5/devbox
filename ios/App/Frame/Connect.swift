@@ -31,7 +31,7 @@ struct ConnectPage: View {
         Rex(
           isIn ? .ready : found != nil ? .boot : .off, cam: .ring,
           u: isIn || found == nil ? nil : looksAt == .token ? 0.7 : 0.45, feels: isIn)
-        Ring(2, isIn ? 1 : found != nil ? 0.5 : 0)
+        LightRing(2, isIn ? 1 : found != nil ? 0.5 : 0)
       }
       .frame(width: side, height: side)
       .scaleEffect(away && !calm ? 7 : 1, anchor: UnitPoint(x: 0.5, y: 0.34))

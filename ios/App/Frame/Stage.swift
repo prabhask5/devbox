@@ -2,7 +2,7 @@ import Core
 import SwiftUI
 
 /// A ring of light in so many parts, from the lower left round to the lower right.
-struct Ring: View {
+struct LightRing: View {
   let parts: Int
   let done: Double
   var color = Ink.glow
@@ -94,7 +94,7 @@ struct StagePage<Content: View>: View {
     StageView(bad: bad) {
       ZStack {
         Rex(him, cam: cam, u: u, feels: true).padding(-4)
-        Ring(parts, done, color: bad ? Ink.fault : Ink.glow)
+        LightRing(parts, done, color: bad ? Ink.fault : Ink.glow)
       }
       .frame(width: side, height: side)
       Text(title).face(30, .bold, .title, most: 1.25).padding(.vertical, 6)

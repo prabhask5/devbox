@@ -12,11 +12,11 @@ struct PasscodeSettings: View {
     Page(back: "Passcode", about: "It opens DevRex on the web, on every device.") {
       Rows(inset: 14) {
         if has {
-          Row("Change it", "6 to 12 digits. It asks for the one you have first.") {
+          Leads("Change it", "6 to 12 digits. It asks for the one you have first.") {
             desk.opens { ChangingPasscode() }
           }
         } else {
-          Row("Choose one", "In the web app: this opens it in Safari.") {
+          Leads("Choose one", "In the web app: this opens it in Safari.") {
             desk.safari(path: "settings/passcode")
           }
         }

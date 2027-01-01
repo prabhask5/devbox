@@ -15,7 +15,7 @@ struct AgentsSettings: View {
       }
       Heading("New sessions start with")
       Rows {
-        Row(.sessions, "Agent", dev.settings?.start?.name ?? "The last one used") {
+        Leads(.sessions, "Agent", dev.settings?.start?.name ?? "The last one used") {
           desk.opens {
             Picking<Agent?>(
               "New sessions start with", nil,
@@ -65,7 +65,7 @@ private struct AgentCard: View {
         .padding(16)
       }
       if let model {
-        Row("Model", chosen == nil || model.isDefault ? model.name + ", its default" : model.name) {
+        Leads("Model", chosen == nil || model.isDefault ? model.name + ", its default" : model.name) {
           chooses(model)
         }
         if !model.efforts.isEmpty { effort(model) }
@@ -178,7 +178,7 @@ private struct SigningInSheet: View {
     Titled("Sign in to \(agent.name)", it.label ?? it.text)
     if it.options.count > 6 { Search("Find one", $query) }
     Rows(inset: 14) {
-      ForEach(all.prefix(40)) { one in Row(one.label, one.note) { says(one.value) } }
+      ForEach(all.prefix(40)) { one in Leads(one.label, one.note) { says(one.value) } }
     }
     if all.isEmpty { Text("None is called that.").face(15).foregroundStyle(Ink.quiet).padding(14) }
   }

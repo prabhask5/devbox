@@ -430,17 +430,26 @@ extension Row where Lead == Badge {
     self.init(title, line, wraps: wraps, action: action, lead: { Badge(sign) }, end: end)
   }
 }
-extension Row where Lead == Badge, End == Forward {
-  /// One that leads to a page.
+
+/// A row that leads to a page or a sheet.
+struct Leads: View {
+  let sign: Glyph?
+  let title: String
+  let line: String?
+  let action: () -> Void
+
   init(_ sign: Glyph, _ title: String, _ line: String? = nil, to action: @escaping () -> Void) {
-    self.init(
-      title, line, wraps: true, action: action, lead: { Badge(sign) }, end: { Forward() })
+    (self.sign, self.title, self.line, self.action) = (sign, title, line, action)
   }
-}
-extension Row where Lead == EmptyView, End == Forward {
   init(_ title: String, _ line: String? = nil, to action: @escaping () -> Void) {
-    self.init(
-      title, line, wraps: true, action: action, lead: { EmptyView() }, end: { Forward() })
+    (sign, self.title, self.line, self.action) = (nil, title, line, action)
+  }
+  var body: some View {
+    if let sign {
+      Row(sign, title, line, action: action) { Forward() }
+    } else {
+      Row(title, line, wraps: true, action: action) { Forward() }
+    }
   }
 }
 

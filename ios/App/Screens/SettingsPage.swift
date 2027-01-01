@@ -22,7 +22,7 @@ struct SettingsPage: View {
   @Environment(\.colorScheme) private var scheme
   private var phone: some View {
     Rows {
-      Row(
+      Leads(
         .link, "Connection",
         "\(desk.dev.address?.name ?? ""), \(desk.dev.canAsk ? "live" : "not answering")"
       ) { desk.go(.connection) }
@@ -35,8 +35,8 @@ struct SettingsPage: View {
         Switch("Night", scheme == .dark) { desk.looks($0 ? .night : .day) }
           .contextMenu { Button("Follow the phone") { desk.looks(.system) } }
       }
-      Row(.bell, "Notifications", ringing) { desk.go(.notifications) }
-      Row(.lock, "Lock", LockSettings.words(desk.lock)) { desk.go(.lock) }
+      Leads(.bell, "Notifications", ringing) { desk.go(.notifications) }
+      Leads(.lock, "Lock", LockSettings.words(desk.lock)) { desk.go(.lock) }
     }
   }
   private var feel: some View {
@@ -47,7 +47,7 @@ struct SettingsPage: View {
       Row(.bolt, "Haptics", "He is heavy, and you feel it.") {
         Switch("Haptics", desk.choices.haptics) { desk.choices.haptics = $0 }
       }
-      Row(
+      Leads(
         .slash, "Terminal keys",
         (desk.dev.settings?.keys ?? TerminalPane.usual).joined(separator: " ")
       ) { desk.go(.keys) }
@@ -58,9 +58,9 @@ struct SettingsPage: View {
       $0.isEmpty ? "Only this one" : "This one and \(Say.plural($0.count, "other"))"
     }
     return Rows {
-      Row(.key, "Passcode", "The web app’s: change it, and its passkeys") { desk.go(.passcode) }
-      Row(.phone, "Devices", others) { desk.go(.devices) }
-      Row(.ticket, "API tokens", desk.dev.tokens.map { "\($0.count) in use" }) {
+      Leads(.key, "Passcode", "The web app’s: change it, and its passkeys") { desk.go(.passcode) }
+      Leads(.phone, "Devices", others) { desk.go(.devices) }
+      Leads(.ticket, "API tokens", desk.dev.tokens.map { "\($0.count) in use" }) {
         desk.go(.tokens)
       }
     }
@@ -76,11 +76,11 @@ struct SettingsPage: View {
       return "\(it.list.count)" + (kept > 0 ? ", \(kept) with work not on GitHub" : "")
     }
     return Rows {
-      Row(.sessions, "Agents", agents) { desk.go(.agents) }
-      Row(.plug, "Connections", links) { desk.go(.connections) }
-      Row(.branch, "Repositories", repos) { desk.go(.repositories) }
-      Row(.power, "devbox", dev.about?.version) { desk.go(.box) }
-      Row(.about, "About", "Version, API, source") { desk.go(.about) }
+      Leads(.sessions, "Agents", agents) { desk.go(.agents) }
+      Leads(.plug, "Connections", links) { desk.go(.connections) }
+      Leads(.branch, "Repositories", repos) { desk.go(.repositories) }
+      Leads(.power, "devbox", dev.about?.version) { desk.go(.box) }
+      Leads(.about, "About", "Version, API, source") { desk.go(.about) }
     }
   }
   private var ringing: String {
@@ -310,7 +310,7 @@ struct LockSettings: View {
           Row("Ask for it", "When you come back after", wraps: true, action: asks) {
             Chosen(words: Self.name(lock.after))
           }
-          Row("Change the passcode", "6 to 12 digits. It asks for the one you have first.") {
+          Leads("Change the passcode", "6 to 12 digits. It asks for the one you have first.") {
             chooses(.lockAgain)
           }
         }
@@ -378,13 +378,13 @@ struct AboutSettings: View {
       )
       .padding(.top, 10)
       Rows {
-        Row(.raw, "The API’s description", "Every address an app or a script can use") {
+        Leads(.raw, "The API’s description", "Every address an app or a script can use") {
           desk.safari(path: "api/v1/openapi.json")
         }
-        Row(.branch, "The source", "Every line of DevRex") {
+        Leads(.branch, "The source", "Every line of DevRex") {
           if let url = URL(string: "https://github.com/prabhask5/devbox") { desk.safari(url) }
         }
-        Row(.play, "Play the opening again", nil) { desk.film += 1 }
+        Leads(.play, "Play the opening again", nil) { desk.film += 1 }
       }
     }
   }

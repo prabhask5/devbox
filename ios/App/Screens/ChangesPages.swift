@@ -243,11 +243,11 @@ struct ShotPage: View {
                 .mask(alignment: .leading) { Rectangle().frame(width: g.size.width * at) }
             }
             Color.clear.contentShape(.rect).gesture(
-              SpatialTapGesture().onEnded {
+              SpatialTapGesture().onEnded { tap in
                 Feel.play(.tap)
                 withAnimation(Move.touch) {
                   spot = CGPoint(
-                    x: $0.location.x / g.size.width, y: $0.location.y / g.size.height)
+                    x: tap.location.x / g.size.width, y: tap.location.y / g.size.height)
                 }
                 writes = true
               })

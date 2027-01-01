@@ -28,7 +28,7 @@ struct LockPage: View {
           looks && !isOpening ? .scan : him, cam: him == .off || him == .boot ? .ring : .look,
           u: him == .boot ? 0.12 + 0.6 * Double(typing.count) / Double(typing.digits) : nil,
           at: typing.at, presses: typing.presses, feels: isOpening)
-        Ring(
+        LightRing(
           typing.digits, isOpening ? 1 : Double(typing.count) / Double(typing.digits),
           color: him == .no ? Ink.fault : Ink.glow)
         if looks, !isOpening { Scan().padding(side * 0.22) }
@@ -181,7 +181,7 @@ struct ChoosePage: View {
     StageView {
       ZStack {
         Rex(him, cam: .look, at: typing.at, presses: typing.presses)
-        Ring(
+        LightRing(
           typing.digits, Double(typing.count) / Double(typing.digits),
           color: him == .no ? Ink.fault : Ink.glow)
       }

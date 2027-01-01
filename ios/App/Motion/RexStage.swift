@@ -53,7 +53,8 @@ final class RexStage {
         let c = d.colorAttachments[0]
         c?.pixelFormat = RexStage.format
         c?.isBlendingEnabled = clear
-        (c?.sourceRGBBlendFactor, c?.sourceAlphaBlendFactor) = (.one, .one)
+        c?.sourceRGBBlendFactor = .one
+        c?.sourceAlphaBlendFactor = .one
         c?.destinationRGBBlendFactor = .oneMinusSourceAlpha
         c?.destinationAlphaBlendFactor = .oneMinusSourceAlpha
       }

@@ -176,9 +176,6 @@ struct ItemView: View {
       .padding(.horizontal, 15).padding(.vertical, 11)
       .background(Ink.raised, in: .rect(cornerRadius: 22, style: .continuous))
       .frame(maxWidth: .infinity, alignment: .trailing)
-    case .more(let n):
-      Text(Say.plural(n, "older message") + " in its transcript").face(14)
-        .foregroundStyle(Ink.faint)
     }
   }
 }
