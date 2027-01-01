@@ -596,17 +596,17 @@ var (
 )
 
 // tell asks the push service once, where it is still the last word.
-func (a *API) tell(req *http.Request, is word) (*http.Response, error) {
+func (a *API) tell(req *http.Request, is word) (status int, err error) {
 	defer is.turn.take(req.Context())()
 	if !is.counts() {
-		return nil, errOver
+		return 0, errOver
 	}
 	resp, err := a.web.Do(req)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-	return resp, resp.Body.Close()
+	return resp.StatusCode, resp.Body.Close()
 }
 
 func (a *API) deliver(ctx context.Context, s subscription, n Notice, is word) error {
@@ -656,7 +656,7 @@ func (a *API) deliver(ctx context.Context, s subscription, n Notice, is word) er
 		if n.Tag != "" {
 			req.Header.Set("Topic", topicOf(n.Tag))
 		}
-		resp, err := a.tell(req, is)
+		status, err := a.tell(req, is)
 		if errors.Is(err, errOver) {
 			return err
 		}
@@ -665,13 +665,13 @@ func (a *API) deliver(ctx context.Context, s subscription, n Notice, is word) er
 			continue
 		}
 		switch {
-		case resp.StatusCode/100 == 2:
+		case status/100 == 2:
 			return nil
-		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+		case status == http.StatusNotFound || status == http.StatusGone:
 			return errPushGone
 		}
-		last = fmt.Errorf("the push service answered %s", resp.Status)
-		if resp.StatusCode/100 == 4 && resp.StatusCode != http.StatusTooManyRequests {
+		last = fmt.Errorf("the push service answered %d", status)
+		if status/100 == 4 && status != http.StatusTooManyRequests {
 			return last
 		}
 	}
