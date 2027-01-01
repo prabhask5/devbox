@@ -58,7 +58,7 @@ extension UIColor {
 }
 
 /// The three faces: Inter for words, Space Grotesk for titles and numbers, JetBrains Mono for code. They lie beside the
-/// code, in the app and in each of its parts.
+/// code.
 nonisolated enum Letters {
   enum Kind: Sendable { case text, title, code }
 
@@ -77,8 +77,19 @@ nonisolated enum Letters {
   }
 
   static func font(_ size: Double, _ weight: Font.Weight = .regular, _ kind: Kind = .text) -> Font {
+    guard !isPart else { return .system(size: size, weight: weight, design: design(kind)) }
     register()
     return .custom(name(kind, weight), fixedSize: size)
+  }
+  /// A widget and an activity are drawn by iOS in a process of its own, which does not know these faces and leaves the
+  /// words out: they have Apple's.
+  private static let isPart = Bundle.main.bundlePath.hasSuffix(".appex")
+  private static func design(_ kind: Kind) -> Font.Design {
+    switch kind {
+    case .text: .default
+    case .title: .rounded
+    case .code: .monospaced
+    }
   }
 
   static func register() { _ = registered }
