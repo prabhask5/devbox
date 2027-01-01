@@ -65,7 +65,8 @@ private struct AgentCard: View {
         .padding(16)
       }
       if let model {
-        Leads("Model", chosen == nil || model.isDefault ? model.name + ", its default" : model.name) {
+        Leads("Model", chosen == nil || model.isDefault ? model.name + ", its default" : model.name)
+        {
           chooses(model)
         }
         if !model.efforts.isEmpty { effort(model) }

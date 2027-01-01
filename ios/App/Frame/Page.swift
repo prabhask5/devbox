@@ -158,7 +158,8 @@ private struct Dissolving: ViewModifier {
       .overlay(alignment: .top) {
         LinearGradient(
           stops: [
-            .init(color: Ink.page, location: 0), .init(color: Ink.page.opacity(0.9), location: 0.62),
+            .init(color: Ink.page, location: 0),
+            .init(color: Ink.page.opacity(0.9), location: 0.62),
             .init(color: Ink.page.opacity(0), location: 1),
           ], startPoint: .top, endPoint: .bottom
         )
