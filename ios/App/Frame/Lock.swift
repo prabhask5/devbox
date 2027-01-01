@@ -56,17 +56,26 @@ import Wire
   @ObservationIgnored private let biometry: any Biometry
   @ObservationIgnored private var left: ContinuousClock.Instant?
 
+  /// That there is a lock, written down beside the keychain: where the keychain does not answer, the app stays shut.
+  @ObservationIgnored private let marks: UserDefaults?
+
   init(
     in vault: any Vault, key: String = "lock", rounds: Int = 600_000,
-    biometry: any Biometry = FaceID()
+    biometry: any Biometry = FaceID(), marks: UserDefaults? = nil
   ) {
+    self.marks = marks
     self.vault = vault
     self.key = key
     self.rounds = rounds
     self.biometry = biometry
     let found = vault.data(for: key).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) }
     kept = found
-    isLocked = found != nil
+    isLocked = found != nil || marks?.bool(forKey: key) ?? false
+  }
+  /// The keychain did not answer as the app began: it is asked once more.
+  private func readsAgain() {
+    guard kept == nil, isLocked else { return }
+    kept = vault.data(for: key).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) }
   }
 
   var isOn: Bool { kept != nil }
@@ -117,6 +126,7 @@ import Wire
   /// For whoever has just shown who they are.
   func switchOff() {
     guard vault.set(nil, for: key) else { return }
+    marks?.removeObject(forKey: key)
     kept = nil
     isLocked = false
     face = .no
@@ -146,6 +156,7 @@ import Wire
 
   /// Face ID, by itself as the lock comes and again with its key. It stays `knew` until `opened()`.
   func look(_ why: String) async {
+    readsAgain()
     guard isOn, usesFace, face != .looks, face != .knew else { return }
     face = .looks
     let knew = await biometry.knows(why)
@@ -158,7 +169,8 @@ import Wire
 
   /// Whether it is the right one. It does not open by itself: the picture has its ending first.
   func enter(_ code: String) async -> Answer {
-    guard let now = kept else { return .right }
+    readsAgain()
+    guard let now = kept else { return isLocked ? .wrong : .right }
     guard rests == nil, !isLooking else { return .rests }
     isLooking = true
     defer { isLooking = false }
@@ -195,6 +207,7 @@ import Wire
   }
   @discardableResult private func keep(_ new: Kept) -> Bool {
     guard let data = try? JSONEncoder().encode(new), vault.set(data, for: key) else { return false }
+    marks?.set(true, forKey: key)
     kept = new
     return true
   }

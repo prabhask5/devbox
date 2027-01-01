@@ -19,7 +19,7 @@ enum Made {
     let ringer = Ringer(choices)
     let folder = URL.applicationSupportDirectory.appending(path: "devrex")
     let dev = DevRex(vault: Standards.shared, folder: folder)
-    let desk = Desk(dev, lock: Lock(in: Standards.shared), choices: choices, ringer: ringer)
+    let desk = Desk(dev, lock: Lock(in: Standards.shared, marks: .standard), choices: choices, ringer: ringer)
     ringer.begins(with: dev)
     dev.onNews = { [weak desk] in desk?.tells($0) }
     dev.onForget = { [weak desk] in desk?.forgets() }

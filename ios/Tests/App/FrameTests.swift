@@ -132,6 +132,19 @@ nonisolated struct Nowhere: Vault {
     // it is kept through another start of the app
     #expect(Lock(in: pocket, rounds: 10).rests != nil)
   }
+  @Test func withoutTheKeychainItStaysShut() async throws {
+    let marks = try #require(UserDefaults(suiteName: "lock-test"))
+    marks.removePersistentDomain(forName: "lock-test")
+    let pocket = Pocket()
+    _ = await Lock(in: pocket, rounds: 10, marks: marks).choose("123456")
+    let all = pocket.all
+    pocket.all = [:]
+    let lock = Lock(in: pocket, rounds: 10, marks: marks)
+    #expect(lock.isLocked)
+    #expect(await lock.enter("123456") == .wrong)
+    pocket.all = all
+    #expect(await lock.enter("123456") == .right)
+  }
   @Test func thePasscodeItselfIsNowhere() async {
     let pocket = Pocket()
     _ = await Lock(in: pocket, rounds: 10).choose("824651")
