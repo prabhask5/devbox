@@ -58,13 +58,13 @@ nonisolated struct Air {
     key =
       Matrix.flat(left: -3.6, right: 3.6, bottom: -2.6, top: 4.2, near: 1, far: 16)
       * Matrix.look(from: Air.keyAt, at: V3(), up: V3(0, 1, 0))
-    keyWay = V4(unit(Air.keyAt), look.dark * 1.5 + look.flash)
-    tint = V4(lights.tint, (look.day ? 0.4 : 0.55) * (0.35 + 0.65 * min(1, p.core)))
+    keyWay = V4(unit(Air.keyAt), look.dark * 1.9 + look.flash)
+    tint = V4(lights.tint, (look.day ? 0.4 : 0.55) * (0.35 + 0.65 * min(1, p.core)) * min(1, look.dark * 1.3))
     (heart, nape, gaze) = (lights.heart, lights.nape, lights.gaze)
-    gazeWay = V4(lights.gazeWay, 0)
+    gazeWay = V4(lights.gazeWay, 0.8 * min(1, look.dark * 1.3))
     ground = V4(look.floor, life.walked, life.goes ? 1 : 0, p.core * (look.day ? 0.3 : 1))
     tone = V4(
-      look.day ? 1.2 : 1.12, (look.day ? 0.95 : 0.66) * look.dark, look.day ? 0.26 : 0.55,
+      look.day ? 1.2 : 1.12, (look.day ? 1.25 : 1.0) * look.dark, look.day ? 0.26 : 0.55,
       shadow ? 1 : 0)
   }
 

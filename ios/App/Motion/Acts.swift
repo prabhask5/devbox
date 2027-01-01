@@ -414,7 +414,6 @@ nonisolated enum Acts {
     let g: Float = Keys(t, 0, 0).to(0.34, 1).to(0.48, 0, .slow).now
     let air: Float = clamp(y / 0.7)
     let dn: Float = Keys(t, 1.18, 0).to(1.27, 1, .slow).to(1.75, 0.95).to(2.5, 0).now
-    let st: Float = Keys(t, 0.4, 0).to(0.9, 1).to(2.5, 1).to(2.9, 0).now
     let lift: Float = bump(t, 2.5, 2.75)
     let lf2: Float = bump(t, 2.72, 2.95)
     p.hy = y - 0.06 - 0.36 * g - 0.62 * dn

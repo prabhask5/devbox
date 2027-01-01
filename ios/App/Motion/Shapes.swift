@@ -30,7 +30,7 @@ nonisolated struct Shape3 {
     sides.reserveCapacity(places.count / 3)
     var at: [SIMD3<Int32>: [Int32]] = [:]
     at.reserveCapacity(places.count / 4)
-    func key(_ p: V3) -> SIMD3<Int32> { SIMD3<Int32>(clamping: (p * 2000).rounded()) }
+    func key(_ p: V3) -> SIMD3<Int32> { SIMD3<Int32>((p * 2000).rounded(.toNearestOrEven)) }
     for i in stride(from: 0, to: places.count, by: 3) {
       sides.append(cross(places[i + 1] - places[i], places[i + 2] - places[i]))
       for k in 0..<3 { at[key(places[i + k]), default: []].append(Int32(i / 3)) }
@@ -286,17 +286,17 @@ nonisolated extension Shape3 {
 
   /// One fin of the drawing, 23 wide and 42 high: a cut stone with a ridge down its middle, bright at its point.
   static func fin(_ k: Float) -> Shape3 {
-    let u = Body.unit
+    let u = Body.one
     let line: [(Float, Float)] = [(0, -5), (-12, 7), (-8, 24), (1, 37), (10, 22), (11, 5)]
     let foot = linear(0x1FC9A0)
-    let point = linear(0xA6FFEA)
+    let point = linear(0x7DFFDE)
     var s = Shape3()
     func at(_ p: (Float, Float), _ x: Float) -> V3 { V3(x, p.1 * u * k, -p.0 * u * k * 1.3) }
     func side(_ a: V3, _ b: V3, _ c: V3) {
       s.places += [a, b, c]
       let n = unit(cross(b - a, c - a))
       s.normals += [n, n, n]
-      for v in [a, b, c] { s.colours.append(mix(foot, point, pow(clamp(v.y / (37 * u * k)), 1.1))) }
+      for v in [a, b, c] { s.colours.append(mix(foot, point, pow(clamp(v.y / (37 * u * k)), 1.3))) }
     }
     for x: Float in [1, -1] {
       let h = 0.15 * k * x

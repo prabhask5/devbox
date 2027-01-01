@@ -98,6 +98,20 @@ nonisolated final class Life {
     carry()
   }
 
+  /// The one posture that stands for the state where nothing may move.
+  func rest() {
+    (off, speed) = (off.map { _ in 0 }, speed.map { _ in 0 })
+    (lifts, bounce, nod, chin, shake, glass) = ((nil, nil), (0, 0), (0, 0), (0, 0), 0, 0)
+    t = habit.still ?? habit.long * 0.45
+    var p = wanted()
+    hold(&p)
+    (plain, before, pose) = (p, p, p)
+    for i in bits.indices { bits[i].isThere = false }
+    for i in rings.indices { rings[i].isThere = false }
+    body.spine(pose)
+    for _ in 0..<30 { swing(1 / 30) }
+  }
+
   private func wanted(_ later: Float = 0) -> Pose {
     given.age = age
     return Acts.pose(state, t + later, given)

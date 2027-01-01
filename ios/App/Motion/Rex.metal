@@ -45,6 +45,7 @@ struct Point {
   float4 colour;
   float4 glow;
   float4 look;
+  float4 clip;
 };
 
 constant float pi = 3.14159265;
@@ -161,7 +162,7 @@ vertex Point rexCorner(
     n = air.eye.xyz - w.xyz;
   } else {
     if (kind > 4.5) {
-      float slant = p.y > 0 ? p.x * s.glow.z : 0;
+      float slant = p.y > 0.05 ? p.x * s.glow.z : 0;
       float high = p.y * s.glow.y + slant;
       p = float3(p.x * s.glow.x * (1 - 0.05 * p.y), high, -0.02 * high);
     }
@@ -170,6 +171,7 @@ vertex Point rexCorner(
     n = a * (n.x / max(dot(a, a), 1e-9)) + b * (n.y / max(dot(b, b), 1e-9)) + d * (n.z / max(dot(d, d), 1e-9));
   }
   o.position = air.sight * w;
+  o.clip = o.position;
   o.world = w.xyz;
   o.normal = n;
   o.local = float3(c.place);
@@ -201,10 +203,10 @@ fragment float4 rexSolid(
   if (kind > 0.5) {
     // A fin, or the reactor: the web's mint, deep at the foot and bright at the point. It is lit from inside, so that
     // no lamp washes it out; only its facets differ a little.
-    float h = saturate((in.colour.x - 0.0137) / 0.38);
+    float h = saturate((in.colour.x - 0.0137) / 0.2);
     float3 other = in.glow.xyz * (0.55 + 0.55 * h) + 0.22 * h * h;
     float3 c = mix(other, in.colour.xyz, in.look.y);
-    float facet = 0.74 + 0.3 * saturate(dot(n, key)) + 0.16 * saturate(dot(n, v));
+    float facet = 0.84 + 0.34 * saturate(dot(n, key)) + 0.1 * saturate(dot(n, v));
     c *= facet * in.colour.w;
     float3 off = float3(0.061, 0.0865, 0.159) * (0.5 + 0.9 * saturate(dot(n, key)));
     float gleam = pow(saturate(dot(n, normalize(key + v))), 40.0) * 0.25;
@@ -218,7 +220,7 @@ fragment float4 rexSolid(
   s.shine = mix(float3(0.04), in.colour.xyz, in.look.y);
   float3 c = lit(s, key, float3(0.896, 0.921, 1.0) * air.keyWay.w * shaded(air, map, edge, in.world, n));
   c += lit(s, float3(-0.5145, 0.4410, -0.7350), float3(0.275, 0.807, 0.624) * air.tint.w);
-  c += lit(s, float3(0.8422, 0.3369, -0.4211), float3(0.527, 0.445, 0.905) * 0.8);
+  c += lit(s, float3(0.8422, 0.3369, -0.4211), float3(0.527, 0.445, 0.905) * air.gazeWay.w);
   float3 d = air.heart.xyz - in.world;
   float far = length(d);
   c += lit(s, d / far, air.tint.xyz * air.heart.w * fade(far, 4.2, 1.7));
@@ -243,6 +245,12 @@ static float shine(float r) {
   return r < 0.3 ? mix(1.0, 0.38, r / 0.3) : 0.38 * saturate(1 - (r - 0.3) / 0.7);
 }
 
+// Light and floor are gone before the picture ends: nobody sees where it does.
+static float margin(float4 clip) {
+  float2 p = clip.xy / max(clip.w, 1e-4);
+  return smoothstep(1.0, 0.72, max(abs(p.x), abs(p.y)));
+}
+
 // What is clear: colour times how much there is, and how much it hides of what is behind it.
 fragment float4 rexClear(Point in [[stage_in]], constant Air &air [[buffer(2)]]) {
   float kind = in.look.z;
@@ -250,13 +258,13 @@ fragment float4 rexClear(Point in [[stage_in]], constant Air &air [[buffer(2)]])
   float3 c = screen(in.colour.xyz);
   float a = in.colour.w;
   if (kind > 2.5 && kind < 3.5) {
-    a *= shine(length(in.local.xy));
+    a *= shine(length(in.local.xy)) * margin(in.clip);
     return float4(c * a, a * mix(0.15, 0.8, day));
   }
   if (kind > 3.5 && kind < 4.5) {
     float f = pow(abs(dot(normalize(in.normal), normalize(air.eye.xyz - in.world))), 1.6);
     float z = in.local.z;
-    a *= pow(1 - z, 1.5) * smoothstep(0.0, 0.03, z) * f;
+    a *= pow(1 - z, 1.5) * smoothstep(0.0, 0.03, z) * f * margin(in.clip);
     return float4(c * a, a * mix(0.1, 0.7, day));
   }
   return float4(c * a, a);
@@ -267,6 +275,7 @@ vertex Point rexGround(uint id [[vertex_id]], constant Air &air [[buffer(2)]]) {
   Point o;
   o.world = float3(q.x, 0, q.y);
   o.position = air.sight * float4(o.world, 1);
+  o.clip = o.position;
   o.normal = float3(0, 1, 0);
   o.local = o.world;
   o.colour = float4(0.0);
@@ -285,7 +294,7 @@ fragment float4 rexFloor(
 ) {
   float2 p = in.world.xz;
   float r = length(p);
-  float here = smoothstep(3.7, 0.6, r);
+  float here = smoothstep(3.7, 0.6, r) * margin(in.clip);
   float rings = line(r / 0.62, 0.55) * 0.5;
   rings += line(atan2(p.x, p.y) * 36 / 6.28318, 0.6) * step(0.86, fract(r / 0.62)) * step(1.0, r) * 0.8;
   float road = line((p.y + air.ground.y) / 0.62, 0.6) * step(abs(p.x), 1.5);
@@ -296,7 +305,7 @@ fragment float4 rexFloor(
   float3 c = mix(under + air.tint.xyz * glow, air.tint.xyz, l * 0.4);
   float a = saturate(here * (0.5 + l * 0.55) * 0.86 + glow * 0.35) * here * air.ground.x;
   float shade = (1 - shaded(air, map, edge, in.world, float3(0, 1, 0))) * air.tone.z * air.ground.x;
-  shade *= smoothstep(4.4, 3.0, r);
+  shade *= smoothstep(4.4, 3.0, r) * margin(in.clip);
   return float4(c * a * (1 - shade) + float3(0.001, 0.0015, 0.005) * shade, a + shade * (1 - a));
 }
 

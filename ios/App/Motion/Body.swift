@@ -1,11 +1,11 @@
 import Foundation
 
-// DevRex himself: today's drawing of the web app, in the round. He faces +z. One unit of the drawing is `unit` here, and
+// DevRex himself: today's drawing of the web app, in the round. He faces +z. One unit of the drawing is `one` here, and
 // every number is measured on it. The picture is turned over left to right when it is shown, so that he looks to the
 // right as he does there.
 
 nonisolated final class Body: Model {
-  static let unit: Float = 0.0125
+  static let one: Float = 0.0125
   /// He stands a step back: what he uses has room before his big head.
   static let back: Float = -0.55
   static let links = 10
@@ -55,7 +55,7 @@ nonisolated final class Body: Model {
     let bone = Paint(0xEEF2F9, 0.35, 0)
     let ink = Paint(0x0C1022, 0.4, 0.2)
     let glass = Paint(0x0A0F20, 0.07, 0.55, casts: false)
-    let u = Body.unit
+    let u = Body.one
 
     func put(_ n: Node, _ paint: Paint, _ shapes: Shape3...) { n.add(Node(shapes.reduce(Shape3(), +), paint)) }
     func egg(_ rings: [(Float, Float, Float)], _ low: Float) -> Skin {
@@ -125,7 +125,7 @@ nonisolated final class Body: Model {
       let blade = Node(.rod(0, 0.056, 0.09, 3), second, V3(0, 0.152, 0.04), V3(0, 0, .pi))
       blades.append(hub.add(Node(V3(), V3(0, 0, Float(i) / 6 * tau), [blade])))
     }
-    hub.add(Node(.pane(1.7, 1.7), coreShine, V3(0, 0, 0.14)))
+    hub.add(Node(.pane(1.45, 1.45), coreShine, V3(0, 0, 0.14)))
 
     // the head: a high round dome, the visor round it, and a snout that goes on in front
     let heights: [Float] = [
@@ -303,9 +303,9 @@ nonisolated final class Body: Model {
 
   private func fin(on n: Node, _ k: Float, _ at: V3, _ lean: Float) {
     let (paint, shine) = (Paint(0xFFFFFF, kind: .gem), Paint.halo())
-    let high = 37 * Body.unit * k
+    let high = 37 * Body.one * k
     let leaf = Node(.fin(k), paint)
-    n.add(Node(at, V3(lean, 0, 0), [leaf, Node(.pane(high * 2.9, high * 2.9), shine, V3(0, high * 0.5, 0))]))
+    n.add(Node(at, V3(lean, 0, 0), [leaf, Node(.pane(high * 2.3, high * 2.3), shine, V3(0, high * 0.5, 0))]))
     fins.append((leaf, paint, shine))
   }
   private func rod(_ a: Node, _ pa: V3, _ b: Node, _ pb: V3, _ outer: Paint, _ inner: Paint) {
@@ -328,7 +328,7 @@ nonisolated final class Body: Model {
     var s = Shape3()
     let n = 28
     func at(_ i: Int) -> V3 {
-      let a = Float(i) / Float(n) * tau
+      let a = Float(i % n) / Float(n) * tau
       func bent(_ v: Float) -> Float { (v < 0 ? -1 : 1) * pow(abs(v), 0.3) }
       return V3(bent(cos(a)), bent(sin(a)), 0)
     }
@@ -454,7 +454,9 @@ nonisolated final class Body: Model {
     (core.glow, core.power, core.rough, core.metal) = (tint, 1, clamp(e * 1.1), own)
     core.alpha = 1 + max(0, e - 1) * 0.4
     coreShine.colour = tint
-    coreShine.alpha = clamp(e * 0.72)
+    // (what shines to the front is not seen from behind)
+    let turned = seen - atan2(hips.world.z.x, hips.world.z.z)
+    coreShine.alpha = clamp(e * 0.6) * smooth(cos(turned) * 1.5)
     for b in blades { b.kids[0].size = V3(lerp(1.25, 0.8, p.iris), lerp(1.3, 0.85, p.iris), 0.25) }
 
     lights.tint = tint
@@ -482,7 +484,7 @@ nonisolated final class Body: Model {
       eye.paint.alpha = on > 0.02 ? on : 0
       eye.halo.at = c + front * 0.06
       eye.shine.colour = tint
-      eye.shine.alpha = on * 0.5
+      eye.shine.alpha = on * 0.42 * smooth(cos(side - th) * 1.4)
     }
     beamLight.alpha = p.beam > 0.01 ? p.beam * 0.7 : 0
     beamLight.colour = tint
