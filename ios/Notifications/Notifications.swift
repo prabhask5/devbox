@@ -62,7 +62,8 @@ nonisolated final class Notifications: UNNotificationServiceExtension {
       let center = UNUserNotificationCenter.current()
       var all = await center.notificationCategories().filter { !$0.identifier.hasPrefix("needs ") }
       let actions = one.answers.map {
-        UNNotificationAction(identifier: "answer " + $0, title: $0, options: .authenticationRequired)
+        UNNotificationAction(
+          identifier: "answer " + $0, title: $0, options: .authenticationRequired)
       }
       all.insert(UNNotificationCategory(identifier: name, actions: actions, intentIdentifiers: []))
       center.setNotificationCategories(all)

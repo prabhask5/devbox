@@ -67,7 +67,9 @@ struct SettingsPage: View {
   }
   private var work: some View {
     let dev = desk.dev
-    let agents = dev.agents.map { all in "\(all.filter(\.isSignedIn).count) of \(all.count) signed in" }
+    let agents = dev.agents.map { all in
+      "\(all.filter(\.isSignedIn).count) of \(all.count) signed in"
+    }
     let links = dev.connections.map { $0.isEmpty ? "None" : "\($0.count)" }
     let repos = dev.repos.map { it -> String in
       let kept = it.list.filter(\.isKept).count

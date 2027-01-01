@@ -83,7 +83,11 @@ private struct AddingConnection: View {
       desk.finishes()
       var page = answer.url
       if page == nil, let id = answer.id { page = await desk.does(.signInTo(link: id))?.url }
-      if let url = page.flatMap(URL.init(string:)) { desk.safari(url) } else { desk.done("It is added") }
+      if let url = page.flatMap(URL.init(string:)) {
+        desk.safari(url)
+      } else {
+        desk.done("It is added")
+      }
     }
   }
 }

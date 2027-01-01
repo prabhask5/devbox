@@ -64,7 +64,9 @@ struct ClosingSheet: View {
           guard await desk.does(.close(session: session.id)) != nil else { return }
           desk.finishes()
           if desk.top.place.tab == .sessions, desk.leaves.count > 1 { desk.turn(to: .sessions) }
-          desk.done("\(session.title) is closed", session.agent == .terminal ? nil : "It stands in History.")
+          desk.done(
+            "\(session.title) is closed", session.agent == .terminal ? nil : "It stands in History."
+          )
         }
       }
       Key("Stay", .plain, .wide) { desk.closes() }
@@ -170,8 +172,10 @@ private struct RenameSheet: View {
   var body: some View {
     Titled("Rename it")
     Field("Name", session.title, $title, done: saves)
-    Key("Save", .main, .wide, of: .rename(session: session.id, title), off: title.isEmpty) { saves() }
-      .onAppear { title = session.title }
+    Key("Save", .main, .wide, of: .rename(session: session.id, title), off: title.isEmpty) {
+      saves()
+    }
+    .onAppear { title = session.title }
   }
   private func saves() {
     guard !title.isEmpty else { return }

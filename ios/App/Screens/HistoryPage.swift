@@ -65,7 +65,9 @@ struct HistoryPage: View {
       ForEach(Array(list.enumerated()), id: \.element.id) { i, one in
         let day = Say.day(one.ended, desk.now)
         VStack(alignment: .leading, spacing: 0) {
-          if i == 0 || Say.day(list[i - 1].ended, desk.now) != day { Heading(day).padding(.top, -10) }
+          if i == 0 || Say.day(list[i - 1].ended, desk.now) != day {
+            Heading(day).padding(.top, -10)
+          }
           EndedCard(one: one)
         }
       }

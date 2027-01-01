@@ -159,7 +159,10 @@ struct Composer: View {
   }
 
   private func looks() async {
-    guard let it = asked, it.sign == "@" else { return found = nil }
+    guard let it = asked, it.sign == "@" else {
+      found = nil
+      return
+    }
     try? await Task.sleep(for: .milliseconds(140))
     guard asked?.word == it.word else { return }
     let all = await desk.dev.find(it.word, in: session.id)

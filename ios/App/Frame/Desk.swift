@@ -52,7 +52,10 @@ final class Desk {
   var filter = "All"
 
   func go(_ place: Place) {
-    guard place != top.place else { return toTop += 1 }
+    guard place != top.place else {
+      toTop += 1
+      return
+    }
     if Place.tabs.contains(place) { return turn(to: place) }
     // (a thumb that pressed twice opens one page)
     guard ContinuousClock.now - went > .milliseconds(300) else { return }
@@ -67,7 +70,10 @@ final class Desk {
   func turn(to place: Place) {
     if leaves.first?.place == place {
       Feel.play(.tick)
-      guard leaves.count > 1 else { return toTop += 1 }
+      guard leaves.count > 1 else {
+        toTop += 1
+        return
+      }
       leavesPage()
       isTurn = false
       return withAnimation(Move.page) { leaves.removeLast(leaves.count - 1) }
@@ -115,7 +121,10 @@ final class Desk {
   }
   /// *New session* of the icon's menu: once the lock is open and the film is over.
   func beginsSoon() {
-    guard !lock.isLocked else { return beginsNext = true }
+    guard !lock.isLocked else {
+      beginsNext = true
+      return
+    }
     Task {
       try? await Task.sleep(for: .milliseconds(700))
       if dev.stage == .open { begins() }
@@ -123,7 +132,10 @@ final class Desk {
   }
   /// From a notification, a widget, a link, or the icon.
   func open(path: String) {
-    guard !lock.isLocked else { return waits = path }
+    guard !lock.isLocked else {
+      waits = path
+      return
+    }
     let parts = URLComponents(string: path)
     let place = Place(path: path)
     closes()

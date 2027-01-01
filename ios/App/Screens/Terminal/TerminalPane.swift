@@ -105,8 +105,10 @@ struct TerminalPane: View {
   }
   static let usual = ["esc", "tab", "ctrl", "↑", "↓", "|", "~", "/"]
   static func name(_ key: String) -> String {
-    ["esc": "Escape", "tab": "Tab", "ctrl": "Control, for the next key", "↑": "Up", "↓": "Down",
-      "←": "Left", "→": "Right", "|": "Pipe", "~": "Tilde", "/": "Slash"][key] ?? key
+    [
+      "esc": "Escape", "tab": "Tab", "ctrl": "Control, for the next key", "↑": "Up", "↓": "Down",
+      "←": "Left", "→": "Right", "|": "Pipe", "~": "Tilde", "/": "Slash",
+    ][key] ?? key
   }
 
   private var newest: some View {
@@ -125,7 +127,9 @@ struct TerminalPane: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .accessibilityLabel(missed > 0 ? "To the newest line, \(missed) came" : "To the newest line")
+        .accessibilityLabel(
+          missed > 0 ? "To the newest line, \(missed) came" : "To the newest line"
+        )
         .transition(.scale(scale: 0.5).combined(with: .opacity))
       }
     }
@@ -138,11 +142,13 @@ struct TerminalPane: View {
   private var search: some View {
     HStack(spacing: 8) {
       Sign(.search).foregroundStyle(Ink.faint)
-      TextField("", text: $query, prompt: Text("Find in what scrolled by").foregroundStyle(Ink.faint))
-        .face(16, .medium, most: 1.2).foregroundStyle(Ink.stageText)
-        .textInputAutocapitalization(.never).autocorrectionDisabled()
-        .focused($types).submitLabel(.search).onSubmit { goes(-1) }
-        .accessibilityLabel("Find")
+      TextField(
+        "", text: $query, prompt: Text("Find in what scrolled by").foregroundStyle(Ink.faint)
+      )
+      .face(16, .medium, most: 1.2).foregroundStyle(Ink.stageText)
+      .textInputAutocapitalization(.never).autocorrectionDisabled()
+      .focused($types).submitLabel(.search).onSubmit { goes(-1) }
+      .accessibilityLabel("Find")
       if !query.isEmpty {
         Text(found.isEmpty ? "none" : "\(at + 1) of \(found.count)").face(13.5, most: 1.2)
           .monospacedDigit().foregroundStyle(Ink.faint)
@@ -242,7 +248,10 @@ private struct Stick: View {
       .background {
         Capsule().fill(
           RadialGradient(
-            colors: [Color(uiColor: .of(0xC9FFF0)), Color(uiColor: .of(0x5FDCBC)), Color(uiColor: .of(0x2B8A72))],
+            colors: [
+              Color(uiColor: .of(0xC9FFF0)), Color(uiColor: .of(0x5FDCBC)),
+              Color(uiColor: .of(0x2B8A72)),
+            ],
             center: UnitPoint(x: 0.4, y: 0.3), startRadius: 0, endRadius: 32))
       }
       .offset(x: Self.near(pulled.width), y: Self.near(pulled.height))

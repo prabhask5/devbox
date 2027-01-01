@@ -26,7 +26,9 @@ extension Desk {
     case .refused(let words): refused(words.isEmpty ? nil : words, again: again)
     case .noSignal, .notAnswering: refused(nil, again: again)
     default:
-      if let it = Say.sentence(how) { refused([it.title, it.text].compactMap(\.self).joined(separator: " ")) }
+      if let it = Say.sentence(how) {
+        refused([it.title, it.text].compactMap(\.self).joined(separator: " "))
+      }
     }
     return nil
   }
@@ -114,7 +116,10 @@ extension Desk {
     }
   }
   func stop(_ it: Load.Keeper) {
-    sure("Stop \(it.name)?", "It ends now. What it did not save is lost.", "Stop it", .stopKeeper(it.id)) {
+    sure(
+      "Stop \(it.name)?", "It ends now. What it did not save is lost.", "Stop it",
+      .stopKeeper(it.id)
+    ) {
       self.done("Stopped", it.name)
     }
   }
@@ -393,7 +398,8 @@ struct Proving: View {
     VStack(spacing: 0) {
       Rex(him, cam: .perch, at: typing.at, presses: typing.presses, floor: false)
         .frame(width: 210, height: 150).padding(.vertical, -6)
-      Titled(title ?? "The web app’s passcode", line + " This phone does not keep it.", middle: true)
+      Titled(
+        title ?? "The web app’s passcode", line + " This phone does not keep it.", middle: true)
       Keypad(typing: typing, small: true) { typed in
         // (it was called off in the moment in which the last dot lit: nothing is sent)
         guard desk.sheet != nil, !desk.isAsking else { return }

@@ -5,7 +5,9 @@ import SwiftUI
 struct WrittenView: View {
   let it: Written
   var size = 16.0
-  init(_ markdown: String, size: Double = 16) { (it, self.size) = (Written(markdown: markdown), size) }
+  init(_ markdown: String, size: Double = 16) {
+    (it, self.size) = (Written(markdown: markdown), size)
+  }
   init(_ it: Written, size: Double = 16) { (self.it, self.size) = (it, size) }
   var body: some View {
     VStack(alignment: .leading, spacing: 11) {
@@ -41,7 +43,8 @@ struct WordsView: View {
     _ words: Words, size: Double = 16, weight: Font.Weight = .regular,
     kind: Letters.Kind = .text
   ) { (self.words, self.size, self.weight, self.kind) = (words, size, weight, kind) }
-  init(line: String, size: Double = 16, weight: Font.Weight = .regular, kind: Letters.Kind = .text) {
+  init(line: String, size: Double = 16, weight: Font.Weight = .regular, kind: Letters.Kind = .text)
+  {
     self.init(Written.line(markdown: line), size: size, weight: weight, kind: kind)
   }
   var body: some View {
@@ -131,12 +134,15 @@ private struct BlockView: View {
       .overlay(alignment: .leading) { Capsule().fill(Ink.lilac).frame(width: 3) }
     case .code(let text): CodeBlock(text)
     case .picture(let image): Picture(source: image.source, says: image.says).frame(maxHeight: 320)
-    case .table(let table): TableView(rows: table.rows.map { $0.cells.map { Self.text($0.blocks) } })
+    case .table(let table):
+      TableView(rows: table.rows.map { $0.cells.map { Self.text($0.blocks) } })
     case .fold(let title, let blocks, let isOpen): Fold(title: title, blocks: blocks, open: isOpen)
     case .rule: Rectangle().fill(Ink.line).frame(height: 1).padding(.vertical, 4)
     }
   }
-  private static func text(_ blocks: [Block]) -> String { blocks.map(\.text).joined(separator: " ") }
+  private static func text(_ blocks: [Block]) -> String {
+    blocks.map(\.text).joined(separator: " ")
+  }
 
   private struct Fold: View {
     let title: Words
@@ -224,9 +230,18 @@ struct Picture: View {
       }
     }
     .task(id: source) {
-      if let kept = Self.kept.object(forKey: source as NSString) { return image = kept }
-      guard let data = await desk.dev.picture(source) else { return isGone = true }
-      guard let made = await Self.make(data, most: most) else { return isGone = true }
+      if let kept = Self.kept.object(forKey: source as NSString) {
+        image = kept
+        return
+      }
+      guard let data = await desk.dev.picture(source) else {
+        isGone = true
+        return
+      }
+      guard let made = await Self.make(data, most: most) else {
+        isGone = true
+        return
+      }
       Self.kept.setObject(made, forKey: source as NSString)
       withAnimation(.easeOut(duration: 0.2)) { image = made }
     }
@@ -240,7 +255,8 @@ struct Picture: View {
   }()
   @concurrent nonisolated static func make(_ data: Data, most: Double) async -> UIImage? {
     guard let image = UIImage(data: data) else { return nil }
-    let k = min(1, most * 3 / max(image.size.width * image.scale, image.size.height * image.scale, 1))
+    let k = min(
+      1, most * 3 / max(image.size.width * image.scale, image.size.height * image.scale, 1))
     let size = CGSize(
       width: image.size.width * image.scale * k, height: image.size.height * image.scale * k)
     return await image.byPreparingThumbnail(ofSize: size) ?? image

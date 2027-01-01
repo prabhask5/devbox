@@ -129,7 +129,8 @@ private struct Curve: View {
       area.closeSubpath()
       c.fill(area, with: .color(ink.opacity(0.15)))
       c.stroke(
-        curve, with: .color(ink), style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
+        curve, with: .color(ink),
+        style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
       let end = points[points.count - 1]
       c.fill(
         Path(ellipseIn: CGRect(x: end.x - 5, y: end.y - 5, width: 10, height: 10)),

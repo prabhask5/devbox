@@ -109,7 +109,9 @@ private struct AgentCard: View {
 
 extension Desk {
   func signsIn(_ agent: Agent) {
-    opens(off: { Task { await self.dev.press(.endSignIn(agent)) } }) { SigningInSheet(agent: agent) }
+    opens(off: { Task { await self.dev.press(.endSignIn(agent)) } }) {
+      SigningInSheet(agent: agent)
+    }
   }
 }
 

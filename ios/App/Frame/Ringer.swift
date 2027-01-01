@@ -164,7 +164,9 @@ final class Ringer {
       }
     }
     following["activities"] = Task { [weak self] in
-      for activity in Activity<DevRexActivityAttributes>.activities { self?.follows(activity, sender) }
+      for activity in Activity<DevRexActivityAttributes>.activities {
+        self?.follows(activity, sender)
+      }
       for await activity in Activity<DevRexActivityAttributes>.activityUpdates {
         self?.follows(activity, sender)
       }

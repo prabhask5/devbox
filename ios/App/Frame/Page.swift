@@ -52,7 +52,7 @@ struct Page<End: View, Tools: View, Content: View>: View {
     let foot = desk.feet[leaf] ?? 0
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        Blocks { 
+        Blocks {
           if title != nil || End.self != EmptyView.self { head }
           content
         }

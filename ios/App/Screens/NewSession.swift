@@ -21,7 +21,8 @@ struct NewSession: View {
 
   var body: some View {
     if later {
-      ScheduleSheet(Schedule(agent: it.agent == .terminal ? .claude : it.agent, text: it.text, repo: it.repo))
+      ScheduleSheet(
+        Schedule(agent: it.agent == .terminal ? .claude : it.agent, text: it.text, repo: it.repo))
     } else {
       form
     }
@@ -116,7 +117,9 @@ struct NewSession: View {
       starts()
     }
     .onAppear {
-      if !given { it.agent = dev.settings?.start ?? desk.choices.agent.flatMap(Agent.init) ?? .claude }
+      if !given {
+        it.agent = dev.settings?.start ?? desk.choices.agent.flatMap(Agent.init) ?? .claude
+      }
       if it.text.isEmpty { it.text = dev.drafts[Drafts.newSession] }
       if it.repo == nil { it.repo = (dev.sessions ?? []).first { $0.repo != nil }?.repo }
     }

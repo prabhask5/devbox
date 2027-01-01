@@ -192,7 +192,9 @@ struct ShotPage: View {
         )
         .padding(.top, 50)
       } else {
-        Loaded(shots, .screens(session: session)) { _ in EmptyView() } form: {
+        Loaded(shots, .screens(session: session)) { _ in
+          EmptyView()
+        } form: {
           Ghost(nil, 440, radius: 26)
         }
       }

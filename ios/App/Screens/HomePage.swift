@@ -15,7 +15,9 @@ struct HomePage: View {
     Group {
       if dev.sessions == nil {
         Page(nil) {
-          Loaded(dev.sessions, .sessions) { _ in EmptyView() } form: {
+          Loaded(dev.sessions, .sessions) { _ in
+            EmptyView()
+          } form: {
             Ghost(240, 32, radius: 12)
             Ghost(nil, 176, radius: 24)
             GhostRows(1)
@@ -52,7 +54,9 @@ struct HomePage: View {
                   .frame(width: 112, height: 92)
                   .mask(
                     LinearGradient(
-                      stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
+                      stops: [
+                        .init(color: .black, location: 0.86), .init(color: .clear, location: 1),
+                      ],
                       startPoint: .top, endPoint: .bottom)
                   )
                   .offset(x: -2, y: -79)
@@ -68,7 +72,9 @@ struct HomePage: View {
     .task { await dev.look(.sessions, .load, .power) }
   }
   static func count(_ n: Int) -> String {
-    n == 1 ? "One agent is" : "\(["Two", "Three", "Four", "Five"].indices.contains(n - 2) ? ["Two", "Three", "Four", "Five"][n - 2] : "\(n)") agents are"
+    n == 1
+      ? "One agent is"
+      : "\(["Two", "Three", "Four", "Five"].indices.contains(n - 2) ? ["Two", "Three", "Four", "Five"][n - 2] : "\(n)") agents are"
   }
 }
 
@@ -128,7 +134,9 @@ private struct Needs: View {
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 12) {
           if lit {
-            Badge(Self.sign(one.agent), back: Ink.dark, ink: said != nil ? Ink.glow : bad ? Ink.rose : Ink.amber)
+            Badge(
+              Self.sign(one.agent), back: Ink.dark,
+              ink: said != nil ? Ink.glow : bad ? Ink.rose : Ink.amber)
           } else {
             Badge(one.agent)
           }
@@ -256,7 +264,8 @@ struct SessionRow: View {
   @Environment(Desk.self) private var desk
   var body: some View {
     Row(
-      one.title, [one.place, one.note ?? one.status].filter { !$0.isEmpty }.joined(separator: " · "),
+      one.title,
+      [one.place, one.note ?? one.status].filter { !$0.isEmpty }.joined(separator: " · "),
       action: { desk.go(.session(one.id)) }, lead: { Badge(one.agent) }
     ) {
       HStack(spacing: 9) {
@@ -327,7 +336,8 @@ private struct Reactor: View {
       .buttonStyle(Gives())
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(
-        "devbox: \(Told.gib(load.used)) of \(Told.gib(load.memory)) GiB in use, CPU \(Told.percent(load.cpu))")
+        "devbox: \(Told.gib(load.used)) of \(Told.gib(load.memory)) GiB in use, CPU \(Told.percent(load.cpu))"
+      )
       .accessibilityAddTraits(.isButton)
       .onAppear {
         withAnimation(calm ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.8).delay(0.15)) {

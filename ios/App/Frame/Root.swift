@@ -134,7 +134,9 @@ struct Root: View {
       }
       if phase != .active, desk.lock.isOn || desk.hidesInSwitcher, !desk.lock.isLocked,
         desk.lock.face == .no
-      { Cover() }
+      {
+        Cover()
+      }
       if desk.isle.shown?.key == "sleeps", !locked {
         // any touch keeps it awake, and presses nothing under it
         Color.clear.contentShape(.rect).ignoresSafeArea().onTapGesture { desk.stays() }
@@ -209,7 +211,8 @@ private struct Pages: View {
           .zIndex(Double(leaf.id))
           .transition(
             calm || desk.isTurn
-              ? .opacity : .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing)))
+              ? .opacity
+              : .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing)))
       }
     }
     .overlay(alignment: .leading) {

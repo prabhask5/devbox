@@ -29,7 +29,11 @@ struct SessionPage: View {
         inside(session)
       } else {
         Page(back: nil) {
-          Loaded(dev.sessions, .sessions) { _ in EmptyView() } form: { ChatShape() }
+          Loaded(dev.sessions, .sessions) { _ in
+            EmptyView()
+          } form: {
+            ChatShape()
+          }
         }
       }
     }
@@ -212,7 +216,9 @@ struct HelperPage: View {
   }
   private var helper: Helper? {
     for item in desk.dev.chat(session).items ?? [] {
-      if case .helpers(let all) = item.what, let it = all.first(where: { $0.id == id }) { return it }
+      if case .helpers(let all) = item.what, let it = all.first(where: { $0.id == id }) {
+        return it
+      }
     }
     return nil
   }

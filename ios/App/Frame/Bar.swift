@@ -123,8 +123,10 @@ private struct Fab: View {
       if asleep { desk.wakes() } else { desk.begins() }
     } label: {
       ZStack {
-        Circle().strokeBorder(Ink.onKey.opacity(0.4), style: StrokeStyle(lineWidth: 2.4, dash: [6, 6]))
-          .padding(4)
+        Circle().strokeBorder(
+          Ink.onKey.opacity(0.4), style: StrokeStyle(lineWidth: 2.4, dash: [6, 6])
+        )
+        .padding(4)
         if works {
           Eyes(.work)
         } else {

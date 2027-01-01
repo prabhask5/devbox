@@ -159,7 +159,11 @@ struct DevicesSettings: View {
         ForEach(dev.devices ?? []) { one in row(one) }
       }
       if dev.devices == nil {
-        Loaded(dev.devices, .devices) { _ in EmptyView() } form: { GhostRows(2) }
+        Loaded(dev.devices, .devices) { _ in
+          EmptyView()
+        } form: {
+          GhostRows(2)
+        }
       }
       Two {
         Key("Sign out here", .plain, .wide, of: .signOutHere) { desk.signsOutHere() }

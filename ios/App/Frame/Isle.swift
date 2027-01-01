@@ -78,7 +78,8 @@ struct IsleView: View {
     let size =
       open
       ? CGSize(
-        width: min(screen.width - 24, 378), height: news?.button == nil && !isSleep(news) ? 88 : 104)
+        width: min(screen.width - 24, 378), height: news?.button == nil && !isSleep(news) ? 88 : 104
+      )
       : CGSize(width: 126, height: 37)
     let shape = RoundedRectangle(cornerRadius: open ? 44 : 19, style: .continuous)
     ZStack {
@@ -110,7 +111,10 @@ struct IsleView: View {
     .ignoresSafeArea()
     .allowsHitTesting(open)
     .task(id: open) {
-      guard open else { return glass = false }
+      guard open else {
+        glass = false
+        return
+      }
       try? await Task.sleep(for: .milliseconds(380))
       withAnimation(.easeOut(duration: 0.3)) { glass = true }
     }

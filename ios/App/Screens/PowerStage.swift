@@ -46,7 +46,9 @@ struct PowerStage: View {
     .onChange(of: power?.state, initial: true) { was, now in
       if now == .waking { wasWaking = true }
       guard now == .awake else { return }
-      if wasWaking || was == .asleep || was == .stopped { ready() } else if was == .stopping {
+      if wasWaking || was == .asleep || was == .stopped {
+        ready()
+      } else if was == .stopping {
         leaves()
       } else if Date.now.timeIntervalSince(began) > 2 {
         leaves()
@@ -154,7 +156,8 @@ private struct Phases: View {
           Text(one.side).face(13.5, most: 1.3).monospacedDigit()
         }
         .foregroundStyle(
-          on ? Ink.stageText : Color(uiColor: .of(done ? 0xCDD5EF : 0x6F7AA3)))
+          on ? Ink.stageText : Color(uiColor: .of(done ? 0xCDD5EF : 0x6F7AA3))
+        )
         .padding(.horizontal, 12).frame(minHeight: 38)
         .background {
           if on {
@@ -177,7 +180,8 @@ private struct Repos2: View {
   let all: [Wake.Repo]
   var body: some View {
     // (those that move or failed first, as many as fit)
-    let first = all.filter { $0.state != .waits && $0.state != .done } + all.filter { $0.state == .done }
+    let first =
+      all.filter { $0.state != .waits && $0.state != .done } + all.filter { $0.state == .done }
       + all.filter { $0.state == .waits }
     VStack(spacing: 10) {
       Flow(spacing: 6) {
@@ -194,7 +198,8 @@ private struct Repos2: View {
           }
           .face(13, .semibold, most: 1.2)
           .foregroundStyle(
-            one.state == .done ? Ink.glow : one.state == .failed ? Ink.rose : Ink.stageQuiet)
+            one.state == .done ? Ink.glow : one.state == .failed ? Ink.rose : Ink.stageQuiet
+          )
           .padding(.horizontal, 11).frame(minHeight: 30)
           .background(.white.opacity(0.08), in: .capsule)
         }
@@ -238,7 +243,8 @@ private struct Going: View {
     let part = min(1, (Double(down.phase) + down.part) / 3)
     StagePage(
       him: .down, u: part, parts: 3, done: part, title: "Going to sleep",
-      line: down.left > 0 ? "About \(Say.plural(Int(down.left.rounded(.up)), "second")) left." : "A moment more."
+      line: down.left > 0
+        ? "About \(Say.plural(Int(down.left.rounded(.up)), "second")) left." : "A moment more."
     ) {
       Phases(
         all: [
@@ -268,8 +274,10 @@ private struct Standby: View {
     let ago = power.map { Say.span(desk.now.timeIntervalSince($0.since)) }
     StagePage(
       him: .off, title: "devbox is powered down",
-      line: [ago.map { "It went to sleep \($0) ago." }, power?.why, "Everything goes on where it was."]
-        .compactMap(\.self).joined(separator: " ")
+      line: [
+        ago.map { "It went to sleep \($0) ago." }, power?.why, "Everything goes on where it was.",
+      ]
+      .compactMap(\.self).joined(separator: " ")
     ) {
       Spacer(minLength: 10)
       PowerKey(size: .wide)

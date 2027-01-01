@@ -105,7 +105,8 @@ struct KeyLook: ButtonStyle {
           Capsule().fill(
             LinearGradient(
               stops: [
-                .init(color: .white.opacity(0.28), location: 0), .init(color: .clear, location: 0.5),
+                .init(color: .white.opacity(0.28), location: 0),
+                .init(color: .clear, location: 0.5),
               ], startPoint: .topLeading, endPoint: .bottomTrailing))
         }
     }

@@ -195,7 +195,9 @@ struct ArtifactBody<Top: View>: View {
     let now = dev.artifact(id)
     let drafts = (now?.comments ?? []).count { $0.state == .draft }
     page(now)
-      .modifier(SendBar(id: id, session: session, whole: now, count: version == nil && !isRaw ? drafts : 0))
+      .modifier(
+        SendBar(id: id, session: session, whole: now, count: version == nil && !isRaw ? drafts : 0)
+      )
       .task(id: version) {
         if let version {
           await dev.look(.version(artifact: id, version))

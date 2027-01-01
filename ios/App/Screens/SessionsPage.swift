@@ -23,7 +23,11 @@ struct SessionsPage: View {
       .grey(asleep)
       Group {
         if desk.filter == "Scheduled" {
-          Loaded(dev.schedules, .schedules) { Scheduled(all: $0) } form: { GhostRows(3) }
+          Loaded(dev.schedules, .schedules) {
+            Scheduled(all: $0)
+          } form: {
+            GhostRows(3)
+          }
         } else {
           Loaded(dev.sessions, .sessions) { all in
             let list = shown(all)
@@ -169,7 +173,8 @@ struct ScheduleSheet: View {
     let parts = it.at.split(separator: ":").compactMap { Int($0) }
     _at = State(
       initialValue: Calendar.current.date(
-        bySettingHour: parts.first ?? 7, minute: parts.count > 1 ? parts[1] : 0, second: 0, of: .now)
+        bySettingHour: parts.first ?? 7, minute: parts.count > 1 ? parts[1] : 0, second: 0, of: .now
+      )
         ?? .now)
   }
 
