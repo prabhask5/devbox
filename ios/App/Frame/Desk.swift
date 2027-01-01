@@ -183,6 +183,8 @@ final class Desk {
   var isAtStage = false
   /// *Play the opening again*.
   var film = 0
+  /// *Open it with Face ID?* is asked.
+  var offers = false
   /// Counts the times the page arrives anew: out of the opening, the lock, Connect.
   private(set) var arrivals = 0
   func arrives() { arrivals += 1 }

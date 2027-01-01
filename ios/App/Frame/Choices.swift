@@ -40,20 +40,8 @@ final class Choices {
 
   var scheme: ColorScheme? { look == "night" ? .dark : look == "day" ? .light : nil }
 
-  /// What was typed and not sent yet, by where.
-  func draft(_ key: String) -> String { drafts[key] ?? kept?.string(forKey: "draft." + key) ?? "" }
-  func keep(_ draft: String, for key: String) {
-    drafts[key] = draft
-    kept?.set(draft.isEmpty ? nil : draft, forKey: "draft." + key)
-  }
-  @ObservationIgnored private var drafts: [String: String] = [:]
-
   /// With the server all of it goes but how the app looks.
   func forgets() {
     (rings, wasAsked, agent) = (false, false, nil)
-    drafts = [:]
-    for key in kept?.dictionaryRepresentation().keys ?? [:].keys where key.hasPrefix("draft.") {
-      kept?.removeObject(forKey: key)
-    }
   }
 }

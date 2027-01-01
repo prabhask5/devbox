@@ -304,7 +304,7 @@ struct AsleepBar: View {
       VStack(alignment: .leading, spacing: 0) {
         Text("devbox is asleep").face(15.5, .semibold)
         if let since {
-          Text("As it stood \(Told.span(desk.now.timeIntervalSince(since))) ago").face(13.5)
+          Text("As it stood \(Say.span(desk.now.timeIntervalSince(since))) ago").face(13.5)
             .foregroundStyle(Ink.stageQuiet)
         }
       }
