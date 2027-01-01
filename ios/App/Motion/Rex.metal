@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// How he looks: white enamel under soft boxes, and his own light. The same numbers as in `Model.swift` and `Air.swift`.
+// How he looks: white enamel under soft boxes, and his own light. The same numbers as in `Tree.swift` and `Air.swift`.
 
 struct Corner {
   packed_float3 place;

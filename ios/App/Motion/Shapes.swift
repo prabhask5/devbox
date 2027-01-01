@@ -286,7 +286,7 @@ nonisolated extension Shape3 {
 
   /// One fin of the drawing, 23 wide and 42 high: a cut stone with a ridge down its middle, bright at its point.
   static func fin(_ k: Float) -> Shape3 {
-    let u = Body.one
+    let u = RexBody.one
     let line: [(Float, Float)] = [(0, -5), (-12, 7), (-8, 24), (1, 37), (10, 22), (11, 5)]
     let foot = linear(0x1FC9A0)
     let point = linear(0x7DFFDE)

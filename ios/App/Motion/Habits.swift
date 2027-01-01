@@ -65,7 +65,7 @@ nonisolated func gait(_ p: inout Pose, _ t: Float) {
     let s: Float = side == .left ? 1 : -1
     let u = mod(round + (side == .left ? 0 : 1), 2) / 2
     let stands: Float = 0.62
-    var f = Foot(x: s * 0.36, y: 0, z: 0, r: s * 0.1, p: 0)
+    var f = FootAt(x: s * 0.36, y: 0, z: 0, r: s * 0.1, p: 0)
     if u < stands {
       let q = u / stands
       let up = smooth((q - 0.74) / 0.26)
@@ -134,7 +134,7 @@ nonisolated enum Thing: String, CaseIterable, Sendable {
     case .devices: (0.85, -0.2, 0)
     case .handshake: (0.8, 0, 0)
     case .slab: (0.8, -0.2, 0)
-    case .console: (0.8, -0.1, -0.1)
+    case .console: (0.8, -0.3, -0.24)
     case .search: (1, 0.55, 0)
     case .bays: (0.85, 0.35, 0)
     default: (1, 0, 0)

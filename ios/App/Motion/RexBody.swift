@@ -4,7 +4,7 @@ import Foundation
 // every number is measured on it. The picture is turned over left to right when it is shown, so that he looks to the
 // right as he does there.
 
-nonisolated final class Body: Model {
+nonisolated final class RexBody: Tree {
   static let one: Float = 0.0125
   /// He stands a step back: what he uses has room before his big head.
   static let back: Float = -0.55
@@ -16,23 +16,23 @@ nonisolated final class Body: Model {
   private static let hipsUp: Float = 0.86
   private static let skull: Float = 0.32
 
-  let hips = Node()
-  let chest = Node(V3(0, 0.09, 0))
-  let head = Node(V3(0, 1.08, 0.36))
-  let hub: Node
-  private let jaw = Node(V3(0, 0, 0.02))
-  private var shells: [Node] = []
+  let hips = Bone()
+  let chest = Bone(V3(0, 0.09, 0))
+  let head = Bone(V3(0, 1.08, 0.36))
+  let hub: Bone
+  private let jaw = Bone(V3(0, 0, 0.02))
+  private var shells: [Bone] = []
   private let core = Paint(0xFFFFFF, kind: .gem, casts: false)
   private let coreShine = Paint.halo()
-  private var blades: [Node] = []
-  private var fins: [(node: Node, paint: Paint, shine: Paint)] = []
-  private var eyes: [(node: Node, paint: Paint, halo: Node, shine: Paint)] = []
-  private let beam: Node
+  private var blades: [Bone] = []
+  private var fins: [(node: Bone, paint: Paint, shine: Paint)] = []
+  private var eyes: [(node: Bone, paint: Paint, halo: Bone, shine: Paint)] = []
+  private let beam: Bone
   private let beamLight = Paint(0x4CF2C8, kind: .beam, alpha: 0)
-  private var legs: [(side: Float, leg: Node, foot: Node)] = []
-  private var arms: [(side: Float, sleeve: Node, rod: Node, hand: Node, claws: [Node])] = []
-  private var tail: [Node] = []
-  private var rods: [(a: Node, pa: V3, b: Node, pb: V3, sleeve: Node, rod: Node, length: Float)] =
+  private var legs: [(side: Float, leg: Bone, foot: Bone)] = []
+  private var arms: [(side: Float, sleeve: Bone, rod: Bone, hand: Bone, claws: [Bone])] = []
+  private var tail: [Bone] = []
+  private var rods: [(a: Bone, pa: V3, b: Bone, pb: V3, sleeve: Bone, rod: Bone, length: Float)] =
     []
   private let dome: Skin
 
@@ -55,9 +55,9 @@ nonisolated final class Body: Model {
     let bone = Paint(0xEEF2F9, 0.35, 0)
     let ink = Paint(0x0C1022, 0.4, 0.2)
     let glass = Paint(0x0A0F20, 0.07, 0.55, casts: false)
-    let u = Body.one
+    let u = RexBody.one
 
-    func put(_ n: Node, _ paint: Paint, _ shapes: Shape3...) { n.add(Node(shapes.reduce(Shape3(), +), paint)) }
+    func put(_ n: Bone, _ paint: Paint, _ shapes: Shape3...) { n.add(Bone(shapes.reduce(Shape3(), +), paint)) }
     func egg(_ rings: [(Float, Float, Float)], _ low: Float) -> Skin {
       Skin(
         rings: rings.map { y, x, p in
@@ -70,15 +70,15 @@ nonisolated final class Body: Model {
       [
         (289.5, 181, 6), (287, 181, 34), (281, 180.5, 51), (270, 180, 61), (256, 181, 67),
         (236, 181, 70), (217, 181, 69.5),
-      ], Body.hipsUp)
+      ], RexBody.hipsUp)
     let trunk = egg(
       [
         (240, 181, 64), (222, 181, 67), (214, 181, 67.5), (200, 181, 66.5), (180, 183, 60),
         (156, 184, 53), (140, 184, 46), (124, 184, 38), (114, 184, 30), (110, 184, 8),
-      ], Body.hipsUp + 0.09)
+      ], RexBody.hipsUp + 0.09)
     // (Two nodes of their own: a squash is theirs, and not that of what hangs on them.)
-    let hipShell = Node()
-    let chestShell = Node()
+    let hipShell = Bone()
+    let chestShell = Bone()
     put(hipShell, armour, bowl.solid(44, 16))
     put(chestShell, armour, trunk.solid(44, 20))
     var hipSeams = bowl.plate(0, tau, 0.085, 0.125, 0.006, across: 40, up: 3, cut: 0)
@@ -117,15 +117,15 @@ nonisolated final class Body: Model {
 
     // the reactor
     let place = bowl.off(0, -0.13, 0.03)
-    hub = Node(V3(0, place.y, place.z), V3(0.03, 0, 0))
+    hub = Bone(V3(0, place.y, place.z), V3(0.03, 0, 0))
     put(hub, slate, Shape3.ring(0.225, 0.034, 36, 10).placed(V3(0, 0, 0.015)))
     put(hub, ink, Shape3.rod(0.225, 0.225, 0.05, 36).placed(V3(), V3(.pi / 2, 0, 0)))
-    hub.add(Node(.lamp(0.15), core, V3(0, 0, 0.06)))
+    hub.add(Bone(.lamp(0.15), core, V3(0, 0, 0.06)))
     for i in 0..<6 {
-      let blade = Node(.rod(0, 0.056, 0.09, 3), second, V3(0, 0.152, 0.04), V3(0, 0, .pi))
-      blades.append(hub.add(Node(V3(), V3(0, 0, Float(i) / 6 * tau), [blade])))
+      let blade = Bone(.rod(0, 0.056, 0.09, 3), second, V3(0, 0.152, 0.04), V3(0, 0, .pi))
+      blades.append(hub.add(Bone(V3(), V3(0, 0, Float(i) / 6 * tau), [blade])))
     }
-    hub.add(Node(.pane(1.45, 1.45), coreShine, V3(0, 0, 0.14)))
+    hub.add(Bone(.pane(1.45, 1.45), coreShine, V3(0, 0, 0.14)))
 
     // the head: a high round dome, the visor round it, and a snout that goes on in front
     let heights: [Float] = [
@@ -135,7 +135,7 @@ nonisolated final class Body: Model {
       rings: heights.map { y in
         let q = y > 0.42 ? (y - 0.42) / 0.82 : (0.42 - y) / 0.9
         let r = 0.9 * pow(max(0, 1 - pow(min(1, q), 2.25)), 1 / 2.25)
-        return [y, Body.skull - 0.05 * max(0, y - 0.5), r * 0.98, r * 0.98, r * 1.02]
+        return [y, RexBody.skull - 0.05 * max(0, y - 0.5), r * 0.98, r * 0.98, r * 1.02]
       }, power: 2.05)
     let skin = dome
     let snout = Skin(
@@ -156,10 +156,10 @@ nonisolated final class Body: Model {
       headSeam = headSeam + skin.plate(s * 1.62 - 0.012, s * 1.62 + 0.012, 0.24, 1.0, 0.004, across: 3, up: 16, cut: 0)
       headSlate = headSlate + Shape3.ball(0.03, 0.03, 0.02, 10).placed(skin.off(s * 0.66, 0.9, 0.032))
       for y: Float in [0.3, 0.225] {
-        headInk = headInk + Shape3.ball(0.05, 0.02, 0.02, 12).placed(snout.off(s * 0.5, y + 0.06, 0.004), V3(0, s * 0.5, 0))
+        headInk = headInk + Shape3.ball(0.05, 0.02, 0.02, 12).placed(snout.off(s * 0.5, y + 0.06, -0.01), V3(0, s * 0.5, 0))
       }
-      headSecond = headSecond + Shape3.disc(0.115, 0.08).placed(V3(s * 0.8, 0, Body.skull + 0.12))
-      headSlate = headSlate + Shape3.disc(0.045, 0.11).placed(V3(s * 0.805, 0, Body.skull + 0.12))
+      headSecond = headSecond + Shape3.disc(0.115, 0.08).placed(V3(s * 0.8, 0, RexBody.skull + 0.12))
+      headSlate = headSlate + Shape3.disc(0.045, 0.11).placed(V3(s * 0.805, 0, RexBody.skull + 0.12))
     }
     // the visor, and its frame
     var panes: [[V3]] = []
@@ -169,11 +169,11 @@ nonisolated final class Body: Model {
       var a: [V3] = []
       var b: [V3] = []
       for i in 0...52 {
-        let th = lerp(-Body.visorWide, Body.visorWide, Float(i) / 52)
-        let h = Body.visorHigh(th)
-        let bulge = 0.016 * (1 - v * v) * (1 - pow(abs(th / Body.visorWide), 6))
-        a.append(skin.off(th, Body.visorUp(th) + h * v, 0.012 + bulge))
-        b.append(skin.off(th, Body.visorUp(th) + (h + 0.026) * v, 0.01))
+        let th = lerp(-RexBody.visorWide, RexBody.visorWide, Float(i) / 52)
+        let h = RexBody.visorHigh(th)
+        let bulge = 0.016 * (1 - v * v) * (1 - pow(abs(th / RexBody.visorWide), 6))
+        a.append(skin.off(th, RexBody.visorUp(th) + h * v, 0.012 + bulge))
+        b.append(skin.off(th, RexBody.visorUp(th) + (h + 0.026) * v, 0.01))
       }
       panes.append(a)
       frame.append(b)
@@ -192,7 +192,7 @@ nonisolated final class Body: Model {
     put(head, bone, teeth)
 
     // the cone of light out of the visor
-    beam = Node(
+    beam = Bone(
       .grid(
         (0...8).map { j in
           let z = Float(j) / 8
@@ -200,7 +200,7 @@ nonisolated final class Body: Model {
             let a = Float($0) / 28 * tau
             return V3(cos(a), sin(a), 0) * lerp(0.12, 1, z) + V3(0, 0, z)
           }
-        }, 60), beamLight, V3(0, 0.54, Body.skull + 0.9))
+        }, 60), beamLight, V3(0, 0.54, RexBody.skull + 0.9))
     head.add(beam)
 
     // the jaw
@@ -220,10 +220,10 @@ nonisolated final class Body: Model {
     put(jaw, bone, low)
     let throat = Paint(0x161E30, kind: .bare)
     throat.isFull = true
-    jaw.add(Node(.ball(0.46, 0.03, 0.5), throat, V3(0, 0.05, 0.74)))
+    jaw.add(Bone(.ball(0.46, 0.03, 0.5), throat, V3(0, 0.05, 0.74)))
     head.add(jaw)
 
-    let root = Node(V3(0, 0, Body.back))
+    let root = Bone(V3(0, 0, RexBody.back))
     root.add(hips)
     hips.add(chest)
     hips.add(hub)
@@ -236,7 +236,7 @@ nonisolated final class Body: Model {
         [0.27, -0.01, 0.2, 0.22, 0.22], [0.31, -0.02, 0.1, 0.1, 0.1],
       ], power: 2.5)
     for s: Float in [1, -1] {
-      let (leg, foot) = (root.add(Node()), root.add(Node()))
+      let (leg, foot) = (root.add(Bone()), root.add(Bone()))
       put(leg, slate, .rod(0.24, 0.26, 1, 24))
       put(foot, slate, shoe.solid(30, 10))
       put(foot, seam, shoe.plate(0, tau, 0, 0.035, 0.01, across: 26, up: 3, cut: 0))
@@ -249,7 +249,7 @@ nonisolated final class Body: Model {
     }
     // a round shoulder, a short sleeve, a rod in it that comes out as far as it has to, a mitten
     for s: Float in [1, -1] {
-      let (sleeve, rod, hand) = (root.add(Node()), root.add(Node()), root.add(Node()))
+      let (sleeve, rod, hand) = (root.add(Bone()), root.add(Bone()), root.add(Bone()))
       put(sleeve, armour, Shape3.ball(0.17, 0.27, 0.19, 24).placed(V3(0, -0.13, 0)))
       put(
         sleeve, slate, Shape3.disc(0.085, 0.06).placed(V3(s * 0.15, -0.03, 0)),
@@ -258,14 +258,14 @@ nonisolated final class Body: Model {
       put(rod, second, .rod(0.085, 0.1, 1, 18))
       put(hand, second, Shape3.ball(0.125, 0.12, 0.125, 20).placed(V3(0, -0.05, 0)))
       let claws = [-1, 0, 1].map { (k: Float) in
-        hand.add(Node(V3(k * 0.072, -0.13, 0.02), V3(), [Node(.spike(0.046, 0.15), bone, V3(0, 0.03, 0))]))
+        hand.add(Bone(V3(k * 0.072, -0.13, 0.02), V3(), [Bone(.spike(0.046, 0.15), bone, V3(0, 0.03, 0))]))
       }
       arms.append((s, sleeve, rod, hand, claws))
     }
     // the tail: one smooth horn in ten links, three bands round it
-    for i in 0..<Body.links {
-      let (a, c, l) = (Body.thick(i), Body.thick(i + 1), Body.link)
-      let n = root.add(Node())
+    for i in 0..<RexBody.links {
+      let (a, c, l) = (RexBody.thick(i), RexBody.thick(i + 1), RexBody.link)
+      let n = root.add(Bone())
       func ring(_ y: Float, _ r: Float) -> [Float] { [y, 0, r, r, r] }
       put(
         n, armour,
@@ -283,15 +283,15 @@ nonisolated final class Body: Model {
     super.init(root: root)
 
     let lean = -Float.pi / 2 - 0.55
-    fin(on: tail[5], 1.05, V3(0, -Body.link * 0.3, -Body.thick(5) * 0.92), lean)
-    fin(on: tail[2], 1.25, V3(0, -Body.link * 0.3, -Body.thick(2) * 0.92), lean)
+    fin(on: tail[5], 1.05, V3(0, -RexBody.link * 0.3, -RexBody.thick(5) * 0.92), lean)
+    fin(on: tail[2], 1.25, V3(0, -RexBody.link * 0.3, -RexBody.thick(2) * 0.92), lean)
     fin(on: chest, 1.6, V3(0, 1.0, -0.3), -1.25)
-    fin(on: head, 1.72, V3(0, 0.5, Body.skull - 0.84), -1.0)
-    fin(on: head, 1.62, V3(0, 1.0, Body.skull - 0.56), -0.52)
+    fin(on: head, 1.72, V3(0, 0.5, RexBody.skull - 0.84), -1.0)
+    fin(on: head, 1.62, V3(0, 1.0, RexBody.skull - 0.56), -0.52)
     for _ in 0..<2 {
       let (paint, shine) = (Paint(0x8DFFE6, kind: .eye), Paint.halo())
-      let eye = head.add(Node(Body.eye, paint))
-      eyes.append((eye, paint, head.add(Node(.pane(1, 1), shine)), shine))
+      let eye = head.add(Bone(RexBody.eye, paint))
+      eyes.append((eye, paint, head.add(Bone(.pane(1, 1), shine)), shine))
       eyes[eyes.count - 1].halo.size = V3(0.85, 0.7, 1)
     }
     for s: Float in [1, -1] {
@@ -301,19 +301,19 @@ nonisolated final class Body: Model {
     bake()
   }
 
-  private func fin(on n: Node, _ k: Float, _ at: V3, _ lean: Float) {
+  private func fin(on n: Bone, _ k: Float, _ at: V3, _ lean: Float) {
     let (paint, shine) = (Paint(0xFFFFFF, kind: .gem), Paint.halo())
-    let high = 37 * Body.one * k
-    let leaf = Node(.fin(k), paint)
-    n.add(Node(at, V3(lean, 0, 0), [leaf, Node(.pane(high * 2.3, high * 2.3), shine, V3(0, high * 0.5, 0))]))
+    let high = 37 * RexBody.one * k
+    let leaf = Bone(.fin(k), paint)
+    n.add(Bone(at, V3(lean, 0, 0), [leaf, Bone(.pane(high * 2.3, high * 2.3), shine, V3(0, high * 0.5, 0))]))
     fins.append((leaf, paint, shine))
   }
-  private func rod(_ a: Node, _ pa: V3, _ b: Node, _ pb: V3, _ outer: Paint, _ inner: Paint) {
+  private func rod(_ a: Bone, _ pa: V3, _ b: Bone, _ pb: V3, _ outer: Paint, _ inner: Paint) {
     let (r, l): (Float, Float) = (0.055, 0.3)
     rods.append(
       (
-        a, pa, b, pb, root.add(Node(.rod(r, r, l, 14), outer)),
-        root.add(Node(.rod(r * 0.55, r * 0.55, l * 1.3, 12), inner)), l
+        a, pa, b, pb, root.add(Bone(.rod(r, r, l, 14), outer)),
+        root.add(Bone(.rod(r * 0.55, r * 0.55, l * 1.3, 12), inner)), l
       ))
   }
 
@@ -339,13 +339,13 @@ nonisolated final class Body: Model {
 
   // MARK: - how he stands
 
-  private static let origin = V3(0, 0, Body.back)
-  private func local(_ p: V3, _ n: Node) -> V3 { n.world.point(p) - Body.origin }
+  private static let origin = V3(0, 0, RexBody.back)
+  private func local(_ p: V3, _ n: Bone) -> V3 { n.world.point(p) - RexBody.origin }
 
   /// So much and no more, without an edge.
   private func soft(_ x: Float, _ most: Float) -> Float { most * tanh(x / most) }
 
-  private func aim(_ n: Node, _ from: V3, _ to: V3, _ pole: V3) {
+  private func aim(_ n: Bone, _ from: V3, _ to: V3, _ pole: V3) {
     let y = unit(from - to)
     let x = unit(cross(y, pole))
     n.at = from
@@ -356,7 +356,7 @@ nonisolated final class Body: Model {
   func spine(_ p: Pose) {
     let d = p.hy + 0.06
     let squash = d < 0 ? 1 + soft(d * 0.34, 0.16) : 1
-    hips.at = V3(p.hx * 0.8, Body.hipsUp + (d < 0 ? soft(d * 0.36, 0.2) : d), p.hz)
+    hips.at = V3(p.hx * 0.8, RexBody.hipsUp + (d < 0 ? soft(d * 0.36, 0.2) : d), p.hz)
     hips.face(
       x: soft((p.hp - 0.14) * 0.95 + (p.bp - 0.04) * 0.7, 0.34), y: p.hyaw + p.byaw * 0.5,
       z: p.hr * 1.15)
@@ -382,7 +382,7 @@ nonisolated final class Body: Model {
       arms[1], V3(p.axR, p.ayR, p.azR), p.awR, V3(p.wxR, p.wyR, p.wzR), p.ahR, p.atR, p.agR)
     let up = V3(0, 1, 0)
     for (i, n) in tail.enumerated() {
-      let (a, b) = (joints[i] - Body.origin, joints[i + 1] - Body.origin)
+      let (a, b) = (joints[i] - RexBody.origin, joints[i + 1] - RexBody.origin)
       let d = unit(a - b)
       aim(n, a, b, -unit(up - d * dot(up, d)))
     }
@@ -399,7 +399,7 @@ nonisolated final class Body: Model {
     root.settle()
   }
 
-  private func limb(_ l: (side: Float, leg: Node, foot: Node), _ f: Foot) {
+  private func limb(_ l: (side: Float, leg: Bone, foot: Bone), _ f: FootAt) {
     let at = V3(
       l.side * 0.4 + (f.x - l.side * 0.46) * 0.7, f.y > 0.8 ? f.y : f.y * 0.62, f.z * 0.72)
     l.foot.at = at
@@ -413,7 +413,7 @@ nonisolated final class Body: Model {
   }
 
   private func arm(
-    _ a: (side: Float, sleeve: Node, rod: Node, hand: Node, claws: [Node]), _ near: V3, _ out: Float,
+    _ a: (side: Float, sleeve: Bone, rod: Bone, hand: Bone, claws: [Bone]), _ near: V3, _ out: Float,
     _ world: V3, _ bend: Float, _ turn: Float, _ grip: Float
   ) {
     let shoulder = local(V3(a.side * 0.64, 0.42, 0.46), chest)
@@ -421,9 +421,9 @@ nonisolated final class Body: Model {
       V3(
         a.side * (0.7 + (near.x - 0.6) * 0.95), 0.2 + (near.y + 0.13) * 0.75,
         0.82 + (near.z - 0.5) * 0.75), chest)
-    if out > 0 { hand = mix(hand, world - Body.origin, clamp(out)) }
+    if out > 0 { hand = mix(hand, world - RexBody.origin, clamp(out)) }
     let far = length(shoulder - hand)
-    if far > Body.reach { hand = shoulder + (hand - shoulder) * (Body.reach / far) }
+    if far > RexBody.reach { hand = shoulder + (hand - shoulder) * (RexBody.reach / far) }
     let l = length(shoulder - hand)
     let pole = V3(0, 0.4, 1)
     aim(a.sleeve, shoulder, hand, pole)
@@ -445,8 +445,8 @@ nonisolated final class Body: Model {
     for (i, f) in fins.enumerated() {
       let (o, l) = (Pose.fin(p.o, i), clamp(Pose.fin(p.l, i), 0, 2.2))
       f.node.size = V3(1, lerp(0.35, 1, o), lerp(0.75, 1, o))
-      (f.paint.glow, f.paint.power, f.paint.rough, f.paint.metal) = (tint, 1, clamp(l * 1.3), own)
-      f.paint.alpha = 1 + max(0, l - 1) * 0.25
+      (f.paint.glow, f.paint.power, f.paint.rough, f.paint.metal) = (tint, 1, clamp(l * 2.4), own)
+      f.paint.alpha = 0.82 + 0.18 * min(1, l) + max(0, l - 1) * 0.25
       f.shine.colour = tint
       f.shine.alpha = clamp(l) * 0.3 + max(0, l - 1) * 0.3
     }
@@ -462,7 +462,7 @@ nonisolated final class Body: Model {
     lights.tint = tint
     lights.heart = V4(hub.world.point(V3(0, 0, 0.42)), e * 1.1)
     let nape = (p.l[6] + p.l[7] + p.l[8] + p.l[9]) / 4
-    lights.nape = V4(head.world.point(V3(0, 0.75, Body.skull - 1.25)), clamp(nape, 0, 1.6) * 0.8)
+    lights.nape = V4(head.world.point(V3(0, 0.75, RexBody.skull - 1.25)), clamp(nape, 0, 1.6) * 0.8)
 
     // his eyes find whoever looks
     var side = seen - atan2(head.world.z.x, head.world.z.z)
@@ -472,7 +472,7 @@ nonisolated final class Body: Model {
       let s: Float = k == 0 ? 1 : -1
       let on = clamp(k == 0 ? p.eL : p.eR)
       let th = clamp(s * 0.36 + seek + p.lx * 0.16, -0.86, 0.86)
-      let y = Body.visorUp(th) + 0.045 + p.ly * 0.035
+      let y = RexBody.visorUp(th) + 0.045 + p.ly * 0.035
       let c = dome.off(th, y, 0.075)
       let front = V3(sin(th), 0, cos(th))
       let wide = p.ew * 0.31
@@ -490,7 +490,7 @@ nonisolated final class Body: Model {
     beamLight.colour = tint
     beam.size = V3(p.bw, p.bw * 0.7, p.bl)
     beam.turn = Turn(x: -p.ly * 0.35, y: p.lx * 0.4, z: 0)
-    let eyesAt = head.world.point(V3(0, 0.54, Body.skull + 0.9))
+    let eyesAt = head.world.point(V3(0, 0.54, RexBody.skull + 0.9))
     lights.gaze = V4(eyesAt, (p.eL + p.eR) * 0.4 + p.beam * 10)
     lights.gazeWay = unit(head.world.point(V3(p.lx * 0.9, 0.5 + p.ly, 4)) - eyesAt)
   }

@@ -37,7 +37,7 @@ nonisolated struct Air {
     var shakes: Float = 1
   }
 
-  init(_ look: Look, _ life: Life, _ lights: Body.Lights, shadow: Bool = true) {
+  init(_ look: Look, _ life: Life, _ lights: RexBody.Lights, shadow: Bool = true) {
     let k = life.shake * look.shakes * 0.07
     let t = life.age
     let eyeAt = look.from + V3(sin(t * 71) * k, cos(t * 83) * k, 0)
@@ -128,7 +128,7 @@ nonisolated struct Speck {
   static let most = Life.most + 8
 
   /// Writes what flies now, and says how many there are.
-  static func write(_ life: Life, _ body: Body, to all: UnsafeMutablePointer<Speck>) -> Int {
+  static func write(_ life: Life, _ body: RexBody, to all: UnsafeMutablePointer<Speck>) -> Int {
     var n = 0
     let t = life.pose.tint
     // (as a screen is given it)

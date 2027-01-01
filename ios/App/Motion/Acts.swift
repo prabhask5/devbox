@@ -471,7 +471,7 @@ nonisolated enum Acts {
     p.hy = -0.09
     p.fxR = -0.36
     p.fyR = 0.37 / 0.62
-    p.fzR = (z - 0.06 - Body.back) / 0.72
+    p.fzR = (z - 0.06 - RexBody.back) / 0.72
     p.fpR = 0.1 + (z - 0.75) * 0.5
     p.frR = 0
     p.p = 0

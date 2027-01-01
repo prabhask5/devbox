@@ -43,16 +43,16 @@ final class RexCanvas: UIView {
     backgroundColor = .clear
     isUserInteractionEnabled = false
     isAccessibilityElement = false
-    guard let stage = Stage.shared, let metal else { return }
+    guard let stage = RexStage.shared, let metal else { return }
     metal.device = stage.device
-    metal.pixelFormat = Stage.format
+    metal.pixelFormat = RexStage.format
     metal.isOpaque = false
     metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
     metal.maximumDrawableCount = 3
     metal.allowsNextDrawableTimeout = true
     for _ in 0..<3 {
       guard
-        let slots = stage.device.makeBuffer(length: Stage.slots * MemoryLayout<Slot>.stride),
+        let slots = stage.device.makeBuffer(length: RexStage.slots * MemoryLayout<Slot>.stride),
         let flying = stage.device.makeBuffer(length: Speck.most * MemoryLayout<Speck>.stride)
       else { return }
       frames.append((slots, flying))
@@ -66,7 +66,7 @@ final class RexCanvas: UIView {
   required init?(coder: NSCoder) { nil }
 
   private func begin() {
-    guard life == nil, let body = Stage.shared?.body?.model as? Body else { return }
+    guard life == nil, let body = RexStage.shared?.body?.model as? RexBody else { return }
     let life = Life(asked, body: body, age: isFilm ? 0 : Float.random(in: 0..<3))
     life.onMoment = { [weak self] in self?.felt($0) }
     life.onNext = { [weak self] in self?.onNext?($0) }
@@ -148,7 +148,7 @@ final class RexCanvas: UIView {
     if isStill && !isFilm {
       guard isStale else { return }
       // (His thing may still be on its way: then once more when it is there.)
-      let waits = RexState.habits[life.state]?.thing.map { Stage.shared?.thing($0) == nil } ?? false
+      let waits = RexState.habits[life.state]?.thing.map { RexStage.shared?.thing($0) == nil } ?? false
       life.given = given
       life.rest()
       draw(life)
@@ -169,10 +169,10 @@ final class RexCanvas: UIView {
   }
 
   private func draw(_ life: Life) {
-    guard let stage = Stage.shared, let metal, drawn.width > 1, !frames.isEmpty else { return }
+    guard let stage = RexStage.shared, let metal, drawn.width > 1, !frames.isEmpty else { return }
     if sheets == nil {
-      guard let c = stage.sheet(Stage.format, Int(drawn.width), Int(drawn.height)),
-        let d = stage.sheet(Stage.depth, Int(drawn.width), Int(drawn.height))
+      guard let c = stage.sheet(RexStage.format, Int(drawn.width), Int(drawn.height)),
+        let d = stage.sheet(RexStage.depth, Int(drawn.width), Int(drawn.height))
       else { return }
       sheets = (c, d)
     }

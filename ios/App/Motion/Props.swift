@@ -9,8 +9,8 @@ nonisolated struct Hands {
   var right = V3()
 }
 
-nonisolated final class Prop: Model {
-  typealias Move = (_ t: Float, _ life: Life, _ hands: Hands, _ body: Body) -> Void
+nonisolated final class Prop: Tree {
+  typealias Move = (_ t: Float, _ life: Life, _ hands: Hands, _ body: RexBody) -> Void
   private let move: Move
   private let near: (size: Float, z: Float, y: Float)
   /// The flash of the camera.
@@ -18,16 +18,16 @@ nonisolated final class Prop: Model {
   private let spark: Spark
   fileprivate final class Spark { var value: Float = 0 }
 
-  fileprivate init(_ thing: Thing, _ nodes: [Node], spark: Spark = Spark(), move: @escaping Move) {
+  fileprivate init(_ thing: Thing, _ nodes: [Bone], spark: Spark = Spark(), move: @escaping Move) {
     (self.move, self.spark, near) = (move, spark, thing.near)
-    let place = Node(V3(0, near.y, near.z), V3(), nodes)
+    let place = Bone(V3(0, near.y, near.z), V3(), nodes)
     place.size = V3(repeating: near.size)
     super.init(root: place)
     bake()
   }
 
   /// As it stands at his time, once his hands are where they are.
-  func stand(_ life: Life, _ body: Body) {
+  func stand(_ life: Life, _ body: RexBody) {
     let away = V3(0, near.y, near.z)
     let hands = Hands(
       left: (body.hand(.left) - away) / near.size, right: (body.hand(.right) - away) / near.size)
@@ -82,13 +82,13 @@ nonisolated private enum Made {
 nonisolated private let quarter = Float.pi / 2
 nonisolated private func block(
   _ w: Float, _ h: Float, _ d: Float, _ edge: Float, _ paint: Paint, _ at: V3 = V3(), _ r: V3 = V3()
-) -> Node { Node(.block(w, h, d, edge), paint, at, r) }
+) -> Bone { Bone(.block(w, h, d, edge), paint, at, r) }
 nonisolated private func rod(
   _ top: Float, _ bottom: Float, _ h: Float, _ paint: Paint, _ at: V3 = V3(), _ r: V3 = V3(),
   _ around: Int = 24
-) -> Node { Node(.rod(top, bottom, h, around), paint, at, r) }
-nonisolated private func ball(_ r: Float, _ paint: Paint, _ at: V3 = V3(), _ n: Int = 16) -> Node {
-  Node(.ball(r, r, r, n), paint, at)
+) -> Bone { Bone(.rod(top, bottom, h, around), paint, at, r) }
+nonisolated private func ball(_ r: Float, _ paint: Paint, _ at: V3 = V3(), _ n: Int = 16) -> Bone {
+  Bone(.ball(r, r, r, n), paint, at)
 }
 /// Now on, now off.
 nonisolated private func flickers(_ t: Float, _ speed: Float) -> Bool {
@@ -97,16 +97,16 @@ nonisolated private func flickers(_ t: Float, _ speed: Float) -> Bool {
 
 nonisolated extension Prop {
   private static func console() -> Prop {
-    let pane = Node(.pane(0.95, 0.42), .line(0x8FE8CF, 0.1))
-    let desk = Node(V3(0, 1.78, 1.1), V3(-1.12, 0, 0), [pane])
-    var keys: [(node: Node, paint: Paint)] = []
+    let pane = Bone(.pane(0.95, 0.42), .line(0x0F3A3A, 0.55))
+    let desk = Bone(V3(0, 1.78, 1.1), V3(-1.12, 0, 0), [pane])
+    var keys: [(node: Bone, paint: Paint)] = []
     for j in 0..<3 {
       for i in 0..<9 {
-        let paint = Paint.line(0x8FE8CF, 0.35)
+        let paint = Paint.line(0x4CF2C8, 0.35)
         keys.append(
           (
             desk.add(
-              Node(.pane(0.085, 0.09), paint, V3(-0.4 + Float(i) * 0.1, 0.13 - Float(j) * 0.13, 0.004))),
+              Bone(.pane(0.085, 0.09), paint, V3(-0.4 + Float(i) * 0.1, 0.13 - Float(j) * 0.13, 0.004))),
             paint
           ))
       }
@@ -115,7 +115,7 @@ nonisolated extension Prop {
       for key in keys {
         let at = desk.turn * key.node.at + desk.at
         let d = min(length(at - hands.left), length(at - hands.right))
-        key.paint.alpha = 0.16 + 0.84 * max(0, 1 - d / 0.24)
+        key.paint.alpha = 0.34 + 0.66 * max(0, 1 - d / 0.24)
       }
     }
   }
@@ -126,7 +126,7 @@ nonisolated extension Prop {
     let nodes = [Float(0.55), 1.75, 2.95].map { z in
       let (foot, cross) = (Paint.lamp(), Paint.lamp())
       lamps.append((foot, cross))
-      return Node(
+      return Bone(
         V3(-1.75, 0, z), V3(0, quarter, 0),
         [
           block(1, 1.9, 0.12, 0.03, dark, V3(0, 0.98, -0.1)),
@@ -147,7 +147,7 @@ nonisolated extension Prop {
   }
 
   private static func nut() -> Prop {
-    let nut = Node(.nut(0.19, 0.2), Made.peach)
+    let nut = Bone(.nut(0.19, 0.2), Made.peach)
     return Prop(.nut, [nut]) { t, _, _, _ in
       let z = nutPlace(t)
       nut.at = V3(-0.36, 0.185, z)
@@ -157,7 +157,7 @@ nonisolated extension Prop {
 
   private static func lamps() -> Prop {
     let (light, steel) = (Made.light, Made.steel)
-    let board = Node(
+    let board = Bone(
       V3(0, 0, 1.6), V3(0, face, 0),
       [
         block(1.7, 1, 0.16, 0.04, Made.dark, V3(0, 1.64, 0)),
@@ -166,8 +166,8 @@ nonisolated extension Prop {
     let all = (0..<5).map { i in
       let paint = Paint.lamp()
       let at = lamp(i)
-      board.add(Node(.ring(0.17, 0.025, 24, 6), steel, V3(at.x, at.y, 0.08)))
-      board.add(Node(.ball(0.15, 0.15, 0.075, 18), paint, V3(at.x, at.y, 0.08)))
+      board.add(Bone(.ring(0.17, 0.025, 24, 6), steel, V3(at.x, at.y, 0.08)))
+      board.add(Bone(.ball(0.15, 0.15, 0.075, 18), paint, V3(at.x, at.y, 0.08)))
       return paint
     }
     return Prop(.lamps, [board]) { t, _, _, _ in
@@ -182,7 +182,7 @@ nonisolated extension Prop {
     let (light, ink) = (Made.light, Made.ink)
     let colours: [UInt32] = [0xF4C4A3, 0xB1C3F8, 0xC0B2F4]
     let solids = [Made.peach, Made.blue, Made.lilac]
-    var all: [(lamp: Paint, block: Node, beam: Paint)] = []
+    var all: [(lamp: Paint, block: Bone, beam: Paint)] = []
     let nodes = (0..<3).map { i in
       let x = Float(i - 1) * 1.25
       let (lamp, beam) = (Paint.lamp(colours[i]), Paint.line(colours[i], 0.1))
@@ -193,12 +193,12 @@ nonisolated extension Prop {
         : i == 1 ? [(0.24, 0.05, 0)] : [(0.24, 0.05, 0), (0.05, 0.24, 0), (0.24, 0.05, -0.1)]
       for m in marks { body.add(block(m.0, m.1, 0.03, 0.008, ink, V3(0, m.2, 0.1))) }
       all.append((lamp, body, beam))
-      return Node(
+      return Bone(
         V3(x, 0, 1.9 - abs(x) * 0.4), V3(),
         [
           rod(0.46, 0.52, 0.12, light, V3(0, 0.06, 0)),
-          Node(.ring(0.38, 0.03, 30, 6), lamp, V3(0, 0.125, 0), V3(quarter, 0, 0)), body,
-          Node(.sleeve(0.3, 0.36, 0.9), beam, V3(0, 0.52, 0)),
+          Bone(.ring(0.38, 0.03, 30, 6), lamp, V3(0, 0.125, 0), V3(quarter, 0, 0)), body,
+          Bone(.sleeve(0.3, 0.36, 0.9), beam, V3(0, 0.52, 0)),
         ])
     }
     return Prop(.pads, nodes) { t, _, _, _ in
@@ -229,13 +229,13 @@ nonisolated extension Prop {
     let dots = [Made.rose, Made.amber, Made.mint].enumerated().map { i, paint in
       ball(0.025, paint, V3(-0.54 + Float(i) * 0.08, 0.31, 0.065), 10)
     }
-    let screen = Node(
+    let screen = Bone(
       V3(-0.1, 1.95, 2.05), V3(0, face, 0),
       [
         block(1.36, 0.9, 0.1, 0.03, dark),
         block(1.24, 0.78, 0.03, 0.01, Made.ink, V3(0, 0, 0.045)), cursor,
       ] + dots + letters + wrong)
-    let board = Node(V3(0, 1.46, 0.98), V3(), [block(1.1, 0.06, 0.4, 0.02, light)])
+    let board = Bone(V3(0, 1.46, 0.98), V3(), [block(1.1, 0.06, 0.4, 0.02, light)])
     let keys = (0..<20).map { i in
       board.add(
         block(
@@ -265,9 +265,9 @@ nonisolated extension Prop {
 
   private static func clock() -> Prop {
     let (dark, light, steel, paper) = (Made.dark, Made.light, Made.steel, Made.paper)
-    let hours = Node(V3(), V3(), [block(0.06, 0.4, 0.04, 0.012, paper, V3(0, 0.14, 0.12))])
-    let minutes = Node(V3(), V3(), [block(0.045, 0.62, 0.04, 0.012, paper, V3(0, 0.24, 0.16))])
-    let seconds = Node(
+    let hours = Bone(V3(), V3(), [block(0.06, 0.4, 0.04, 0.012, paper, V3(0, 0.14, 0.12))])
+    let minutes = Bone(V3(), V3(), [block(0.045, 0.62, 0.04, 0.012, paper, V3(0, 0.24, 0.16))])
+    let seconds = Bone(
       V3(), V3(), [block(0.02, 0.76, 0.03, 0.006, .lamp(0x8FE8CF, 1.4), V3(0, 0.22, 0.2))])
     let marks = (0..<12).map { i in
       let a = Float(i) / 12 * tau
@@ -275,11 +275,11 @@ nonisolated extension Prop {
         0.04, i % 3 == 0 ? 0.14 : 0.07, 0.03, 0.008, i % 3 == 0 ? paper : light,
         V3(sin(a) * 0.68, cos(a) * 0.68, 0.09), V3(0, 0, -a))
     }
-    let dial = Node(
+    let dial = Bone(
       V3(0, 1.62, 2.15), V3(0, face, 0),
       [
         rod(0.86, 0.86, 0.16, dark, V3(), V3(quarter, 0, 0), 48),
-        Node(.ring(0.84, 0.06, 48), steel, V3(0, 0, 0.06)), hours, minutes, seconds,
+        Bone(.ring(0.84, 0.06, 48), steel, V3(0, 0, 0.06)), hours, minutes, seconds,
         rod(0.07, 0.07, 0.12, steel, V3(0, 0, 0.18), V3(quarter, 0, 0)),
       ] + marks)
     let z = V3(0, 0, 1)
@@ -299,14 +299,14 @@ nonisolated extension Prop {
   private static func drawer() -> Prop {
     let (light, steel, ink) = (Made.light, Made.steel, Made.ink)
     let drawers = (0..<3).map { i in
-      Node(
+      Bone(
         V3(0, 0.36 + Float(i) * 0.58, 0.04), V3(),
         [
           block(0.92, 0.42, 0.7, 0.03, light), block(0.3, 0.05, 0.08, 0.015, steel, V3(0, 0.02, 0.38)),
           block(0.8, 0.32, 0.56, 0.01, ink, V3(0, 0.07, -0.01)),
         ])
     }
-    let chest = Node(
+    let chest = Bone(
       V3(0, 0, 1.8), V3(0, face, 0), [block(1.06, 1.9, 0.74, 0.04, Made.dark, V3(0, 0.95, -0.04))] + drawers)
     // the spring that jumps out of it
     var rows: [[V3]] = []
@@ -320,7 +320,7 @@ nonisolated extension Prop {
           return way * (0.09 + 0.018 * cos(b)) + V3(0, (q - 0.5) * 0.4 + 0.018 * sin(b), 0)
         })
     }
-    let spring = Node(.grid(rows, 60), Made.lilac)
+    let spring = Bone(.grid(rows, 60), Made.lilac)
     return Prop(.drawer, [chest, spring]) { t, _, _, _ in
       drawers[2].at.z =
         0.04 + 0.46
@@ -339,7 +339,7 @@ nonisolated extension Prop {
     let dark = Made.dark
     let cards = (0..<6).map { i in
       let paint = Paint.lamp()
-      let card = Node(
+      let card = Bone(
         place(2.15, (0.76 - Float(i % 3) * 0.76, 2.05 - Float(i / 3) * 0.56), 0), V3(0, face, 0),
         [
           block(0.62, 0.42, 0.05, 0.02, dark),
@@ -374,9 +374,9 @@ nonisolated extension Prop {
         w, i == 0 ? 0.06 : 0.035, 0.012, 0.004, i == 0 ? Made.mint : light,
         V3(i == 0 ? -0.1 : -0.03, 0.28 - Float(i) * 0.12, 0.016))
     }
-    let sheet = Node(V3(), V3(), [block(0.62, 0.84, 0.02, 0.006, Made.paper)] + lines)
+    let sheet = Bone(V3(), V3(), [block(0.62, 0.84, 0.02, 0.006, Made.paper)] + lines)
     let lamps = (0..<3).map { _ in Paint.lamp() }
-    let machine = Node(
+    let machine = Bone(
       V3(0, 0, 1.75), V3(0, face, 0),
       [
         block(1.1, 0.56, 0.76, 0.05, dark, V3(0, 0.3, 0)),
@@ -410,7 +410,7 @@ nonisolated extension Prop {
       for x: Float in [-1.6, 0, 1.6] { nodes.append(block(0.08, 0.5, 0.08, 0.02, dark, V3(x, 0.26, z))) }
     }
     let crates = (0..<4).map { _ in
-      Node(
+      Bone(
         V3(), V3(),
         [
           block(0.6, 0.06, 0.6, 0.02, dark, V3(0, 0.03, 0)),
@@ -434,7 +434,7 @@ nonisolated extension Prop {
 
   private static func plug() -> Prop {
     let (lilac, chrome, ink) = (Made.lilac, Made.chrome, Made.ink)
-    let plug = Node(
+    let plug = Bone(
       V3(), V3(),
       [
         block(0.26, 0.3, 0.2, 0.04, lilac),
@@ -442,7 +442,7 @@ nonisolated extension Prop {
         block(0.035, 0.15, 0.05, 0.01, chrome, V3(0.065, -0.21, 0)),
       ])
     let lamp = Paint.lamp(0xFF8A7C, 1)
-    let socket = Node(
+    let socket = Bone(
       V3(0.3, 0, 1.2), V3(),
       [
         block(0.62, 1.2, 0.56, 0.05, Made.dark, V3(0, 0.6, 0)),
@@ -453,7 +453,7 @@ nonisolated extension Prop {
     // the cable: short pieces along a curve, round where they meet
     let n = 30
     let pieces = (0..<n).map { _ in
-      Node(V3(), V3(), [rod(0.032, 0.032, 1, lilac, V3(0, 0.5, 0), V3(), 8)])
+      Bone(V3(), V3(), [rod(0.032, 0.032, 1, lilac, V3(0, 0.5, 0), V3(), 8)])
     }
     var knots = [V3](repeating: V3(), count: 8)
     return Prop(.plug, [plug, socket] + pieces) { t, _, hands, _ in
@@ -493,7 +493,7 @@ nonisolated extension Prop {
   private static func signal() -> Prop {
     let waves = (0..<4).map { _ in
       let paint = Paint.line(0xF7C65E, 0.8)
-      return (Node(.ring(1, 0.012, 60, 5), paint, V3(), V3(quarter, 0, 0)), paint)
+      return (Bone(.ring(1, 0.012, 60, 5), paint, V3(), V3(quarter, 0, 0)), paint)
     }
     return Prop(.signal, waves.map(\.0)) { t, _, _, _ in
       for (i, wave) in waves.enumerated() {
@@ -514,7 +514,7 @@ nonisolated extension Prop {
       let paint = Paint.line(0xD6CCFF, 0.8)
       let at = V3(-3.4 - hash(n + 9), 1.2 + 2.9 * hash(n + 40), -3.4 + 7.4 * hash(n + 3))
       let r = 0.022 + 0.02 * hash(n)
-      return (Node(.ball(r, r, r, 4), paint, at), paint, n)
+      return (Bone(.ball(r, r, r, 4), paint, at), paint, n)
     }
     return Prop(.moon, [moon] + stars.map(\.0)) { _, life, _, _ in
       for star in stars {
@@ -528,16 +528,16 @@ nonisolated extension Prop {
     let arcs = [Float(0.12), 0.22, 0.32, 0.42].map { r in
       let paint = Paint.lamp(0x4CF2C8, 0.1)
       return (
-        Node(.ring(r, 0.03, 30, 6, arc: .pi * 1.25), paint, V3(0, 0, 0.09), V3(0, 0, -.pi * 0.125)),
+        Bone(.ring(r, 0.03, 30, 6, arc: .pi * 1.25), paint, V3(0, 0, 0.09), V3(0, 0, -.pi * 0.125)),
         paint
       )
     }
     let edge = Paint.lamp(0x4CF2C8, 0.1)
-    let dial = Node(
+    let dial = Bone(
       V3(0, 1.95, 1.78), V3(0, face, 0),
       [
         rod(0.72, 0.72, 0.14, Made.dark, V3(), V3(quarter, 0, 0), 40),
-        Node(.ring(0.66, 0.035, 48), edge, V3(0, 0, 0.08)),
+        Bone(.ring(0.66, 0.035, 48), edge, V3(0, 0, 0.08)),
       ] + arcs.map(\.0))
     return Prop(
       .key,
@@ -559,7 +559,7 @@ nonisolated extension Prop {
   private static func ticket() -> Prop {
     let (dark, ink) = (Made.dark, Made.ink)
     let knob = Paint.lamp()
-    let ticket = Node(
+    let ticket = Bone(
       V3(), V3(),
       [
         block(0.56, 0.26, 0.02, 0.006, Made.mint),
@@ -567,7 +567,7 @@ nonisolated extension Prop {
         block(0.06, 0.04, 0.012, 0.004, ink, V3(-0.18, 0, 0.016)),
       ])
     let shows = Paint.lamp(0x4CF2C8, 1)
-    let machine = Node(
+    let machine = Bone(
       V3(0, 0, 1.66), V3(0, face, 0),
       [
         block(1, 2.1, 0.6, 0.06, dark, V3(0, 1.05, 0)),
@@ -600,14 +600,14 @@ nonisolated extension Prop {
   private static func devices() -> Prop {
     let (dark, steel) = (Made.dark, Made.steel)
     let (wide, small) = (Paint.lamp(), Paint.lamp())
-    let laptop = Node(
+    let laptop = Bone(
       V3(0.65, 0.7, 1.9), V3(0, -0.9, 0),
       [
         block(1.1, 0.06, 0.74, 0.02, steel, V3(0, 0.03, 0)),
         block(1.1, 0.74, 0.05, 0.02, dark, V3(0, 0.42, 0.36), V3(0.2, 0, 0)),
         block(0.98, 0.62, 0.02, 0.006, wide, V3(0, 0.42, 0.325), V3(0.2, 0, 0)),
       ])
-    let phone = Node(
+    let phone = Bone(
       V3(-0.75, 1.48, 1.75), V3(0, -0.9, 0),
       [
         block(0.42, 0.86, 0.07, 0.03, steel),
@@ -629,7 +629,7 @@ nonisolated extension Prop {
   private static func camera() -> Prop {
     let (dark, light) = (Made.dark, Made.light)
     let (red, white) = (Paint.lamp(0xFF8A7C), Paint.lamp(0xFFFFFF))
-    let camera = Node(
+    let camera = Bone(
       V3(0, 1.5, 2.2), V3(),
       [
         block(0.72, 0.5, 0.36, 0.05, dark), block(0.26, 0.12, 0.2, 0.02, light, V3(0, 0.3, 0)),
@@ -663,7 +663,7 @@ nonisolated extension Prop {
     }
     let paints = [Made.peach, Made.lilac, Made.steel, Made.blue]
     let nodes = (0..<14).map { i in
-      Node(i % 3 != 0 ? .nut(0.07, 0.05) : .rod(0.03, 0.03, 0.16, 8), paints[i % 4])
+      Bone(i % 3 != 0 ? .nut(0.07, 0.05) : .rod(0.03, 0.03, 0.16, 8), paints[i % 4])
     }
     var bits = (0..<14).map { Bit(r: hash(Float($0)) * 6) }
     func put() {
@@ -681,7 +681,7 @@ nonisolated extension Prop {
       was = t
       for i in bits.indices {
         var b = bits[i]
-        for j in 4...Body.links {
+        for j in 4...RexBody.links {
           let (a, o) = (life.joints[j], life.joined[j])
           if a.y < 0.4 && hypot(a.x - b.x, a.z - b.z) < 0.2 {
             b.vx += clamp((a.x - o.x) * 110, -3, 3) * 0.5 + (b.x - a.x) * 2
@@ -708,14 +708,14 @@ nonisolated extension Prop {
     let arm = rod(0.1, 0.11, 1, light, V3(), V3(), 14)
     let palm = block(0.24, 0.2, 0.2, 0.03, lilac)
     let fingers = (0..<2).map { _ in block(0.07, 0.24, 0.07, 0.015, steel) }
-    let head = Node(
+    let head = Bone(
       V3(0, 1.78, 0), V3(),
       [
         block(0.66, 0.5, 0.5, 0.07, lilac), block(0.5, 0.2, 0.05, 0.02, Made.glass, V3(0, 0, 0.24)),
         block(0.11, 0.08, 0.02, 0.01, eyes, V3(-0.11, 0, 0.275)),
         block(0.11, 0.08, 0.02, 0.01, eyes, V3(0.11, 0, 0.275)),
       ])
-    let friend = Node(
+    let friend = Bone(
       V3(-0.1, 0, 2.3), V3(0, .pi - 0.55, 0),
       [
         block(0.86, 0.86, 0.6, 0.08, dark, V3(0, 0.98, 0)), ball(0.12, heart, V3(0, 1.02, 0.28)),
@@ -747,7 +747,7 @@ nonisolated extension Prop {
 
   private static func slab() -> Prop {
     let lines = Paint.lamp()
-    let slab = Node(
+    let slab = Bone(
       V3(-0.05, 0.83, 2), V3(0, face, 0),
       [
         block(1.1, 1.5, 0.1, 0.04, Made.dark), block(0.94, 1.34, 0.03, 0.01, Made.ink, V3(0, 0, 0.045)),
@@ -765,14 +765,14 @@ nonisolated extension Prop {
 
   private static func racks() -> Prop {
     let dark = Made.dark
-    var all: [(node: Node, lamp: Paint, place: Float)] = []
+    var all: [(node: Bone, lamp: Paint, place: Float)] = []
     for x: Float in [-1.9, 1.9] {
       for i in 0..<6 {
         let paint = Paint.lamp(0x4CF2C8, 0.2)
         let lights = (0..<4).map {
           block(0.04, 0.05, 0.5, 0.01, paint, V3(x > 0 ? -0.26 : 0.26, 0.5 + Float($0) * 0.34, 0))
         }
-        let rack = Node(
+        let rack = Bone(
           V3(x, 0, 0), V3(), [block(0.5, 2, 0.9, 0.05, dark, V3(0, 1, 0))] + lights)
         all.append((rack, paint, Float(i) * 1.2))
       }

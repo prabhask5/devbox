@@ -51,7 +51,7 @@ nonisolated struct Pose {
 }
 
 /// A foot, as the code that lifts it needs it.
-nonisolated struct Foot {
+nonisolated struct FootAt {
   var x: Float
   var y: Float
   var z: Float
@@ -62,11 +62,11 @@ nonisolated struct Foot {
 nonisolated enum Side: Int { case left, right }
 
 nonisolated extension Pose {
-  func foot(_ side: Side) -> Foot {
+  func foot(_ side: Side) -> FootAt {
     side == .left
-      ? Foot(x: fxL, y: fyL, z: fzL, r: frL, p: fpL) : Foot(x: fxR, y: fyR, z: fzR, r: frR, p: fpR)
+      ? FootAt(x: fxL, y: fyL, z: fzL, r: frL, p: fpL) : FootAt(x: fxR, y: fyR, z: fzR, r: frR, p: fpR)
   }
-  mutating func set(_ side: Side, _ f: Foot) {
+  mutating func set(_ side: Side, _ f: FootAt) {
     if side == .left {
       (fxL, fyL, fzL, frL, fpL) = (f.x, f.y, f.z, f.r, f.p)
     } else {

@@ -51,18 +51,18 @@ nonisolated final class Paint {
 }
 
 /// A place in the tree.
-nonisolated final class Node {
+nonisolated final class Bone {
   var at: V3
   var turn: Turn
   var size = V3(1, 1, 1)
   var isShown = true
   private(set) var world = Matrix()
   private(set) var isSeen = true
-  private(set) var kids: [Node] = []
+  private(set) var kids: [Bone] = []
   let shape: Shape3?
   let paint: Paint?
 
-  init(_ at: V3 = V3(), _ r: V3 = V3(), _ kids: [Node] = []) {
+  init(_ at: V3 = V3(), _ r: V3 = V3(), _ kids: [Bone] = []) {
     (self.at, turn, shape, paint) = (at, Turn(x: r.x, y: r.y, z: r.z), nil, nil)
     self.kids = kids
   }
@@ -70,7 +70,7 @@ nonisolated final class Node {
     (self.at, turn, self.shape, self.paint) = (at, Turn(x: r.x, y: r.y, z: r.z), shape, paint)
   }
   @discardableResult
-  func add(_ kid: Node) -> Node {
+  func add(_ kid: Bone) -> Bone {
     kids.append(kid)
     return kid
   }
@@ -103,25 +103,25 @@ nonisolated struct Slot {
 }
 
 /// A tree that is ready to be drawn. All of it goes in two calls: what is solid, and what is clear.
-nonisolated class Model {
-  let root: Node
+nonisolated class Tree {
+  let root: Bone
   private(set) var corners: [Corner] = []
   private(set) var solid = 0
-  private(set) var parts: [Node] = []
+  private(set) var parts: [Bone] = []
   /// How many of the solid corners throw a shadow: they come first.
   private(set) var casting = 0
 
-  init(root: Node) { self.root = root }
+  init(root: Bone) { self.root = root }
 
   /// Once, when the tree is whole.
   final func bake() {
-    var all: [Node] = []
-    func walk(_ n: Node) {
+    var all: [Bone] = []
+    func walk(_ n: Bone) {
       if n.shape != nil { all.append(n) }
       n.kids.forEach(walk)
     }
     walk(root)
-    func order(_ n: Node) -> Int { n.paint!.isClear ? 2 : n.paint!.casts ? 0 : 1 }
+    func order(_ n: Bone) -> Int { n.paint!.isClear ? 2 : n.paint!.casts ? 0 : 1 }
     parts = all.filter { order($0) == 0 } + all.filter { order($0) == 1 }
     parts += all.filter { order($0) == 2 }
     for (i, part) in parts.enumerated() {

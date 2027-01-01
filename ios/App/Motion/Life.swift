@@ -9,8 +9,8 @@ nonisolated final class Life {
   private(set) var age: Float
   private(set) var pose = Pose()
   /// The joints of his tail, in the world.
-  private(set) var joints = [V3](repeating: V3(), count: Body.links + 1)
-  private(set) var joined = [V3](repeating: V3(), count: Body.links + 1)
+  private(set) var joints = [V3](repeating: V3(), count: RexBody.links + 1)
+  private(set) var joined = [V3](repeating: V3(), count: RexBody.links + 1)
   /// How far he has walked.
   private(set) var walked: Float = 0
   private(set) var shake: Float = 0
@@ -48,7 +48,7 @@ nonisolated final class Life {
     var hard: Float = 0
   }
 
-  private let body: Body
+  private let body: RexBody
   private var habit: Habit
   private var plain = Pose()
   private var before = Pose()
@@ -65,14 +65,14 @@ nonisolated final class Life {
 
   /// A foot on its way to where it has to be.
   private struct Lift {
-    var from: Foot
+    var from: FootAt
     var far: Float
     var waits: Float
     var long: Float
     var t: Float = 0
   }
 
-  init(_ state: RexState, body: Body, age: Float = 0) {
+  init(_ state: RexState, body: RexBody, age: Float = 0) {
     (self.state, self.body, self.age) = (state, body, age)
     habit = RexState.habits[state]!
     seed = UInt64(age * 1000) &+ 0x9E37_79B9
@@ -80,7 +80,7 @@ nonisolated final class Life {
     (before, pose) = (plain, plain)
     body.spine(pose)
     let root = body.tailRoot
-    for i in joints.indices { joints[i] = root + V3(0, -0.06, -Body.link) * Float(i) }
+    for i in joints.indices { joints[i] = root + V3(0, -0.06, -RexBody.link) * Float(i) }
     joined = joints
     for _ in 0..<40 { swing(1 / 60) }
   }
@@ -253,7 +253,7 @@ nonisolated final class Life {
 
   /// The tail has weight of its own: it is dragged by the hips, swings past, and lies on the floor.
   private func swing(_ dt: Float) {
-    let n = Body.links
+    let n = RexBody.links
     let world = body.hips.world
     let root = body.tailRoot
     (joints[0], joined[0]) = (root, root)
@@ -272,8 +272,8 @@ nonisolated final class Life {
       let q = Float(i) / Float(n)
       flat = Turn(pose.ty * (0.14 + q * 0.2) * 0.55, about: V3(0, 1, 0)) * flat
       let y = lerp(way.y, -0.12 + 0.42 * q, smooth(q * 1.35)) + pose.tc * q
-      var to = unit(V3(flat.x, y, flat.z)) * Body.link + joints[i - 1]
-      to.y = max(to.y, Body.thick(i) * 0.95)
+      var to = unit(V3(flat.x, y, flat.z)) * RexBody.link + joints[i - 1]
+      to.y = max(to.y, RexBody.thick(i) * 0.95)
       let pull = 1 - pow(1 - lerp(0.34, 0.085, q.squareRoot()), dt * 60)
       joints[i] = mix(joints[i], to, pull)
     }
@@ -281,14 +281,14 @@ nonisolated final class Life {
       for i in 1...n {
         let d = joints[i] - joints[i - 1]
         let l = max(length(d), 1e-4)
-        let x = (l - Body.link) / l
+        let x = (l - RexBody.link) / l
         if i == 1 {
           joints[i] -= d * x
         } else {
           joints[i] -= d * (x * 0.6)
           joints[i - 1] += d * (x * 0.4)
         }
-        joints[i].y = max(joints[i].y, Body.thick(i) * 0.9)
+        joints[i].y = max(joints[i].y, RexBody.thick(i) * 0.9)
       }
     }
     joints[0] = root
@@ -320,7 +320,7 @@ nonisolated final class Life {
       chin.v += 1.6 * k
       shake = max(shake, 0.55 * k)
       let f = plain.foot(side)
-      let (x, z) = (f.x * 0.86, f.z * 0.72 + Body.back)
+      let (x, z) = (f.x * 0.86, f.z * 0.72 + RexBody.back)
       rings[nextRing] = Ring(isThere: true, x: x, z: z, t: 0, hard: k)
       nextRing = (nextRing + 1) % rings.count
       for _ in 0..<Int(7 * k + 4) {

@@ -5,8 +5,8 @@ import UIKit
 /// What all pictures of him share: the phone's graphics, his body, and the things he uses. Made once, away from the main
 /// thread.
 @MainActor
-final class Stage {
-  static let shared = Stage()
+final class RexStage {
+  static let shared = RexStage()
 
   let device: any MTLDevice
   let queue: any MTLCommandQueue
@@ -22,9 +22,9 @@ final class Stage {
 
   /// A tree that is on the graphics' side.
   final class Ready {
-    let model: Model
+    let model: Tree
     let corners: any MTLBuffer
-    init(_ model: Model, _ corners: any MTLBuffer) { (self.model, self.corners) = (model, corners) }
+    init(_ model: Tree, _ corners: any MTLBuffer) { (self.model, self.corners) = (model, corners) }
   }
   private(set) var body: Ready?
   private var things: [Thing: Ready] = [:]
@@ -47,11 +47,11 @@ final class Stage {
       let d = MTLRenderPipelineDescriptor()
       d.vertexFunction = library.makeFunction(name: vertex)
       d.fragmentFunction = fragment.flatMap { library.makeFunction(name: $0) }
-      d.depthAttachmentPixelFormat = Stage.depth
+      d.depthAttachmentPixelFormat = RexStage.depth
       if fragment != nil {
-        d.rasterSampleCount = Stage.samples
+        d.rasterSampleCount = RexStage.samples
         let c = d.colorAttachments[0]
-        c?.pixelFormat = Stage.format
+        c?.pixelFormat = RexStage.format
         c?.isBlendingEnabled = clear
         (c?.sourceRGBBlendFactor, c?.sourceAlphaBlendFactor) = (.one, .one)
         c?.destinationRGBBlendFactor = .oneMinusSourceAlpha
@@ -68,7 +68,7 @@ final class Stage {
     let s = MTLSamplerDescriptor()
     (s.minFilter, s.magFilter, s.compareFunction) = (.linear, .linear, .lessEqual)
     let t = MTLTextureDescriptor.texture2DDescriptor(
-      pixelFormat: Stage.depth, width: 1024, height: 1024, mipmapped: false)
+      pixelFormat: RexStage.depth, width: 1024, height: 1024, mipmapped: false)
     (t.usage, t.storageMode) = ([.renderTarget, .shaderRead], .private)
     guard let solid = pipe("rexCorner", "rexSolid", clear: false),
       let clear = pipe("rexCorner", "rexClear", clear: true),
@@ -86,7 +86,7 @@ final class Stage {
   func warm() async {
     if loading == nil {
       loading = Task {
-        let made = await Task.detached(priority: .userInitiated) { Made(Body()) }.value
+        let made = await Task.detached(priority: .userInitiated) { Made(RexBody()) }.value
         body = ready(made.model)
       }
     }
@@ -94,11 +94,11 @@ final class Stage {
   }
   /// A tree that only its maker knew goes over to the main thread.
   private nonisolated struct Made: @unchecked Sendable {
-    let model: Model
-    init(_ model: Model) { self.model = model }
+    let model: Tree
+    init(_ model: Tree) { self.model = model }
   }
 
-  private func ready(_ model: Model) -> Ready? {
+  private func ready(_ model: Tree) -> Ready? {
     let corners = model.corners.withUnsafeBytes { all in
       all.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: all.count) }
     }
@@ -125,18 +125,18 @@ final class Stage {
     _ life: Life, _ look: Air.Look, film: Bool, into pass: MTLRenderPassDescriptor,
     with buffer: any MTLCommandBuffer, slots: any MTLBuffer, flying: any MTLBuffer
   ) {
-    guard let him = body, let body = him.model as? Body else { return }
+    guard let him = body, let body = him.model as? RexBody else { return }
     var look = look
     if film {
       life.stand(seen: 0)
       FilmPath.look(&look, life.t, body)
     }
-    life.stand(seen: atan2(look.from.x, look.from.z - Body.back - 0.3))
-    let all = slots.contents().bindMemory(to: Slot.self, capacity: Stage.slots)
+    life.stand(seen: atan2(look.from.x, look.from.z - RexBody.back - 0.3))
+    let all = slots.contents().bindMemory(to: Slot.self, capacity: RexStage.slots)
     him.model.write(to: all)
     var thing: Ready?
     if let needs = RexState.habits[life.state]?.thing, let there = self.thing(needs),
-      him.model.parts.count + there.model.parts.count <= Stage.slots
+      him.model.parts.count + there.model.parts.count <= RexStage.slots
     {
       (there.model as? Prop)?.stand(life, body)
       look.flash = (there.model as? Prop)?.flash ?? 0
@@ -206,7 +206,7 @@ final class Stage {
   func sheet(_ format: MTLPixelFormat, _ w: Int, _ h: Int) -> (any MTLTexture)? {
     let d = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: format, width: w, height: h, mipmapped: false)
-    (d.textureType, d.sampleCount, d.usage) = (.type2DMultisample, Stage.samples, .renderTarget)
+    (d.textureType, d.sampleCount, d.usage) = (.type2DMultisample, RexStage.samples, .renderTarget)
     #if targetEnvironment(simulator)
       d.storageMode = .private
     #else

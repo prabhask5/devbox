@@ -79,20 +79,20 @@ enum RexPicture {
     _ state: RexState, cam: RexCam = .bust, size: CGSize, scale: CGFloat = 3, night: Bool = true,
     u: Double? = nil
   ) async -> UIImage? {
-    guard let stage = Stage.shared else { return nil }
+    guard let stage = RexStage.shared else { return nil }
     await stage.warm()
     if let thing = RexState.habits[state]?.thing { await stage.bring(thing) }
-    guard let body = stage.body?.model as? Body else { return nil }
+    guard let body = stage.body?.model as? RexBody else { return nil }
     let life = Life(state, body: body)
     life.given.u = u.map(Float.init)
     life.rest()
     let (w, h) = (Int(size.width * scale), Int(size.height * scale))
     let d = MTLTextureDescriptor.texture2DDescriptor(
-      pixelFormat: Stage.format, width: w, height: h, mipmapped: false)
+      pixelFormat: RexStage.format, width: w, height: h, mipmapped: false)
     (d.usage, d.storageMode) = (.renderTarget, .shared)
     guard w > 0, h > 0, let picture = stage.device.makeTexture(descriptor: d),
-      let colour = stage.sheet(Stage.format, w, h), let depth = stage.sheet(Stage.depth, w, h),
-      let slots = stage.device.makeBuffer(length: Stage.slots * MemoryLayout<Slot>.stride),
+      let colour = stage.sheet(RexStage.format, w, h), let depth = stage.sheet(RexStage.depth, w, h),
+      let slots = stage.device.makeBuffer(length: RexStage.slots * MemoryLayout<Slot>.stride),
       let flying = stage.device.makeBuffer(length: Speck.most * MemoryLayout<Speck>.stride),
       let buffer = stage.queue.makeCommandBuffer()
     else { return nil }

@@ -27,7 +27,7 @@ struct Opening: View {
     .onAppear {
       (film.begins, film.end) = (begins, end)
       Feel.ready()
-      if still || Stage.shared == nil { film.stops() }
+      if still || RexStage.shared == nil { film.stops() }
     }
     .task {
       // whatever happens to the picture, the app comes

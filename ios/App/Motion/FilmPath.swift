@@ -25,7 +25,7 @@ nonisolated enum FilmPath {
   ]
 
   /// Call it when his body stands as it is at `t`.
-  static func look(_ look: inout Air.Look, _ t: Float, _ body: Body) {
+  static func look(_ look: inout Air.Look, _ t: Float, _ body: RexBody) {
     var i = 0
     while i < stops.count - 2 && t > stops[i + 1].t { i += 1 }
     let a = stops[max(0, i - 1)]
