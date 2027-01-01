@@ -29,7 +29,10 @@ import { Away, Palette, Sidebar, Tabs, Warning, depth, detail } from "./ui/shell
 import { Slips, say } from "./ui/slip.tsx";
 import { acting, watchPresses } from "./ui/busy.ts";
 
-const narrow = window.matchMedia("(max-width: 899px)");
+// (A phone on its side stays one: there it asks to be turned, and what is under that is not to be made anew.)
+const narrow = window.matchMedia(
+  "(max-width: 899px), (max-width: 999px) and (max-height: 500px) and (pointer: coarse)",
+);
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
 
 function useMedia(m: MediaQueryList): boolean {

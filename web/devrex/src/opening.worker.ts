@@ -7,7 +7,7 @@ addEventListener("message", (e: MessageEvent<{ canvas?: OffscreenCanvas; size: S
   const { canvas, size } = e.data;
   if (canvas === undefined) run?.fit(size);
   else
-    run = runs(canvas, size, (what: Said) => {
+    run = runs(canvas, size, (what) => {
       (self as unknown as { postMessage: (m: Said) => void }).postMessage(what);
     });
 });
