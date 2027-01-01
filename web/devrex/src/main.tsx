@@ -1,3 +1,4 @@
+import "./upright.ts";
 import { render } from "preact";
 import { enterDemo, demoOn, isDemo, twin } from "./demo/on.ts";
 import { pressedOnce } from "./once.ts";

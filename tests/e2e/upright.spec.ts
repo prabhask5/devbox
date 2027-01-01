@@ -35,9 +35,13 @@ test("a phone on its side is asked to be turned, and finds the app as it was", a
   const cover = () =>
     page.evaluate(() => {
       const at = document.documentElement;
+      // (What is inert is not found at a point, seen or not.)
+      const { inert } = document.body;
+      document.body.inert = false;
       const on = [0.02, 0.25, 0.5, 0.75, 0.98].every(
         (n) => document.elementFromPoint(innerWidth * n, innerHeight * n) === at,
       );
+      document.body.inert = inert;
       return on && getComputedStyle(at, "::after").content;
     });
   expect(await cover()).toBe(false);
@@ -53,4 +57,42 @@ test("a phone on its side is asked to be turned, and finds the app as it was", a
   if (upright) await page.setViewportSize(upright);
   await expect.poll(cover).toBe(false);
   await expect(there).toBeVisible();
+});
+
+test("a phone on its side takes nothing, not from a keyboard either, and has its cursor back", async ({
+  page,
+}) => {
+  test.skip(
+    !(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)),
+    "a computer's window may be as low as it likes",
+  );
+  const turned = (side: boolean) =>
+    page.setViewportSize(side ? { width: 874, height: 402 } : { width: 402, height: 874 });
+  await turned(false);
+  await page.goto(`${DEV}/demo`);
+  await expect(page.locator(".view h1").filter({ visible: true }).first()).toBeVisible();
+  // A field that has the cursor, and somebody who listens on the whole page, as the passcode and the shortcuts do.
+  await page.evaluate(() => {
+    const field = Object.assign(document.createElement("input"), { id: "its-field" });
+    document.body.append(field);
+    Object.assign(window, { heard: "" });
+    addEventListener(
+      "keydown",
+      ({ key }) => ((window as unknown as { heard: string }).heard += key),
+    );
+    field.focus();
+  });
+  const field = page.locator("#its-field");
+  const heard = () => page.evaluate(() => (window as unknown as { heard: string }).heard);
+  await page.keyboard.type("1");
+  await turned(true);
+  // (WebKit without a window can be seconds late to say so.)
+  await expect(page.locator("body[inert]")).toBeAttached({ timeout: 20_000 });
+  await expect(field).not.toBeFocused();
+  await page.keyboard.type("23");
+  await turned(false);
+  await expect(field).toBeFocused({ timeout: 20_000 });
+  await page.keyboard.type("4");
+  await expect(field).toHaveValue("14");
+  expect(await heard()).toBe("14");
 });
